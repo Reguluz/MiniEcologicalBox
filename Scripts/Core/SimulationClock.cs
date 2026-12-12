@@ -26,6 +26,13 @@ public partial class SimulationClock : Node
 
     public override void _Ready() => SetSpeed(InitialSpeed);
 
+    public void Reset()
+    {
+        TotalTicks = 0;
+        TotalSimTime = 0;
+        _accumulator = 0;
+    }
+
     public void SetSpeed(SpeedPreset speed)
     {
         if (speed == CurrentSpeed)

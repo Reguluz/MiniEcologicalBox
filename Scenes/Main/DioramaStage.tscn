@@ -1,4 +1,4 @@
-[gd_scene load_steps=25 format=3]
+[gd_scene load_steps=21 format=3]
 
 [ext_resource type="Script" path="res://Scripts/Core/GameBootstrap.cs" id="1_bootstrap"]
 [ext_resource type="Resource" path="res://Resources/Configs/DefaultDioramaConfig.tres" id="2_config"]
@@ -6,9 +6,11 @@
 [ext_resource type="Script" path="res://Scripts/Camera/DioramaCameraController.cs" id="4_camera"]
 [ext_resource type="Script" path="res://Scripts/Simulation/SimulationPipeline.cs" id="5_pipeline"]
 [ext_resource type="Resource" path="res://Resources/Configs/DefaultSimulationParameters.tres" id="6_params"]
+[ext_resource type="Script" path="res://Scripts/Rendering/DioramaRenderer.cs" id="7_renderer"]
+[ext_resource type="Resource" path="res://Resources/Containers/WoodenTrayStyle.tres" id="8_tray"]
 
 [sub_resource type="ProceduralSkyMaterial" id="SkyMaterial_cream"]
-sky_top_color = Color(0.79, 0.87, 0.87, 1)
+sky_top_color = Color(0.745, 0.855, 0.9, 1)
 sky_horizon_color = Color(1, 0.936, 0.817, 1)
 sky_curve = 0.3
 ground_bottom_color = Color(0.72, 0.785, 0.72, 1)
@@ -23,53 +25,28 @@ sky_material = SubResource("SkyMaterial_cream")
 background_mode = 2
 sky = SubResource("Sky_cream")
 ambient_light_source = 3
-ambient_light_energy = 0.65
+ambient_light_energy = 0.48
 tonemap_mode = 2
 tonemap_white = 5.0
 ssao_enabled = true
 ssao_radius = 1.6
-ssao_intensity = 1.3
+ssao_intensity = 1.55
 glow_enabled = true
-glow_intensity = 0.25
+glow_intensity = 0.19
 glow_hdr_threshold = 1.15
 adjustment_enabled = true
-adjustment_contrast = 1.02
-adjustment_saturation = 0.94
+adjustment_contrast = 1.075
+adjustment_saturation = 1.04
 
-[sub_resource type="FastNoiseLite" id="Noise_grain"]
-frequency = 0.05
-
-[sub_resource type="Gradient" id="Gradient_grain"]
-colors = PackedColorArray(0.935, 0.894, 0.86, 1, 1, 1, 1, 1)
-
-[sub_resource type="NoiseTexture2D" id="Texture_grain"]
-seamless = true
-color_ramp = SubResource("Gradient_grain")
-noise = SubResource("Noise_grain")
-
-[sub_resource type="StandardMaterial3D" id="Material_clay"]
-albedo_color = Color(0.82, 0.627, 0.488, 1)
-albedo_texture = SubResource("Texture_grain")
-roughness = 0.96
-uv1_scale = Vector3(0.064, 0.064, 0.064)
-uv1_triplanar = true
-
-[sub_resource type="BoxMesh" id="Box_soil"]
+[sub_resource type="CameraAttributesPractical" id="Camera_focus"]
 resource_local_to_scene = true
-material = SubResource("Material_clay")
-size = Vector3(64, 4, 64)
-
-[sub_resource type="StandardMaterial3D" id="Material_wood"]
-albedo_color = Color(0.565, 0.335, 0.194, 1)
-albedo_texture = SubResource("Texture_grain")
-roughness = 0.7
-uv1_scale = Vector3(0.012, 0.6, 0.012)
-uv1_triplanar = true
-
-[sub_resource type="BoxMesh" id="Box_tray"]
-resource_local_to_scene = true
-material = SubResource("Material_wood")
-size = Vector3(66, 2, 66)
+dof_blur_near_enabled = true
+dof_blur_near_distance = 35.34
+dof_blur_near_transition = 20.0
+dof_blur_far_enabled = true
+dof_blur_far_distance = 81.84
+dof_blur_far_transition = 28.0
+dof_blur_amount = 0.025
 
 [sub_resource type="StandardMaterial3D" id="Material_sage"]
 albedo_color = Color(0.648, 0.744, 0.743, 1)
@@ -137,7 +114,7 @@ shader_parameter/water = false
 shader = SubResource("Shader_preview")
 shader_parameter/water = true
 
-[node name="DioramaStage" type="Node3D" node_paths=PackedStringArray("SimClock", "Pipeline", "CameraController", "StatusLabel", "DebugPanel", "GeoPreview", "WaterPreview", "PlaceholderSoilMesh", "PlaceholderTrayMesh")]
+[node name="DioramaStage" type="Node3D" node_paths=PackedStringArray("SimClock", "Pipeline", "CameraController", "StatusLabel", "DebugPanel", "GeoPreview", "WaterPreview", "Renderer")]
 script = ExtResource("1_bootstrap")
 ActiveConfig = ExtResource("2_config")
 SimClock = NodePath("SimulationClock")
@@ -147,8 +124,7 @@ StatusLabel = NodePath("CozyHud/Card/StatusLabel")
 DebugPanel = NodePath("CozyHud/DebugPanel")
 GeoPreview = NodePath("CozyHud/DebugPanel/Grid/Geo")
 WaterPreview = NodePath("CozyHud/DebugPanel/Grid/Water")
-PlaceholderSoilMesh = NodePath("PlaceholderDiorama/SoilBlock")
-PlaceholderTrayMesh = NodePath("PlaceholderDiorama/WoodenTray")
+Renderer = NodePath("DioramaRenderer")
 
 [node name="SimulationClock" type="Node" parent="."]
 script = ExtResource("3_clock")
@@ -167,6 +143,7 @@ Config = ExtResource("2_config")
 [node name="Camera3D" type="Camera3D" parent="DioramaCameraPivot"]
 position = Vector3(0, 0, 62)
 v_offset = -18.498
+attributes = SubResource("Camera_focus")
 current = true
 fov = 74.0
 near = 0.1
@@ -176,27 +153,24 @@ far = 300.0
 environment = SubResource("Environment_afternoon")
 
 [node name="SunLight" type="DirectionalLight3D" parent="."]
-rotation_degrees = Vector3(-36, -42, 0)
-light_color = Color(1, 0.882, 0.738, 1)
-light_energy = 1.43
+rotation_degrees = Vector3(-32, -61, 0)
+light_color = Color(1, 0.911, 0.825, 1)
+light_energy = 1.62
 light_angular_distance = 5.0
 shadow_enabled = true
 shadow_opacity = 0.76
 directional_shadow_blend_splits = true
 directional_shadow_max_distance = 180.0
 
-[node name="PlaceholderDiorama" type="Node3D" parent="."]
+[node name="DioramaRenderer" type="Node3D" parent="." node_paths=PackedStringArray("Pipeline", "Tabletop")]
+script = ExtResource("7_renderer")
+Config = ExtResource("2_config")
+Pipeline = NodePath("../SimulationPipeline")
+ContainerStyle = ExtResource("8_tray")
+Tabletop = NodePath("Tabletop")
 
-[node name="SoilBlock" type="MeshInstance3D" parent="PlaceholderDiorama"]
-position = Vector3(0, -2, 0)
-mesh = SubResource("Box_soil")
-
-[node name="WoodenTray" type="MeshInstance3D" parent="PlaceholderDiorama"]
-position = Vector3(0, -5, 0)
-mesh = SubResource("Box_tray")
-
-[node name="Tabletop" type="MeshInstance3D" parent="PlaceholderDiorama/WoodenTray"]
-position = Vector3(0, -1.02, 0)
+[node name="Tabletop" type="MeshInstance3D" parent="DioramaRenderer"]
+position = Vector3(0, -7.62, 0)
 cast_shadow = 0
 mesh = SubResource("Plane_tabletop")
 

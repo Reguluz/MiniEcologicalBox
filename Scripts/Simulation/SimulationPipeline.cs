@@ -22,10 +22,12 @@ public partial class SimulationPipeline : Node
     public bool IsInitializing => _state != null && !IsInitialized;
 
     [Signal] public delegate void SnapshotUpdatedEventHandler(long tickIndex);
+    [Signal] public delegate void SimulationResetEventHandler();
 
     private RenderState? _state;
     private int _gridResolution;
     private int _downsampleResolution;
+    private long _resetGeneration;
 
     public override void _Ready()
     {
@@ -64,8 +66,12 @@ public partial class SimulationPipeline : Node
 
     public void ResetSimulation()
     {
-        if (Clock != null)
-            QueuePass(Clock.TotalTicks, Clock.FixedTickInterval, reset: true, readback: true);
+        if (Clock == null) return;
+
+        _resetGeneration++;
+        LatestSnapshot = null;
+        EmitSignal(SignalName.SimulationReset);
+        QueuePass(0, Clock.FixedTickInterval, reset: true, readback: true);
     }
 
     private void OnTick(long tickIndex, float fixedDt)
@@ -80,7 +86,8 @@ public partial class SimulationPipeline : Node
             return;
 
         // Capture values on the main thread. No Node or Resource reads in the render callback.
-        double simTime = Clock!.TotalSimTime;
+        long generation = _resetGeneration;
+        double simTime = reset ? 0 : Clock!.TotalSimTime;
         var p = Parameters!;
         Vector2 wind = p.GetNormalizedWindDirection();
         var block = new SimUniformBlock
@@ -106,7 +113,11 @@ public partial class SimulationPipeline : Node
 
                 var snapshot = state.ReadSnapshot(block.DownsampleRes, tickIndex, simTime);
                 var display = state.DisplayRids;
-                Callable.From(() => Publish(state, display, snapshot)).CallDeferred();
+                Callable.From(() =>
+                {
+                    if (generation == _resetGeneration)
+                        Publish(state, display, snapshot);
+                }).CallDeferred();
             }
             catch (Exception ex)
             {

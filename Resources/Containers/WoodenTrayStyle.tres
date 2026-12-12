@@ -1,0 +1,16 @@
+[gd_resource type="Resource" script_class="ContainerStyleDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://Scripts/Data/ContainerStyleDefinition.cs" id="1_style"]
+
+[resource]
+script = ExtResource("1_style")
+Id = "core:wooden_tray"
+DisplayName = "温润榉木展示托盘"
+SourceModId = "core"
+WoodAlbedo = Color(0.67, 0.51, 0.36, 1)
+InnerLinerAlbedo = Color(0.28, 0.24, 0.21, 1)
+RimWidth = 1.2
+RimLipHeight = 1.0
+PlinthThickness = 1.6
+Roughness = 0.68
+DefaultBoundaryPolicyId = "core:open_sea"
