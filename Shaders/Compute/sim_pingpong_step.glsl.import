@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://btnvj0rkcuond"
+path="res://.godot/imported/sim_pingpong_step.glsl-673d8c1cb6981e5a9613e035ef6ec8aa.res"
+
+[deps]
+
+source_file="res://Shaders/Compute/sim_pingpong_step.glsl"
+dest_files=["res://.godot/imported/sim_pingpong_step.glsl-673d8c1cb6981e5a9613e035ef6ec8aa.res"]
+
+[params]
+

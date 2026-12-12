@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://dgh23tltubeey"
+path="res://.godot/imported/sim_init_terrain.glsl-8e6990f243faf62f05b5405bee537c18.res"
+
+[deps]
+
+source_file="res://Shaders/Compute/sim_init_terrain.glsl"
+dest_files=["res://.godot/imported/sim_init_terrain.glsl-8e6990f243faf62f05b5405bee537c18.res"]
+
+[params]
+

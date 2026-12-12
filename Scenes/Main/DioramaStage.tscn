@@ -1,9 +1,11 @@
-[gd_scene load_steps=20 format=3]
+[gd_scene load_steps=25 format=3]
 
 [ext_resource type="Script" path="res://Scripts/Core/GameBootstrap.cs" id="1_bootstrap"]
 [ext_resource type="Resource" path="res://Resources/Configs/DefaultDioramaConfig.tres" id="2_config"]
 [ext_resource type="Script" path="res://Scripts/Core/SimulationClock.cs" id="3_clock"]
 [ext_resource type="Script" path="res://Scripts/Camera/DioramaCameraController.cs" id="4_camera"]
+[ext_resource type="Script" path="res://Scripts/Simulation/SimulationPipeline.cs" id="5_pipeline"]
+[ext_resource type="Resource" path="res://Resources/Configs/DefaultSimulationParameters.tres" id="6_params"]
 
 [sub_resource type="ProceduralSkyMaterial" id="SkyMaterial_cream"]
 sky_top_color = Color(0.79, 0.87, 0.87, 1)
@@ -106,17 +108,56 @@ font = SubResource("Font_hud")
 font_size = 15
 font_color = Color(0.24, 0.198, 0.148, 1)
 
-[node name="DioramaStage" type="Node3D" node_paths=PackedStringArray("SimClock", "CameraController", "StatusLabel", "PlaceholderSoilMesh", "PlaceholderTrayMesh")]
+[sub_resource type="Shader" id="Shader_preview"]
+code = "shader_type canvas_item;
+render_mode unshaded;
+uniform bool water;
+
+void fragment() {
+    vec4 field = texture(TEXTURE, UV);
+    vec3 color;
+    if (water) {
+        float depth = max(field.r, 0.0);
+        color = mix(vec3(0.92, 0.89, 0.79), vec3(0.25, 0.73, 0.77), smoothstep(0.0, 0.15, depth));
+        color = mix(color, vec3(0.09, 0.28, 0.46), sqrt(clamp(depth / 12.0, 0.0, 1.0)));
+    } else {
+        float h = field.r + field.g + 0.35 * field.a;
+        color = mix(vec3(0.15, 0.36, 0.38), vec3(0.66, 0.76, 0.50), smoothstep(-12.0, 2.0, h));
+        color = mix(color, vec3(0.68, 0.43, 0.28), smoothstep(2.0, 26.0, h));
+        color = mix(color, vec3(1.0, 0.98, 0.94), smoothstep(0.0, 1.4, field.a));
+    }
+    COLOR = vec4(color, 1.0);
+}"
+
+[sub_resource type="ShaderMaterial" id="Material_geo_preview"]
+shader = SubResource("Shader_preview")
+shader_parameter/water = false
+
+[sub_resource type="ShaderMaterial" id="Material_water_preview"]
+shader = SubResource("Shader_preview")
+shader_parameter/water = true
+
+[node name="DioramaStage" type="Node3D" node_paths=PackedStringArray("SimClock", "Pipeline", "CameraController", "StatusLabel", "DebugPanel", "GeoPreview", "WaterPreview", "PlaceholderSoilMesh", "PlaceholderTrayMesh")]
 script = ExtResource("1_bootstrap")
 ActiveConfig = ExtResource("2_config")
 SimClock = NodePath("SimulationClock")
+Pipeline = NodePath("SimulationPipeline")
 CameraController = NodePath("DioramaCameraPivot")
 StatusLabel = NodePath("CozyHud/Card/StatusLabel")
+DebugPanel = NodePath("CozyHud/DebugPanel")
+GeoPreview = NodePath("CozyHud/DebugPanel/Grid/Geo")
+WaterPreview = NodePath("CozyHud/DebugPanel/Grid/Water")
 PlaceholderSoilMesh = NodePath("PlaceholderDiorama/SoilBlock")
 PlaceholderTrayMesh = NodePath("PlaceholderDiorama/WoodenTray")
 
 [node name="SimulationClock" type="Node" parent="."]
 script = ExtResource("3_clock")
+
+[node name="SimulationPipeline" type="Node" parent="." node_paths=PackedStringArray("Clock")]
+script = ExtResource("5_pipeline")
+Config = ExtResource("2_config")
+Parameters = ExtResource("6_params")
+Clock = NodePath("../SimulationClock")
 
 [node name="DioramaCameraPivot" type="Node3D" parent="."]
 rotation_degrees = Vector3(-42, 45, 0)
@@ -173,3 +214,49 @@ theme_override_styles/panel = SubResource("Style_hud")
 layout_mode = 2
 mouse_filter = 2
 label_settings = SubResource("Label_hud")
+
+[node name="DebugPanel" type="PanelContainer" parent="CozyHud"]
+visible = false
+anchors_preset = 1
+anchor_left = 1.0
+anchor_right = 1.0
+offset_left = -22.0
+offset_top = 22.0
+offset_right = -22.0
+offset_bottom = 22.0
+grow_horizontal = 0
+mouse_filter = 2
+theme_override_styles/panel = SubResource("Style_hud")
+
+[node name="Grid" type="GridContainer" parent="CozyHud/DebugPanel"]
+layout_mode = 2
+mouse_filter = 2
+theme_override_constants/h_separation = 14
+theme_override_constants/v_separation = 7
+columns = 2
+
+[node name="GeoLabel" type="Label" parent="CozyHud/DebugPanel/Grid"]
+layout_mode = 2
+mouse_filter = 2
+text = "地表高程  ·  Geo"
+label_settings = SubResource("Label_hud")
+
+[node name="WaterLabel" type="Label" parent="CozyHud/DebugPanel/Grid"]
+layout_mode = 2
+mouse_filter = 2
+text = "水深  ·  Water"
+label_settings = SubResource("Label_hud")
+
+[node name="Geo" type="TextureRect" parent="CozyHud/DebugPanel/Grid"]
+material = SubResource("Material_geo_preview")
+custom_minimum_size = Vector2(160, 160)
+layout_mode = 2
+mouse_filter = 2
+expand_mode = 1
+
+[node name="Water" type="TextureRect" parent="CozyHud/DebugPanel/Grid"]
+material = SubResource("Material_water_preview")
+custom_minimum_size = Vector2(160, 160)
+layout_mode = 2
+mouse_filter = 2
+expand_mode = 1

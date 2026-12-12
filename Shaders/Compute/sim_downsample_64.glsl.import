@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://baqxwmvc8kmqx"
+path="res://.godot/imported/sim_downsample_64.glsl-eb805c8468d607b8fe433ef6bd00ad43.res"
+
+[deps]
+
+source_file="res://Shaders/Compute/sim_downsample_64.glsl"
+dest_files=["res://.godot/imported/sim_downsample_64.glsl-eb805c8468d607b8fe433ef6bd00ad43.res"]
+
+[params]
+

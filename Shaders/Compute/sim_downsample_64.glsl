@@ -1,0 +1,60 @@
+#[compute]
+#version 450
+
+layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+
+layout(std140, set = 0, binding = 0) uniform SimParamsBlock {
+    ivec4 GridAndTick;
+    vec4 TimeAndScale;
+    vec4 ClimateParamsA;
+    vec4 ClimateParamsB;
+    vec4 WaterParams;
+    vec4 ErosionAndSoilParams;
+} params;
+
+layout(rgba32f, set = 0, binding = 1) uniform readonly image2D in_geo;
+layout(rgba32f, set = 0, binding = 2) uniform readonly image2D in_water;
+layout(rgba32f, set = 0, binding = 3) uniform readonly image2D in_climate;
+layout(rgba32f, set = 0, binding = 4) uniform writeonly image2D out_summary_a;
+layout(rgba32f, set = 0, binding = 5) uniform writeonly image2D out_summary_b;
+
+float surface_height(vec4 geo) {
+    return geo.r + geo.g + 0.35 * geo.a;
+}
+
+float height_at(ivec2 p) {
+    return surface_height(imageLoad(in_geo, clamp(p, ivec2(0), ivec2(params.GridAndTick.x - 1))));
+}
+
+float slope_degrees(ivec2 p) {
+    ivec2 dx = ivec2(1, 0);
+    ivec2 dy = ivec2(0, 1);
+    vec2 difference = vec2(height_at(p + dx) - height_at(p - dx),
+                           height_at(p + dy) - height_at(p - dy));
+    return degrees(atan(length(difference) / (2.0 * params.WaterParams.z)));
+}
+
+void main() {
+    ivec2 cell = ivec2(gl_GlobalInvocationID.xy);
+    int grid = params.GridAndTick.x;
+    int resolution = params.GridAndTick.y;
+    if (any(greaterThanEqual(cell, ivec2(resolution)))) return;
+
+    // Integer endpoints also cover every source texel for non-divisible resolutions.
+    ivec2 start = cell * grid / resolution;
+    ivec2 end = (cell + 1) * grid / resolution;
+    vec4 a = vec4(0.0);
+    vec4 b = vec4(0.0);
+    for (int y = start.y; y < end.y; ++y) {
+        for (int x = start.x; x < end.x; ++x) {
+            ivec2 p = ivec2(x, y);
+            vec4 geo = imageLoad(in_geo, p);
+            vec4 climate = imageLoad(in_climate, p);
+            a += vec4(surface_height(geo), geo.g, imageLoad(in_water, p).r, slope_degrees(p));
+            b += vec4(climate.r, climate.g, climate.a, geo.a);
+        }
+    }
+    float count = float((end.x - start.x) * (end.y - start.y));
+    imageStore(out_summary_a, cell, a / count);
+    imageStore(out_summary_b, cell, b / count);
+}
