@@ -1,0 +1,26 @@
+# Godot 4+ specific ignores
+.godot/
+.import/
+export_presets.cfg
+*.translation
+
+# Godot-specific ignores
+*.tmp
+*.log
+
+# .NET / C# build artifacts
+bin/
+obj/
+*.user
+*.suo
+*.sln.docstates
+.mono/
+data_*/
+
+# IDE & OS
+.vs/
+.vscode/
+.idea/
+Thumbs.db
+.DS_Store
+Desktop.ini
