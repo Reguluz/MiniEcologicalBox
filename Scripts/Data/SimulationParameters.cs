@@ -9,13 +9,13 @@ public partial class SimulationParameters : IdentifiableResource
     [ExportGroup("Climate")]
     [Export] public float BaseTemperatureC { get; set; } = 18.0f;
     [Export] public float LapseRatePerMeter { get; set; } = 0.65f;
-    [Export] public Vector2 WindDirection { get; set; } = new(1.0f, 0.25f);
-    [Export] public float WindSpeed { get; set; } = 1.0f;
-    [Export] public float OrographicRainCoeff { get; set; } = 0.045f;
+    [Export] public Vector2 WindDirection { get; set; } = new(-1.0f, 0.22f);
+    [Export] public float WindSpeed { get; set; } = 1.25f;
+    [Export] public float OrographicRainCoeff { get; set; } = 0.065f;
     [Export] public float BasePrecipitation { get; set; } = 0.002f;
     [Export] public float SnowFreezeTempC { get; set; } = 1.5f;
     [Export] public float SnowMeltTempC { get; set; } = 2.0f;
-    [Export] public float SnowMeltCoeff { get; set; } = 0.04f;
+    [Export] public float SnowMeltCoeff { get; set; } = 0.075f;
 
     [ExportGroup("Water")]
     [Export] public float Gravity { get; set; } = 9.81f;
@@ -25,9 +25,9 @@ public partial class SimulationParameters : IdentifiableResource
     [Export] public string BoundaryPolicyId { get; set; } = "core:open_sea";
 
     [ExportGroup("Erosion")]
-    [Export] public float SedimentCapacityCoeff { get; set; } = 0.35f;
-    [Export] public float ErosionCoeff { get; set; } = 0.18f;
-    [Export] public float DepositionCoeff { get; set; } = 0.22f;
+    [Export] public float SedimentCapacityCoeff { get; set; } = 0.85f;
+    [Export] public float ErosionCoeff { get; set; } = 0.42f;
+    [Export] public float DepositionCoeff { get; set; } = 0.38f;
     [Export] public float TalusAngleSediment { get; set; } = 0.75f;
     [Export] public float TalusAngleBedrock { get; set; } = 1.60f;
 
@@ -50,6 +50,8 @@ public partial class SimulationParameters : IdentifiableResource
         if (!base.Validate(out error))
             return false;
 
+        static bool Nonnegative(float value) => float.IsFinite(value) && value >= 0;
+
         if (DownsampleResolution <= 0)
             error = "DownsampleResolution must be positive.";
         else if (ReadbackIntervalTicks <= 0)
@@ -60,6 +62,16 @@ public partial class SimulationParameters : IdentifiableResource
             error = "PipeArea must be finite and positive.";
         else if (!float.IsFinite(Gravity) || Gravity <= 0)
             error = "Gravity must be finite and positive.";
+        else if (!WindDirection.IsFinite() || !float.IsFinite(BaseTemperatureC) || !Nonnegative(LapseRatePerMeter) ||
+                 !Nonnegative(WindSpeed) || !Nonnegative(OrographicRainCoeff) || !Nonnegative(BasePrecipitation) ||
+                 !Nonnegative(SnowMeltCoeff))
+            error = "Climate inputs must be finite and rates must be nonnegative.";
+        else if (!Nonnegative(FluxDamping) || !Nonnegative(SedimentCapacityCoeff) || !Nonnegative(ErosionCoeff) ||
+                 !Nonnegative(DepositionCoeff) || !Nonnegative(TalusAngleSediment) || !Nonnegative(TalusAngleBedrock) ||
+                 !Nonnegative(SeepageCoeff) || !Nonnegative(EvaporationCoeff))
+            error = "Water and soil coefficients must be finite and nonnegative.";
+        else if (!Nonnegative(SeaSalinity) || SeaSalinity > 1)
+            error = "SeaSalinity must be in [0, 1].";
         else if (string.IsNullOrWhiteSpace(BoundaryPolicyId))
             error = "BoundaryPolicyId must be nonempty.";
 

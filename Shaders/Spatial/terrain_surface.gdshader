@@ -68,7 +68,10 @@ void fragment() {
     float wet = max(v_climate.g, smoothstep(0.0, 0.12, v_water.r));
     vec3 soil = mix(vec3(0.73791, 0.55201, 0.34191), vec3(0.47353, 0.39676, 0.27050), wet);
     float moss = smoothstep(0.34, 0.95, wet) * (1.0 - v_climate.a);
-    soil = mix(soil, vec3(0.34670, 0.47932, 0.26636), 0.78 * moss);
+    moss *= (1.0 - smoothstep(0.015, 0.06, v_water.r))
+          * (1.0 - smoothstep(16.0, 26.0, v_slope_deg))
+          * smoothstep(2.0, 9.0, v_climate.r);
+    soil = mix(soil, vec3(0.34670, 0.47932, 0.26636), 0.46 * moss);
     soil = mix(soil, vec3(0.80695, 0.67954, 0.48515), 1.0 - smoothstep(0.1, 2.85, abs(h)));
 
     float cliff = max(smoothstep(28.0, 36.0, v_slope_deg), 1.0 - smoothstep(0.035, 0.08, v_geo.g));

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using Godot;
 using InModifiedYear.Core;
 using InModifiedYear.Data;
@@ -16,6 +17,9 @@ public partial class SimulationPipeline : Node
     public Texture2DRD WaterTexture { get; } = new();
     public Texture2DRD FluxTexture { get; } = new();
     public Texture2DRD ClimateTexture { get; } = new();
+
+    // Access the live pair only inside a render-thread callback.
+    public PingPongTexturePair? EnvModPair => IsInitialized ? _state?.EnvMod : null;
 
     public SimulationSnapshot? LatestSnapshot { get; private set; }
     public bool IsInitialized { get; private set; }
@@ -100,7 +104,9 @@ public partial class SimulationPipeline : Node
             BasePrecip = p.BasePrecipitation, SnowMeltCoeff = p.SnowMeltCoeff,
             Gravity = p.Gravity, PipeArea = p.PipeArea, CellLength = p.CellLength, FluxDamping = p.FluxDamping,
             SedCapacityCoeff = p.SedimentCapacityCoeff, ErosionCoeff = p.ErosionCoeff,
-            DepositionCoeff = p.DepositionCoeff, SeepageCoeff = p.SeepageCoeff
+            DepositionCoeff = p.DepositionCoeff, SeepageCoeff = p.SeepageCoeff,
+            TalusAngleSediment = p.TalusAngleSediment, TalusAngleBedrock = p.TalusAngleBedrock,
+            EvaporationCoeff = p.EvaporationCoeff, SeaSalinity = p.SeaSalinity
         };
 
         RenderingServer.CallOnRenderThread(Callable.From(() =>
@@ -169,16 +175,41 @@ public partial class SimulationPipeline : Node
     private sealed class RenderState
     {
         private RenderingDevice _rd = null!;
-        private readonly PingPongTexturePair[] _fields = new PingPongTexturePair[4];
+        private enum Pass { Init, Climate, Flux, Water, Erosion, Moisture, Summary }
+        private static readonly string[] ShaderNames =
+        [
+            "sim_init_terrain", "sim_pass1_climate", "sim_pass2a_flux", "sim_pass2b_water",
+            "sim_pass3_erosion_talus", "sim_pass4_moisture_salinity", "sim_downsample_64"
+        ];
+
+        private readonly Rid[] _shaders = new Rid[ShaderNames.Length];
+        private readonly Rid[] _pipelines = new Rid[ShaderNames.Length];
+        private readonly Dictionary<long, Rid> _sets = new();
+        private readonly RDShaderSpirV?[] _imports = new RDShaderSpirV?[ShaderNames.Length];
         private Rid _ubo, _summaryA, _summaryB;
-        private Rid _initShader, _stepShader, _summaryShader;
-        private Rid _initPipeline, _stepPipeline, _summaryPipeline;
-        private Rid _initSet, _summarySet;
-        private readonly Rid[] _stepSets = new Rid[2];
+        private readonly PingPongTexturePair[] _fields = new PingPongTexturePair[5];
+        private PingPongTexturePair Geo => _fields[0];
+        private PingPongTexturePair Water => _fields[1];
+        private PingPongTexturePair Flux => _fields[2];
+        private PingPongTexturePair Climate => _fields[3];
+        public PingPongTexturePair EnvMod => _fields[4];
 
         public bool Failed { get; set; }
         public (Rid Geo, Rid Water, Rid Flux, Rid Climate) DisplayRids =>
-            (_fields[0].DisplayRid, _fields[1].DisplayRid, _fields[2].DisplayRid, _fields[3].DisplayRid);
+            (Geo.DisplayRid, Water.DisplayRid, Flux.DisplayRid, Climate.DisplayRid);
+
+        public RenderState()
+        {
+            // Load imported resources on the main thread. The render thread only
+            // consumes the bytecode or compiles a source-only checkout.
+            for (int i = 0; i < ShaderNames.Length; i++)
+            {
+                string path = $"res://Shaders/Compute/{ShaderNames[i]}.glsl";
+                if (!HasImportedShader(path)) continue;
+                using var file = ResourceLoader.Load<RDShaderFile>(path, cacheMode: ResourceLoader.CacheMode.Ignore);
+                _imports[i] = file?.GetSpirV();
+            }
+        }
 
         private void Initialize(in SimUniformBlock block, byte[] bytes)
         {
@@ -190,20 +221,42 @@ public partial class SimulationPipeline : Node
             _summaryA = PingPongTexturePair.CreateTexture(_rd, block.DownsampleRes);
             _summaryB = PingPongTexturePair.CreateTexture(_rd, block.DownsampleRes);
 
-            _initShader = LoadShader("sim_init_terrain");
-            _stepShader = LoadShader("sim_pingpong_step");
-            _summaryShader = LoadShader("sim_downsample_64");
-            _initPipeline = Require(_rd.ComputePipelineCreate(_initShader), "terrain pipeline");
-            _stepPipeline = Require(_rd.ComputePipelineCreate(_stepShader), "step pipeline");
-            _summaryPipeline = Require(_rd.ComputePipelineCreate(_summaryShader), "summary pipeline");
+            for (int i = 0; i < ShaderNames.Length; i++)
+            {
+                var spirv = _imports[i];
+                _imports[i] = null;
+                _shaders[i] = LoadShader(ShaderNames[i], spirv);
+                _pipelines[i] = Require(_rd.ComputePipelineCreate(_shaders[i]), ShaderNames[i]);
+            }
+        }
 
-            var (geo, water, flux, climate) = DisplayRids;
-            _initSet = CreateSet(_initShader, geo, water, flux, climate);
-            _stepSets[0] = CreateSet(_stepShader, geo, water, flux, climate,
-                _fields[0].RidB, _fields[1].RidB, _fields[2].RidB, _fields[3].RidB);
-            _stepSets[1] = CreateSet(_stepShader, _fields[0].RidB, _fields[1].RidB, _fields[2].RidB,
-                _fields[3].RidB, geo, water, flux, climate);
-            _summarySet = CreateSet(_summaryShader, geo, water, climate, _summaryA, _summaryB);
+        private Rid GetSet(Pass pass)
+        {
+            // Init and summary always bind A. The five simulation passes alternate
+            // between two masks each, including across any number of resets.
+            int mask = pass is Pass.Init or Pass.Summary ? 0 :
+                Geo.ReadIndex | Water.ReadIndex << 1 | Flux.ReadIndex << 2 |
+                Climate.ReadIndex << 3 | EnvMod.ReadIndex << 4;
+            long key = ((long)pass << 5) | (uint)mask;
+            if (_sets.TryGetValue(key, out Rid set)) return set;
+
+            Rid shader = _shaders[(int)pass];
+            set = pass switch
+            {
+                Pass.Init => CreateSet(shader, Geo.RidA, Water.RidA, Flux.RidA, Climate.RidA, EnvMod.RidA),
+                Pass.Climate => CreateSet(shader, Geo.ReadRid, Water.ReadRid, Climate.ReadRid, EnvMod.ReadRid,
+                    Geo.WriteRid, Water.WriteRid, Climate.WriteRid),
+                Pass.Flux => CreateSet(shader, Geo.ReadRid, Water.ReadRid, Flux.ReadRid, Flux.WriteRid),
+                Pass.Water => CreateSet(shader, Geo.ReadRid, Water.ReadRid, Flux.ReadRid, Water.WriteRid),
+                Pass.Erosion => CreateSet(shader, Geo.ReadRid, Water.ReadRid, EnvMod.ReadRid,
+                    Geo.WriteRid, Water.WriteRid, EnvMod.WriteRid),
+                Pass.Moisture => CreateSet(shader, Geo.ReadRid, Water.ReadRid, Climate.ReadRid, Climate.WriteRid),
+                Pass.Summary => CreateSet(shader, Geo.DisplayRid, Water.DisplayRid, Climate.DisplayRid,
+                    _summaryA, _summaryB),
+                _ => throw new ArgumentOutOfRangeException(nameof(pass))
+            };
+            _sets.Add(key, set);
+            return set;
         }
 
         private static Rid Require(Rid rid, string name) =>
@@ -217,13 +270,13 @@ public partial class SimulationPipeline : Node
             using var import = new ConfigFile();
             if (import.Load(path + ".import") != Error.Ok) return false;
             string target = import.GetValue("remap", "path", "").AsString();
-            return target.Length > 0 && FileAccess.FileExists(target);
+            return target.Length > 0 && FileAccess.FileExists(target) &&
+                   (!FileAccess.FileExists(path) || FileAccess.GetModifiedTime(target) >= FileAccess.GetModifiedTime(path));
         }
 
-        private Rid LoadShader(string name)
+        private Rid LoadShader(string name, RDShaderSpirV? spirv)
         {
             string path = $"res://Shaders/Compute/{name}.glsl";
-            var spirv = HasImportedShader(path) ? ResourceLoader.Load<RDShaderFile>(path)?.GetSpirV() : null;
             if (spirv == null)
             {
                 string text = FileAccess.GetFileAsString(path);
@@ -232,9 +285,12 @@ public partial class SimulationPipeline : Node
                 using var source = new RDShaderSource { SourceCompute = text };
                 spirv = _rd.ShaderCompileSpirVFromSource(source);
             }
-            if (!string.IsNullOrEmpty(spirv.CompileErrorCompute))
-                throw new InvalidOperationException($"{path}: {spirv.CompileErrorCompute}");
-            return Require(_rd.ShaderCreateFromSpirV(spirv), name);
+            using (spirv)
+            {
+                if (!string.IsNullOrEmpty(spirv.CompileErrorCompute))
+                    throw new InvalidOperationException($"{path}: {spirv.CompileErrorCompute}");
+                return Require(_rd.ShaderCreateFromSpirV(spirv), name);
+            }
         }
 
         private Rid CreateSet(Rid shader, params Rid[] images)
@@ -250,7 +306,14 @@ public partial class SimulationPipeline : Node
                 uniform.AddId(i == 0 ? _ubo : images[i - 1]);
                 uniforms.Add(uniform);
             }
-            return Require(_rd.UniformSetCreate(uniforms, shader, 0), "uniform set");
+            try
+            {
+                return Require(_rd.UniformSetCreate(uniforms, shader, 0), "uniform set");
+            }
+            finally
+            {
+                foreach (var uniform in uniforms) uniform.Dispose();
+            }
         }
 
         public void Run(in SimUniformBlock block, bool reset)
@@ -264,17 +327,38 @@ public partial class SimulationPipeline : Node
             if (reset)
             {
                 foreach (var pair in _fields) pair.ResetReadIndex();
-                Dispatch(_initPipeline, _initSet, block.GridRes, 16);
+                Dispatch(Pass.Init, block.GridRes);
+                if (_rd.TextureClear(EnvMod.WriteRid, default, 0, 1, 0, 1) != Error.Ok)
+                    throw new InvalidOperationException("Cannot reset environment modifiers.");
                 return;
             }
 
-            Dispatch(_stepPipeline, _stepSets[_fields[0].ReadIndex], block.GridRes, 16);
-            var size = new Vector3(block.GridRes, block.GridRes, 1);
-            foreach (var pair in _fields)
+            int grid = block.GridRes;
+            Dispatch(Pass.Climate, grid);
+            Geo.Swap();
+            Water.Swap();
+            Climate.Swap();
+
+            Dispatch(Pass.Flux, grid);
+            Flux.Swap();
+
+            Dispatch(Pass.Water, grid);
+            Water.Swap();
+
+            Dispatch(Pass.Erosion, grid);
+            Geo.Swap();
+            Water.Swap();
+            EnvMod.Swap();
+
+            Dispatch(Pass.Moisture, grid);
+            Climate.Swap();
+
+            // EnvMod has no display consumer. Preserve the active read index on copy.
+            var size = new Vector3(grid, grid, 1);
+            for (int i = 0; i < 4; i++)
             {
-                pair.Swap();
-                // A is the persistent display and summary source. Keep B as the next input on odd ticks.
-                if (pair.ReadIndex == 1 && _rd.TextureCopy(pair.ReadRid, pair.DisplayRid,
+                var pair = _fields[i];
+                if (pair.ReadRid != pair.DisplayRid && _rd.TextureCopy(pair.ReadRid, pair.DisplayRid,
                     Vector3.Zero, Vector3.Zero, size, 0, 0, 0, 0) != Error.Ok)
                     throw new InvalidOperationException("Cannot copy simulation field to display.");
             }
@@ -282,13 +366,15 @@ public partial class SimulationPipeline : Node
 
         public SimulationSnapshot ReadSnapshot(int resolution, long tickIndex, double simTime)
         {
-            Dispatch(_summaryPipeline, _summarySet, resolution, 8);
+            Dispatch(Pass.Summary, resolution, 8);
             return new SimulationSnapshot(tickIndex, simTime, resolution,
                 _rd.TextureGetData(_summaryA, 0), _rd.TextureGetData(_summaryB, 0));
         }
 
-        private void Dispatch(Rid pipeline, Rid set, int resolution, int localSize)
+        private void Dispatch(Pass pass, int resolution, int localSize = 16)
         {
+            Rid set = GetSet(pass);
+            Rid pipeline = _pipelines[(int)pass];
             uint groups = (uint)((resolution + localSize - 1) / localSize);
             long list = _rd.ComputeListBegin();
             _rd.ComputeListBindComputePipeline(list, pipeline);
@@ -304,15 +390,11 @@ public partial class SimulationPipeline : Node
                 if (rid.IsValid) _rd.FreeRid(rid);
             }
 
-            Release(_initSet);
-            foreach (Rid set in _stepSets) Release(set);
-            Release(_summarySet);
-            Release(_initPipeline);
-            Release(_stepPipeline);
-            Release(_summaryPipeline);
-            Release(_initShader);
-            Release(_stepShader);
-            Release(_summaryShader);
+            foreach (Rid set in _sets.Values) Release(set);
+            _sets.Clear();
+            foreach (Rid pipeline in _pipelines) Release(pipeline);
+            foreach (Rid shader in _shaders) Release(shader);
+            foreach (var spirv in _imports) spirv?.Dispose();
             Release(_ubo);
             Release(_summaryA);
             Release(_summaryB);

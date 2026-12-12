@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://btays85xfs2ng"
+path="res://.godot/imported/sim_pass4_moisture_salinity.glsl-aa5c6ebb5141f16761aad0e5129c3d71.res"
+
+[deps]
+
+source_file="res://Shaders/Compute/sim_pass4_moisture_salinity.glsl"
+dest_files=["res://.godot/imported/sim_pass4_moisture_salinity.glsl-aa5c6ebb5141f16761aad0e5129c3d71.res"]
+
+[params]
+

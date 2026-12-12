@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://daiakocd38j2"
+path="res://.godot/imported/sim_pass3_erosion_talus.glsl-649f960b83f503cc9fd2beec83606ee8.res"
+
+[deps]
+
+source_file="res://Shaders/Compute/sim_pass3_erosion_talus.glsl"
+dest_files=["res://.godot/imported/sim_pass3_erosion_talus.glsl-649f960b83f503cc9fd2beec83606ee8.res"]
+
+[params]
+

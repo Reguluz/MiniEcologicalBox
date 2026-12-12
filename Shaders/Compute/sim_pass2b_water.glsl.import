@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://b5xealudp2ag5"
+path="res://.godot/imported/sim_pass2b_water.glsl-124f8c49bc41e44482cdd073ab4f35aa.res"
+
+[deps]
+
+source_file="res://Shaders/Compute/sim_pass2b_water.glsl"
+dest_files=["res://.godot/imported/sim_pass2b_water.glsl-124f8c49bc41e44482cdd073ab4f35aa.res"]
+
+[params]
+

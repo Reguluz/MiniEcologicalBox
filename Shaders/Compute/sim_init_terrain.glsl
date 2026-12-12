@@ -10,12 +10,14 @@ layout(std140, set = 0, binding = 0) uniform SimParamsBlock {
     vec4 ClimateParamsB;
     vec4 WaterParams;
     vec4 ErosionAndSoilParams;
+    vec4 ExtraPhysicsParams;
 } params;
 
 layout(rgba32f, set = 0, binding = 1) uniform writeonly image2D out_geo;
 layout(rgba32f, set = 0, binding = 2) uniform writeonly image2D out_water;
 layout(rgba32f, set = 0, binding = 3) uniform writeonly image2D out_flux;
 layout(rgba32f, set = 0, binding = 4) uniform writeonly image2D out_climate;
+layout(rgba32f, set = 0, binding = 5) uniform writeonly image2D out_env_mod;
 
 float bell(float x) {
     return exp(-x * x);
@@ -40,25 +42,56 @@ void main() {
     float foothills = 1.5 * sin(17.0 * x + 7.0 * y) * sin(16.0 * y) + 0.55 * sin(36.0 * x - 23.0 * y);
     float bay = smoothstep(0.68, 1.0, x + 0.085 * bell((y - 0.55) / 0.24) + 0.03 * sin(16.0 * y));
 
-    float upland = 14.0 - 18.0 * x + 27.0 * ridge + foothills;
+    // Spur ridges concentrate sheet runoff into tributaries below the snow line.
+    float spurs = sin(38.0 * y + 7.0 * x + 0.9 * sin(20.0 * x + 12.0 * y)) +
+        0.55 * sin(63.0 * y - 16.0 * x + sin(26.0 * x));
+    float upland = 14.0 - 18.0 * x + 27.0 * ridge + foothills +
+        2.15 * spurs * smoothstep(0.16, 0.32, x) * (1.0 - smoothstep(0.48, 0.7, x));
     float bedrock = mix(mix(upland, 8.6 - 16.0 * x, valley), -12.0, bay);
     float rock = smoothstep(9.0, 34.0, bedrock);
     float alluvium = max(valley * 0.85, delta);
     float sediment = mix(mix(0.85, 2.6, alluvium), 0.15, rock);
     float hardness = mix(mix(0.37, 0.15, alluvium), 0.75, rock);
-    float snow = 1.4 * smoothstep(26.0, 36.0, bedrock + sediment);
+
+    // Uneven colluvial fans on the windward face and the upper valley walls.
+    float slope = smoothstep(-0.03, 0.055, x - ridge_x) * smoothstep(5.0, 15.0, bedrock);
+    float headwaters = (1.0 - smoothstep(0.31, 0.50, x)) * bell(distance_to_river / 0.14);
+    float loose = max(slope, headwaters) * (1.0 - smoothstep(27.0, 35.0, bedrock));
+    float flutes = sin(85.0 * y + 17.0 * x + 1.6 * sin(26.0 * x + 21.0 * y));
+    float scarp = smoothstep(-0.85, 0.85, flutes + 0.6 * sin(59.0 * x - 45.0 * y) + 0.6 * sin(45.0 * y));
+    sediment = mix(sediment, 1.2 + 2.0 * scarp, loose);
+    hardness = mix(hardness, 0.16, loose);
+
+    // A scoured channel opens onto a broad shallow alluvial fan. Its central
+    // shoal splits the initial spring freshet into two distributaries.
+    float reach = smoothstep(0.20, 0.43, x) * (1.0 - smoothstep(0.68, 0.78, x));
+    float fan = smoothstep(0.52, 0.67, x);
+    float width = 0.027 + 0.063 * fan;
+    float channel = 1.0 - smoothstep(width * 0.55, width * 1.6, distance_to_river);
+    float shelf = 1.0 - smoothstep(0.08, 0.22, distance_to_river);
+    vec2 shoal = vec2((x - 0.655) / 0.057, (y - river + 0.008 * sin(56.0 * x)) / 0.059);
+    float bar = bell(shoal.x * shoal.x) * bell(shoal.y * shoal.y);
+    bedrock += reach * (2.35 * shelf - 3.15 * channel);
+    bedrock = mix(bedrock, 2.75 - 9.0 * (x - 0.65) - sediment, bar);
+    float snow = 3.2 * smoothstep(19.5, 35.0, bedrock + sediment);
     precise float h = bedrock + sediment + 0.35 * snow;
 
-    float stream = (0.15 + 0.4 * smoothstep(0.0, 0.68, x)) *
-        (1.0 - smoothstep(0.005, 0.018, distance_to_river)) * smoothstep(sea - 0.5, sea, h);
-    float depth = max(stream, sea - h);
+    float stream = (0.65 + 1.3 * reach) * (1.0 - smoothstep(0.004, 0.018, distance_to_river));
+    float flood_level = 12.0 - 15.0 * x + 1.45 * bell((x - 0.655) / 0.055);
+    float flood = (1.0 - smoothstep(0.050, 0.11, distance_to_river)) * max(0.0, flood_level - h);
+    float depth = max(mix(stream, flood, smoothstep(0.25, 0.46, x)), sea - h);
+
+    // The initial receding spring flood carries a pulse of fine sediment.
+    float load = 2.35 * smoothstep(0.525, 0.615, x) * (1.0 - smoothstep(0.665, 0.705, x)) *
+        smoothstep(0.05, 0.75, depth) * (1.0 - smoothstep(0.046, 0.072, distance_to_river));
     float coast = 1.0 - smoothstep(sea, sea + 3.0, h);
     float moisture = mix(0.32 - 0.18 * rock, 1.0, max(coast, valley));
-    float salinity = 1.0 - smoothstep(sea - 3.0, sea + 0.5, h);
+    float salinity = params.ExtraPhysicsParams.w * (1.0 - smoothstep(sea - 3.0, sea + 0.5, h));
     precise float temperature = params.ClimateParamsA.x - params.ClimateParamsA.y * max(0.0, h - sea);
 
+    imageStore(out_env_mod, p, vec4(0.0));
     imageStore(out_geo, p, vec4(bedrock, sediment, hardness, snow));
-    imageStore(out_water, p, vec4(depth, 0.0, 0.0, 0.0));
+    imageStore(out_water, p, vec4(depth, load, 0.0, 0.0));
     imageStore(out_flux, p, vec4(0.0));
-    imageStore(out_climate, p, vec4(temperature, moisture, params.ClimateParamsB.z, salinity));
+    imageStore(out_climate, p, vec4(clamp(temperature, -25.0, 45.0), moisture, params.ClimateParamsB.z, salinity));
 }

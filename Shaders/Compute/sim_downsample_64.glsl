@@ -10,6 +10,7 @@ layout(std140, set = 0, binding = 0) uniform SimParamsBlock {
     vec4 ClimateParamsB;
     vec4 WaterParams;
     vec4 ErosionAndSoilParams;
+    vec4 ExtraPhysicsParams;
 } params;
 
 layout(rgba32f, set = 0, binding = 1) uniform readonly image2D in_geo;
@@ -31,7 +32,7 @@ float slope_degrees(ivec2 p) {
     ivec2 dy = ivec2(0, 1);
     vec2 difference = vec2(height_at(p + dx) - height_at(p - dx),
                            height_at(p + dy) - height_at(p - dy));
-    return degrees(atan(length(difference) / (2.0 * params.WaterParams.z)));
+    return degrees(atan(length(difference) / max(2.0 * params.WaterParams.z, 1e-5)));
 }
 
 void main() {
@@ -54,7 +55,7 @@ void main() {
             b += vec4(climate.r, climate.g, climate.a, geo.a);
         }
     }
-    float count = float((end.x - start.x) * (end.y - start.y));
+    float count = max(1.0, float((end.x - start.x) * (end.y - start.y)));
     imageStore(out_summary_a, cell, a / count);
     imageStore(out_summary_b, cell, b / count);
 }

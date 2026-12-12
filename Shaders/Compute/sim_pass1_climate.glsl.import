@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://d0tjtjsu66vuf"
+path="res://.godot/imported/sim_pass1_climate.glsl-e6662c2c9ae3cca1da7749aa9c01b823.res"
+
+[deps]
+
+source_file="res://Shaders/Compute/sim_pass1_climate.glsl"
+dest_files=["res://.godot/imported/sim_pass1_climate.glsl-e6662c2c9ae3cca1da7749aa9c01b823.res"]
+
+[params]
+
