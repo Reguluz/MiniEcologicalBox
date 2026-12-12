@@ -1,0 +1,15 @@
+[gd_resource type="Resource" script_class="DioramaConfig" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://Scripts/Data/DioramaConfig.cs" id="1_config"]
+
+[resource]
+script = ExtResource("1_config")
+Id = "core:default_diorama"
+DisplayName = "标准 256 微缩沙盘"
+SourceModId = "core"
+GridResolution = 256
+WorldSize = 64.0
+HeightScale = 1.0
+BaseThickness = 6.0
+SeaLevel = 0.0
+ContainerStyleId = "core:wooden_tray"

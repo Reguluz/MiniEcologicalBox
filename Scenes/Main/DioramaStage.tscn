@@ -1,0 +1,175 @@
+[gd_scene load_steps=20 format=3]
+
+[ext_resource type="Script" path="res://Scripts/Core/GameBootstrap.cs" id="1_bootstrap"]
+[ext_resource type="Resource" path="res://Resources/Configs/DefaultDioramaConfig.tres" id="2_config"]
+[ext_resource type="Script" path="res://Scripts/Core/SimulationClock.cs" id="3_clock"]
+[ext_resource type="Script" path="res://Scripts/Camera/DioramaCameraController.cs" id="4_camera"]
+
+[sub_resource type="ProceduralSkyMaterial" id="SkyMaterial_cream"]
+sky_top_color = Color(0.79, 0.87, 0.87, 1)
+sky_horizon_color = Color(1, 0.936, 0.817, 1)
+sky_curve = 0.3
+ground_bottom_color = Color(0.72, 0.785, 0.72, 1)
+ground_horizon_color = Color(1, 0.936, 0.817, 1)
+ground_curve = 0.62
+sun_angle_max = 8.0
+
+[sub_resource type="Sky" id="Sky_cream"]
+sky_material = SubResource("SkyMaterial_cream")
+
+[sub_resource type="Environment" id="Environment_afternoon"]
+background_mode = 2
+sky = SubResource("Sky_cream")
+ambient_light_source = 3
+ambient_light_energy = 0.65
+tonemap_mode = 2
+tonemap_white = 5.0
+ssao_enabled = true
+ssao_radius = 1.6
+ssao_intensity = 1.3
+glow_enabled = true
+glow_intensity = 0.25
+glow_hdr_threshold = 1.15
+adjustment_enabled = true
+adjustment_contrast = 1.02
+adjustment_saturation = 0.94
+
+[sub_resource type="FastNoiseLite" id="Noise_grain"]
+frequency = 0.05
+
+[sub_resource type="Gradient" id="Gradient_grain"]
+colors = PackedColorArray(0.935, 0.894, 0.86, 1, 1, 1, 1, 1)
+
+[sub_resource type="NoiseTexture2D" id="Texture_grain"]
+seamless = true
+color_ramp = SubResource("Gradient_grain")
+noise = SubResource("Noise_grain")
+
+[sub_resource type="StandardMaterial3D" id="Material_clay"]
+albedo_color = Color(0.82, 0.627, 0.488, 1)
+albedo_texture = SubResource("Texture_grain")
+roughness = 0.96
+uv1_scale = Vector3(0.064, 0.064, 0.064)
+uv1_triplanar = true
+
+[sub_resource type="BoxMesh" id="Box_soil"]
+resource_local_to_scene = true
+material = SubResource("Material_clay")
+size = Vector3(64, 4, 64)
+
+[sub_resource type="StandardMaterial3D" id="Material_wood"]
+albedo_color = Color(0.565, 0.335, 0.194, 1)
+albedo_texture = SubResource("Texture_grain")
+roughness = 0.7
+uv1_scale = Vector3(0.012, 0.6, 0.012)
+uv1_triplanar = true
+
+[sub_resource type="BoxMesh" id="Box_tray"]
+resource_local_to_scene = true
+material = SubResource("Material_wood")
+size = Vector3(66, 2, 66)
+
+[sub_resource type="StandardMaterial3D" id="Material_sage"]
+albedo_color = Color(0.648, 0.744, 0.743, 1)
+roughness = 1.0
+
+[sub_resource type="PlaneMesh" id="Plane_tabletop"]
+material = SubResource("Material_sage")
+size = Vector2(1200, 1200)
+
+[sub_resource type="StyleBoxFlat" id="Style_hud"]
+content_margin_left = 18.0
+content_margin_top = 13.0
+content_margin_right = 18.0
+content_margin_bottom = 13.0
+bg_color = Color(0.995, 0.965, 0.889, 0.89)
+border_width_left = 1
+border_width_top = 1
+border_width_right = 1
+border_width_bottom = 1
+border_color = Color(1, 1, 0.97, 0.75)
+corner_radius_top_left = 16
+corner_radius_top_right = 16
+corner_radius_bottom_right = 16
+corner_radius_bottom_left = 16
+shadow_color = Color(0.216, 0.144, 0.092, 0.12)
+shadow_size = 6
+shadow_offset = Vector2(0, 3)
+
+[sub_resource type="SystemFont" id="Font_hud"]
+font_names = PackedStringArray("Microsoft YaHei UI", "PingFang SC", "Noto Sans CJK SC")
+font_weight = 500
+
+[sub_resource type="LabelSettings" id="Label_hud"]
+line_spacing = 4.0
+font = SubResource("Font_hud")
+font_size = 15
+font_color = Color(0.24, 0.198, 0.148, 1)
+
+[node name="DioramaStage" type="Node3D" node_paths=PackedStringArray("SimClock", "CameraController", "StatusLabel", "PlaceholderSoilMesh", "PlaceholderTrayMesh")]
+script = ExtResource("1_bootstrap")
+ActiveConfig = ExtResource("2_config")
+SimClock = NodePath("SimulationClock")
+CameraController = NodePath("DioramaCameraPivot")
+StatusLabel = NodePath("CozyHud/Card/StatusLabel")
+PlaceholderSoilMesh = NodePath("PlaceholderDiorama/SoilBlock")
+PlaceholderTrayMesh = NodePath("PlaceholderDiorama/WoodenTray")
+
+[node name="SimulationClock" type="Node" parent="."]
+script = ExtResource("3_clock")
+
+[node name="DioramaCameraPivot" type="Node3D" parent="."]
+rotation_degrees = Vector3(-42, 45, 0)
+script = ExtResource("4_camera")
+Config = ExtResource("2_config")
+
+[node name="Camera3D" type="Camera3D" parent="DioramaCameraPivot"]
+position = Vector3(0, 0, 62)
+v_offset = -18.498
+current = true
+fov = 74.0
+near = 0.1
+far = 300.0
+
+[node name="WorldEnvironment" type="WorldEnvironment" parent="."]
+environment = SubResource("Environment_afternoon")
+
+[node name="SunLight" type="DirectionalLight3D" parent="."]
+rotation_degrees = Vector3(-36, -42, 0)
+light_color = Color(1, 0.882, 0.738, 1)
+light_energy = 1.43
+light_angular_distance = 5.0
+shadow_enabled = true
+shadow_opacity = 0.76
+directional_shadow_blend_splits = true
+directional_shadow_max_distance = 180.0
+
+[node name="PlaceholderDiorama" type="Node3D" parent="."]
+
+[node name="SoilBlock" type="MeshInstance3D" parent="PlaceholderDiorama"]
+position = Vector3(0, -2, 0)
+mesh = SubResource("Box_soil")
+
+[node name="WoodenTray" type="MeshInstance3D" parent="PlaceholderDiorama"]
+position = Vector3(0, -5, 0)
+mesh = SubResource("Box_tray")
+
+[node name="Tabletop" type="MeshInstance3D" parent="PlaceholderDiorama/WoodenTray"]
+position = Vector3(0, -1.02, 0)
+cast_shadow = 0
+mesh = SubResource("Plane_tabletop")
+
+[node name="CozyHud" type="CanvasLayer" parent="."]
+
+[node name="Card" type="PanelContainer" parent="CozyHud"]
+offset_left = 22.0
+offset_top = 22.0
+offset_right = 282.0
+offset_bottom = 22.0
+mouse_filter = 2
+theme_override_styles/panel = SubResource("Style_hud")
+
+[node name="StatusLabel" type="Label" parent="CozyHud/Card"]
+layout_mode = 2
+mouse_filter = 2
+label_settings = SubResource("Label_hud")
