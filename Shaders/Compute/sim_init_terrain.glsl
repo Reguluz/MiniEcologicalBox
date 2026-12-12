@@ -37,7 +37,10 @@ void main() {
     float valley = bell(distance_to_river / (0.06 + 0.05 * x));
     float delta = bell((x - 0.65) / 0.14) * bell(distance_to_river / 0.16);
     float ridge_x = 0.17 + 0.05 * sin(12.0 * y) + 0.018 * sin(31.0 * y);
-    float ridge = bell((x - ridge_x) / 0.15) *
+    // A lower, broader shoulder carries the spurs out towards the coast.
+    float crest = bell((x - ridge_x) / 0.135);
+    float shoulder = bell((x - ridge_x - 0.065) / 0.225);
+    float ridge = (0.63 * crest + 0.37 * shoulder) *
         (0.52 + 0.48 * bell((y - 0.22) / 0.14) + 0.37 * bell((y - 0.80) / 0.15));
     float foothills = 1.5 * sin(17.0 * x + 7.0 * y) * sin(16.0 * y) + 0.55 * sin(36.0 * x - 23.0 * y);
     float bay = smoothstep(0.68, 1.0, x + 0.085 * bell((y - 0.55) / 0.24) + 0.03 * sin(16.0 * y));
@@ -46,7 +49,7 @@ void main() {
     float spurs = sin(38.0 * y + 7.0 * x + 0.9 * sin(20.0 * x + 12.0 * y)) +
         0.55 * sin(63.0 * y - 16.0 * x + sin(26.0 * x));
     float upland = 14.0 - 18.0 * x + 27.0 * ridge + foothills +
-        2.15 * spurs * smoothstep(0.16, 0.32, x) * (1.0 - smoothstep(0.48, 0.7, x));
+        2.65 * spurs * smoothstep(0.10, 0.32, x) * (1.0 - smoothstep(0.48, 0.7, x));
     float bedrock = mix(mix(upland, 8.6 - 16.0 * x, valley), -12.0, bay);
     float rock = smoothstep(9.0, 34.0, bedrock);
     float alluvium = max(valley * 0.85, delta);
@@ -59,7 +62,7 @@ void main() {
     float loose = max(slope, headwaters) * (1.0 - smoothstep(27.0, 35.0, bedrock));
     float flutes = sin(85.0 * y + 17.0 * x + 1.6 * sin(26.0 * x + 21.0 * y));
     float scarp = smoothstep(-0.85, 0.85, flutes + 0.6 * sin(59.0 * x - 45.0 * y) + 0.6 * sin(45.0 * y));
-    sediment = mix(sediment, 1.2 + 2.0 * scarp, loose);
+    sediment = mix(sediment, 1.0 + 1.4 * scarp, loose);
     hardness = mix(hardness, 0.16, loose);
 
     // A scoured channel opens onto a broad shallow alluvial fan. Its central
@@ -71,9 +74,12 @@ void main() {
     float shelf = 1.0 - smoothstep(0.08, 0.22, distance_to_river);
     vec2 shoal = vec2((x - 0.655) / 0.057, (y - river + 0.008 * sin(56.0 * x)) / 0.059);
     float bar = bell(shoal.x * shoal.x) * bell(shoal.y * shoal.y);
-    bedrock += reach * (2.35 * shelf - 3.15 * channel);
+    float thalweg = bell(distance_to_river / 0.016) * (1.0 - fan);
+    bedrock += reach * (2.35 * shelf - 3.15 * channel - 0.85 * thalweg);
     bedrock = mix(bedrock, 2.75 - 9.0 * (x - 0.65) - sediment, bar);
-    float snow = 3.2 * smoothstep(19.5, 35.0, bedrock + sediment);
+    // Start the snow fringe near the melt isotherm to avoid a board-wide
+    // melt pulse on warm lower slopes during the first few seconds.
+    float snow = 2.65 * smoothstep(24.25, 36.0, bedrock + sediment);
     precise float h = bedrock + sediment + 0.35 * snow;
 
     float stream = (0.65 + 1.3 * reach) * (1.0 - smoothstep(0.004, 0.018, distance_to_river));
@@ -82,7 +88,7 @@ void main() {
     float depth = max(mix(stream, flood, smoothstep(0.25, 0.46, x)), sea - h);
 
     // The initial receding spring flood carries a pulse of fine sediment.
-    float load = 2.35 * smoothstep(0.525, 0.615, x) * (1.0 - smoothstep(0.665, 0.705, x)) *
+    float load = 0.65 * smoothstep(0.525, 0.615, x) * (1.0 - smoothstep(0.665, 0.705, x)) *
         smoothstep(0.05, 0.75, depth) * (1.0 - smoothstep(0.046, 0.072, distance_to_river));
     float coast = 1.0 - smoothstep(sea, sea + 3.0, h);
     float moisture = mix(0.32 - 0.18 * rock, 1.0, max(coast, valley));

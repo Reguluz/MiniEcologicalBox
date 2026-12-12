@@ -45,7 +45,11 @@ void main() {
         if (p.y == 0) flux.b = 0.0;
         if (p.y == last) flux.a = 0.0;
     }
-    float volume = imageLoad(in_water, p).r * cell * cell;
+    // Limit each face to its wetted cross-section times the 2B velocity cap.
+    // Otherwise a thin stream can empty a whole cell in 25 ms (20 m/s).
+    float depth = imageLoad(in_water, p).r;
+    flux = min(flux, vec4(depth * cell * 6.0));
+    float volume = depth * cell * cell;
     float scale = min(1.0, volume / max((dot(flux, vec4(1.0)) + 1e-6) * dt_sub, 1e-5));
     imageStore(out_flux, p, flux * scale);
 }

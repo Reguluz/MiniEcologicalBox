@@ -1,0 +1,15 @@
+[gd_resource type="Resource" script_class="ToolDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://Scripts/Data/ToolDefinition.cs" id="1_tool"]
+
+[resource]
+script = ExtResource("1_tool")
+Id = "core:climate_shift"
+DisplayName = "降温调温"
+KernelOpId = "climate"
+SupportsReverseMode = true
+PrimaryModeLabel = "局部降温"
+SecondaryModeLabel = "局部回暖"
+ShortcutKeyLabel = "V"
+AccentColor = Color(0.62, 0.84, 0.96, 1.0)
+StrengthPerSecond = 18.0

@@ -1,4 +1,4 @@
-[gd_scene load_steps=21 format=3]
+[gd_scene load_steps=25 format=3]
 
 [ext_resource type="Script" path="res://Scripts/Core/GameBootstrap.cs" id="1_bootstrap"]
 [ext_resource type="Resource" path="res://Resources/Configs/DefaultDioramaConfig.tres" id="2_config"]
@@ -8,6 +8,7 @@
 [ext_resource type="Resource" path="res://Resources/Configs/DefaultSimulationParameters.tres" id="6_params"]
 [ext_resource type="Script" path="res://Scripts/Rendering/DioramaRenderer.cs" id="7_renderer"]
 [ext_resource type="Resource" path="res://Resources/Containers/WoodenTrayStyle.tres" id="8_tray"]
+[ext_resource type="Script" path="res://Scripts/Tools/DioramaToolController.cs" id="9_tools"]
 
 [sub_resource type="ProceduralSkyMaterial" id="SkyMaterial_cream"]
 sky_top_color = Color(0.745, 0.855, 0.9, 1)
@@ -114,7 +115,42 @@ shader_parameter/water = false
 shader = SubResource("Shader_preview")
 shader_parameter/water = true
 
-[node name="DioramaStage" type="Node3D" node_paths=PackedStringArray("SimClock", "Pipeline", "CameraController", "StatusLabel", "DebugPanel", "GeoPreview", "WaterPreview", "Renderer")]
+[sub_resource type="StyleBoxFlat" id="Style_dock"]
+content_margin_left = 9.0
+content_margin_top = 8.0
+content_margin_right = 9.0
+content_margin_bottom = 8.0
+bg_color = Color(0.995, 0.965, 0.889, 0.93)
+corner_radius_top_left = 30
+corner_radius_top_right = 30
+corner_radius_bottom_left = 30
+corner_radius_bottom_right = 30
+shadow_color = Color(0.216, 0.144, 0.092, 0.16)
+shadow_size = 8
+shadow_offset = Vector2(0, 3)
+
+[sub_resource type="StyleBoxFlat" id="Style_mode"]
+bg_color = Color(0.82, 0.875, 0.76, 0.88)
+corner_radius_top_left = 20
+corner_radius_top_right = 20
+corner_radius_bottom_left = 20
+corner_radius_bottom_right = 20
+
+[sub_resource type="Theme" id="Theme_dock"]
+default_font = SubResource("Font_hud")
+default_font_size = 15
+Button/colors/font_color = Color(0.24, 0.198, 0.148, 1)
+Button/colors/font_hover_color = Color(0.18, 0.14, 0.1, 1)
+Button/colors/font_pressed_color = Color(0.13, 0.1, 0.07, 1)
+Button/colors/font_hover_pressed_color = Color(0.13, 0.1, 0.07, 1)
+Button/colors/font_disabled_color = Color(0.28, 0.29, 0.22, 1)
+Button/styles/normal = SubResource("Style_mode")
+Button/styles/hover = SubResource("Style_mode")
+Button/styles/pressed = SubResource("Style_mode")
+Button/styles/disabled = SubResource("Style_mode")
+Label/colors/font_color = Color(0.29, 0.26, 0.21, 1)
+
+[node name="DioramaStage" type="Node3D" node_paths=PackedStringArray("SimClock", "Pipeline", "CameraController", "StatusLabel", "DebugPanel", "GeoPreview", "WaterPreview", "Renderer", "ToolController", "ToolDock")]
 script = ExtResource("1_bootstrap")
 ActiveConfig = ExtResource("2_config")
 SimClock = NodePath("SimulationClock")
@@ -125,6 +161,8 @@ DebugPanel = NodePath("CozyHud/DebugPanel")
 GeoPreview = NodePath("CozyHud/DebugPanel/Grid/Geo")
 WaterPreview = NodePath("CozyHud/DebugPanel/Grid/Water")
 Renderer = NodePath("DioramaRenderer")
+ToolController = NodePath("DioramaToolController")
+ToolDock = NodePath("CozyHud/ToolDock/Row")
 
 [node name="SimulationClock" type="Node" parent="."]
 script = ExtResource("3_clock")
@@ -181,7 +219,7 @@ offset_left = 22.0
 offset_top = 22.0
 offset_right = 282.0
 offset_bottom = 22.0
-mouse_filter = 2
+mouse_filter = 0
 theme_override_styles/panel = SubResource("Style_hud")
 
 [node name="StatusLabel" type="Label" parent="CozyHud/Card"]
@@ -199,7 +237,7 @@ offset_top = 22.0
 offset_right = -22.0
 offset_bottom = 22.0
 grow_horizontal = 0
-mouse_filter = 2
+mouse_filter = 0
 theme_override_styles/panel = SubResource("Style_hud")
 
 [node name="Grid" type="GridContainer" parent="CozyHud/DebugPanel"]
@@ -234,3 +272,37 @@ custom_minimum_size = Vector2(160, 160)
 layout_mode = 2
 mouse_filter = 2
 expand_mode = 1
+
+[node name="ToolDock" type="PanelContainer" parent="CozyHud"]
+anchor_left = 0.5
+anchor_right = 0.5
+anchor_top = 1.0
+anchor_bottom = 1.0
+offset_top = -22.0
+offset_bottom = -22.0
+grow_horizontal = 2
+grow_vertical = 0
+mouse_filter = 0
+theme = SubResource("Theme_dock")
+theme_override_styles/panel = SubResource("Style_dock")
+
+[node name="Row" type="HBoxContainer" parent="CozyHud/ToolDock"]
+layout_mode = 2
+mouse_filter = 0
+theme_override_constants/separation = 6
+
+[node name="Radius" type="Label" parent="CozyHud/ToolDock/Row"]
+custom_minimum_size = Vector2(112, 0)
+layout_mode = 2
+mouse_filter = 0
+tooltip_text = "按 [ / ] 或 Ctrl + 滚轮调整半径，Esc 收起工具"
+horizontal_alignment = 1
+
+[node name="Mode" type="Button" parent="CozyHud/ToolDock/Row"]
+custom_minimum_size = Vector2(108, 40)
+layout_mode = 2
+focus_mode = 0
+mouse_filter = 0
+
+[node name="DioramaToolController" type="Node" parent="."]
+script = ExtResource("9_tools")

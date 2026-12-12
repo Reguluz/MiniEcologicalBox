@@ -1,0 +1,16 @@
+[gd_resource type="Resource" script_class="ToolDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://Scripts/Data/ToolDefinition.cs" id="1_tool"]
+
+[resource]
+script = ExtResource("1_tool")
+Id = "core:artificial_reclamation"
+DisplayName = "人工围垦"
+KernelOpId = "reclamation"
+SupportsReverseMode = true
+PrimaryModeLabel = "筑堤围垦"
+SecondaryModeLabel = "挖除疏浚"
+ShortcutKeyLabel = "B"
+AccentColor = Color(0.65, 0.77, 0.56, 1.0)
+TargetHardness = 0.85
+StrengthPerSecond = 22.0

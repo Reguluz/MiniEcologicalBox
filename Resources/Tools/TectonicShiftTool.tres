@@ -1,0 +1,15 @@
+[gd_resource type="Resource" script_class="ToolDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://Scripts/Data/ToolDefinition.cs" id="1_tool"]
+
+[resource]
+script = ExtResource("1_tool")
+Id = "core:tectonic_shift"
+DisplayName = "板块运动"
+KernelOpId = "tectonic"
+SupportsReverseMode = true
+PrimaryModeLabel = "挤压隆起"
+SecondaryModeLabel = "断层沉降"
+ShortcutKeyLabel = "Z"
+AccentColor = Color(0.84, 0.56, 0.36, 1.0)
+RequiresDragVector = true

@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using Godot;
 using InModifiedYear.Core;
 using InModifiedYear.Data;
+using InModifiedYear.Tools;
 using Texture2DRD = Godot.Texture2Drd;
 
 namespace InModifiedYear.Simulation;
@@ -32,6 +33,8 @@ public partial class SimulationPipeline : Node
     private int _gridResolution;
     private int _downsampleResolution;
     private long _resetGeneration;
+    private ulong _lastStrokeReadback;
+    private bool _pendingStrokeReadback;
 
     public override void _Ready()
     {
@@ -73,6 +76,7 @@ public partial class SimulationPipeline : Node
         if (Clock == null) return;
 
         _resetGeneration++;
+        _pendingStrokeReadback = false;
         LatestSnapshot = null;
         EmitSignal(SignalName.SimulationReset);
         QueuePass(0, Clock.FixedTickInterval, reset: true, readback: true);
@@ -84,13 +88,41 @@ public partial class SimulationPipeline : Node
         QueuePass(tickIndex, fixedDt, reset: false, readback: interval > 0 && tickIndex % interval == 0);
     }
 
+    public void EnqueueToolStroke(ToolStrokeRequest request)
+    {
+        if (_state == null || Clock == null || Parameters == null || Config == null) return;
+        if (!ToolStrokeCommand.TryPack(request, _gridResolution, Parameters.CellLength, Config.SeaLevel, out var block))
+        {
+            GD.PushWarning($"Invalid stroke or unavailable kernel: {request.KernelOpId}");
+            return;
+        }
+
+        if (request.KernelOpId == "wind" && request.DragMeters.Length() >= request.RadiusMeters)
+        {
+            float weight = 1 - Mathf.Exp(-0.35f * request.StrengthDt);
+            float angle = Mathf.LerpAngle(Parameters.GetNormalizedWindDirection().Angle(), request.DragMeters.Angle(), weight);
+            Parameters.WindDirection = Vector2.FromAngle(angle);
+            Parameters.WindSpeed = Mathf.Clamp(Mathf.Lerp(Parameters.WindSpeed, 2.5f, weight), 0.1f, 2.5f);
+        }
+
+        ulong now = Time.GetTicksMsec();
+        bool readback = Clock.IsPaused || request.IsPulse || now - _lastStrokeReadback >= 80;
+        if (readback) _lastStrokeReadback = now;
+        _pendingStrokeReadback = !readback;
+        QueueRender(Clock.TotalTicks, Clock.TotalSimTime, readback, state => state.ApplyTool(block));
+    }
+
+    // Flush the last sub-interval edit without advancing the simulation.
+    public void FinishToolStroke()
+    {
+        if (!_pendingStrokeReadback || Clock == null) return;
+        _pendingStrokeReadback = false;
+        QueueRender(Clock.TotalTicks, Clock.TotalSimTime, true, null);
+    }
+
     private void QueuePass(long tickIndex, float fixedDt, bool reset, bool readback)
     {
-        if (_state is not { } state)
-            return;
-
         // Capture values on the main thread. No Node or Resource reads in the render callback.
-        long generation = _resetGeneration;
         double simTime = reset ? 0 : Clock!.TotalSimTime;
         var p = Parameters!;
         Vector2 wind = p.GetNormalizedWindDirection();
@@ -109,15 +141,23 @@ public partial class SimulationPipeline : Node
             EvaporationCoeff = p.EvaporationCoeff, SeaSalinity = p.SeaSalinity
         };
 
+        QueueRender(tickIndex, simTime, readback, state => state.Run(block, reset));
+    }
+
+    private void QueueRender(long tickIndex, double simTime, bool readback, Action<RenderState>? run)
+    {
+        if (_state is not { } state) return;
+        long generation = _resetGeneration;
+        int resolution = _downsampleResolution;
         RenderingServer.CallOnRenderThread(Callable.From(() =>
         {
             if (state.Failed) return;
             try
             {
-                state.Run(block, reset);
+                run?.Invoke(state);
                 if (!readback) return;
 
-                var snapshot = state.ReadSnapshot(block.DownsampleRes, tickIndex, simTime);
+                var snapshot = state.ReadSnapshot(resolution, tickIndex, simTime);
                 var display = state.DisplayRids;
                 Callable.From(() =>
                 {
@@ -175,18 +215,18 @@ public partial class SimulationPipeline : Node
     private sealed class RenderState
     {
         private RenderingDevice _rd = null!;
-        private enum Pass { Init, Climate, Flux, Water, Erosion, Moisture, Summary }
+        private enum Pass { Init, Climate, Flux, Water, Erosion, Moisture, Summary, Tool }
         private static readonly string[] ShaderNames =
         [
             "sim_init_terrain", "sim_pass1_climate", "sim_pass2a_flux", "sim_pass2b_water",
-            "sim_pass3_erosion_talus", "sim_pass4_moisture_salinity", "sim_downsample_64"
+            "sim_pass3_erosion_talus", "sim_pass4_moisture_salinity", "sim_downsample_64", "sim_apply_tool"
         ];
 
         private readonly Rid[] _shaders = new Rid[ShaderNames.Length];
         private readonly Rid[] _pipelines = new Rid[ShaderNames.Length];
         private readonly Dictionary<long, Rid> _sets = new();
         private readonly RDShaderSpirV?[] _imports = new RDShaderSpirV?[ShaderNames.Length];
-        private Rid _ubo, _summaryA, _summaryB;
+        private Rid _ubo, _toolUbo, _summaryA, _summaryB;
         private readonly PingPongTexturePair[] _fields = new PingPongTexturePair[5];
         private PingPongTexturePair Geo => _fields[0];
         private PingPongTexturePair Water => _fields[1];
@@ -216,6 +256,7 @@ public partial class SimulationPipeline : Node
             _rd = RenderingServer.GetRenderingDevice()
                 ?? throw new InvalidOperationException("A RenderingDevice renderer is required.");
             _ubo = Require(_rd.UniformBufferCreate((uint)bytes.Length, bytes), "uniform buffer");
+            _toolUbo = Require(_rd.UniformBufferCreate(64), "tool uniform buffer");
             for (int i = 0; i < _fields.Length; i++)
                 _fields[i] = new PingPongTexturePair(_rd, block.GridRes);
             _summaryA = PingPongTexturePair.CreateTexture(_rd, block.DownsampleRes);
@@ -232,11 +273,10 @@ public partial class SimulationPipeline : Node
 
         private Rid GetSet(Pass pass)
         {
-            // Only climate and erosion bind the alternating environment textures.
             int mask = pass is Pass.Init or Pass.Summary ? 0 :
                 Geo.ReadIndex | Water.ReadIndex << 1 | Flux.ReadIndex << 2 |
                 Climate.ReadIndex << 3;
-            if (pass is Pass.Climate or Pass.Erosion) mask |= EnvMod.ReadIndex << 4;
+            if (pass is Pass.Climate or Pass.Erosion or Pass.Tool) mask |= EnvMod.ReadIndex << 4;
             long key = ((long)pass << 5) | (uint)mask;
             if (_sets.TryGetValue(key, out Rid set)) return set;
 
@@ -253,6 +293,8 @@ public partial class SimulationPipeline : Node
                 Pass.Moisture => CreateSet(shader, Geo.ReadRid, Water.ReadRid, Climate.ReadRid, Climate.WriteRid),
                 Pass.Summary => CreateSet(shader, Geo.DisplayRid, Water.DisplayRid, Climate.DisplayRid,
                     _summaryA, _summaryB),
+                Pass.Tool => CreateSet(shader, Geo.ReadRid, EnvMod.ReadRid, Water.ReadRid,
+                    Geo.WriteRid, EnvMod.WriteRid),
                 _ => throw new ArgumentOutOfRangeException(nameof(pass))
             };
             _sets.Add(key, set);
@@ -296,6 +338,7 @@ public partial class SimulationPipeline : Node
         private Rid CreateSet(Rid shader, params Rid[] images)
         {
             var uniforms = new Godot.Collections.Array<RDUniform>();
+            Rid buffer = shader == _shaders[(int)Pass.Tool] ? _toolUbo : _ubo;
             for (int i = 0; i <= images.Length; i++)
             {
                 var uniform = new RDUniform
@@ -303,7 +346,7 @@ public partial class SimulationPipeline : Node
                     Binding = i,
                     UniformType = i == 0 ? RenderingDevice.UniformType.UniformBuffer : RenderingDevice.UniformType.Image
                 };
-                uniform.AddId(i == 0 ? _ubo : images[i - 1]);
+                uniform.AddId(i == 0 ? buffer : images[i - 1]);
                 uniforms.Add(uniform);
             }
             try
@@ -334,6 +377,9 @@ public partial class SimulationPipeline : Node
             }
 
             int grid = block.GridRes;
+            // After brush edits both Geo copies agree. Start regular ticks on
+            // the persistent display RID so their even swap count ends there.
+            Geo.ResetReadIndex();
             Dispatch(Pass.Climate, grid);
             Geo.Swap();
             Water.Swap();
@@ -356,6 +402,26 @@ public partial class SimulationPipeline : Node
 
             Dispatch(Pass.Moisture, grid);
             Climate.Swap();
+        }
+
+        public void ApplyTool(in ToolUniformBlock block)
+        {
+            byte[] bytes = ToolUniformBlock.ToBytes(block);
+            if (_rd.BufferUpdate(_toolUbo, 0, (uint)bytes.Length, bytes) != Error.Ok)
+                throw new InvalidOperationException("Cannot update tool parameters.");
+            Dispatch(Pass.Tool, block.GridRes);
+            Geo.Swap();
+            EnvMod.Swap();
+            SyncDisplay(Geo, block.GridRes);
+            SyncDisplay(EnvMod, block.GridRes);
+        }
+
+        private void SyncDisplay(PingPongTexturePair pair, int grid)
+        {
+            if (pair.ReadRid == pair.DisplayRid) return;
+            if (_rd.TextureCopy(pair.ReadRid, pair.DisplayRid, Vector3.Zero, Vector3.Zero,
+                new Vector3(grid, grid, 1), 0, 0, 0, 0) != Error.Ok)
+                throw new InvalidOperationException("Cannot synchronize edited field.");
         }
 
         public SimulationSnapshot ReadSnapshot(int resolution, long tickIndex, double simTime)
@@ -390,6 +456,7 @@ public partial class SimulationPipeline : Node
             foreach (Rid shader in _shaders) Release(shader);
             foreach (var spirv in _imports) spirv?.Dispose();
             Release(_ubo);
+            Release(_toolUbo);
             Release(_summaryA);
             Release(_summaryB);
             foreach (var pair in _fields) pair?.FreeRids(_rd);

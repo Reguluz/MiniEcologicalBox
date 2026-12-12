@@ -1,0 +1,16 @@
+[gd_resource type="Resource" script_class="ToolDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://Scripts/Data/ToolDefinition.cs" id="1_tool"]
+
+[resource]
+script = ExtResource("1_tool")
+Id = "core:seismic_tremor"
+DisplayName = "地震"
+KernelOpId = "seismic"
+SupportsReverseMode = false
+PrimaryModeLabel = "震碎滑坡"
+SecondaryModeLabel = ""
+ShortcutKeyLabel = "X"
+AccentColor = Color(0.86, 0.44, 0.39, 1.0)
+IsSinglePulse = true
+StrengthPerSecond = 3.0

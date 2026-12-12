@@ -63,12 +63,32 @@ void main() {
               / max(2.0 * params.WaterParams.z, 1e-5);
     float rain = b.z * (0.35 + 0.65 * vapor) + b.y * speed * vapor * max(0.0, dot(dir, grad));
     if (temp <= 1.5) {
-        geo.a = min(12.0, geo.a + rain * dt);
+        geo.a = min(3.5, geo.a + rain * dt);
     } else {
         float melt = min(geo.a, b.w * max(0.0, temp - 2.0) * dt);
         geo.a -= melt;
         water.r += rain * dt + melt;
     }
+
+    // Only unsaturated, permeable soil can accept runoff. Keep the exchange
+    // here while both output fields are writable, before the two pipe steps.
+    const float soil_capacity = 0.060; // metres of water at saturation
+    float pore_space = (1.0 - climate.g) * soil_capacity;
+    float permeability = 1.0 - geo.b;
+    float infiltration = min(water.r, pore_space * min(1.0, params.ErosionAndSoilParams.w * permeability * dt));
+    water.r -= infiltration;
+    climate.g = min(1.0, climate.g + infiltration / soil_capacity);
+
+    // Convert the fractional drying rate to metres using a 15 mm active layer.
+    // Spend the potential loss once, on standing water then on moist soil.
+    float evaporation = 0.015 * params.ExtraPhysicsParams.z * max(0.0, temp)
+                      * (1.0 + 0.35 * speed) * dt;
+    float evaporated = min(water.r, evaporation);
+    water.r -= evaporated;
+    climate.g *= max(0.0, 1.0 - (evaporation - evaporated) / soil_capacity);
+
+    float sublimation = 0.012 * speed * max(0.0, geo.a - 2.2) * dt;
+    geo.a = max(0.0, geo.a - sublimation);
     climate.rb = vec2(temp, rain);
     imageStore(out_geo, p, geo);
     imageStore(out_water, p, water);

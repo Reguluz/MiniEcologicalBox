@@ -67,15 +67,23 @@ vec2 slide(vec4 from, vec4 to, float quake, float edge_len_cells, float wet) {
     float edge_m = edge_len_cells * params.WaterParams.z;
     float hardness = 0.5 * (from.b + to.b);
     float sediment_limit = params.ExtraPhysicsParams.x * edge_m * (1.0 + 0.85 * hardness)
-                         * (1.0 - 0.55 * quake) * (1.0 - 0.25 * wet);
+                         * (1.0 - 0.55 * quake) * (1.0 - 0.12 * wet);
     float bedrock_limit = params.ExtraPhysicsParams.y * edge_m * (1.0 - 0.45 * quake);
     float drop = max(0.0, height(from) - height(to));
     float rock_excess = max(0.0, from.r - to.r - bedrock_limit);
     // Subcritical wet sand creeps downhill within the same symmetric edge budget.
-    float creep = 0.32 * params.TimeAndScale.x * wet * min(drop, sediment_limit);
+    float creep = 0.010 * params.TimeAndScale.x * wet * min(drop, sediment_limit);
     float soil = min(from.g / 12.0, (0.125 * max(0.0, drop - sediment_limit) + creep) / edge_len_cells);
     float rock = min(max(0.0, from.r + 20.0) / 12.0, 0.15 * rock_excess / edge_len_cells);
     return vec2(soil, rock);
+}
+
+// Reserve room for all eight incoming edges without clipping mass at the receiver.
+float snow_slide(vec4 from, vec4 to, float edge_dist_meters) {
+    float snow_limit = 0.50 * edge_dist_meters;
+    float drop = (from.r + from.g + from.a) - (to.r + to.g + to.a);
+    float budget = min(from.a / 12.0, max(0.0, 3.5 - to.a) / 8.0);
+    return min(budget, 0.10 * max(0.0, drop - snow_limit));
 }
 
 void main() {
@@ -91,6 +99,7 @@ void main() {
     vec4 elevations = vec4(height(g));
     vec2 loss = vec2(0.0);
     float gain = 0.0;
+    float snow_delta = 0.0;
     for (int i = 0; i < 8; ++i) {
         ivec2 q = p + offsets[i];
         // Clamping diagonals would count some boundary edges twice.
@@ -98,7 +107,10 @@ void main() {
         vec4 neighbor = imageLoad(in_geo, q);
         if (i < 4) elevations[i] = height(neighbor);
         float distance_cells = i < 4 ? 1.0 : sqrt(2.0);
-        float wet = smoothstep(0.0, 0.005, max(water.r, imageLoad(in_water, q).r));
+        float edge_m = distance_cells * params.WaterParams.z;
+        snow_delta += snow_slide(neighbor, g, edge_m) - snow_slide(g, neighbor, edge_m);
+        // A transient rain film should not destabilize a whole hillside.
+        float wet = smoothstep(0.02, 0.15, max(water.r, imageLoad(in_water, q).r));
         float quake = clamp(max(env.a, imageLoad(in_env_mod, q).a), 0.0, 1.0);
         loss += slide(g, neighbor, quake, distance_cells, wet);
         vec2 incoming = slide(neighbor, g, quake, distance_cells, wet);
@@ -107,6 +119,7 @@ void main() {
     // Apply the edge budget before hydraulic exchange to avoid spending soil twice.
     g.r = max(-20.0, g.r - loss.y);
     g.g = max(0.0, g.g - loss.x + gain);
+    g.a += snow_delta;
 
     vec2 gradient = (elevations.ga - elevations.rb) / max(2.0 * params.WaterParams.z, 1e-5);
     float slope = length(gradient);
@@ -115,7 +128,7 @@ void main() {
     if (capacity > suspended) {
         float demand = coeff.y * (1.0 - 0.85 * g.b) * (capacity - suspended) * dt;
         float soil = min(g.g, demand);
-        float rock = min(g.r + 20.0, 0.08 * (demand - soil));
+        float rock = min(g.r + 20.0, 0.006 * (demand - soil));
         g.g -= soil;
         g.r -= rock;
         suspended += soil + rock;

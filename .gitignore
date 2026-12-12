@@ -2,6 +2,7 @@
 .godot/
 .import/
 export_presets.cfg
+Export/
 *.translation
 
 # Godot-specific ignores

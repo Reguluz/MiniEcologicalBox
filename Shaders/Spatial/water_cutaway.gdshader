@@ -49,7 +49,7 @@ void fragment() {
     }
     float absorption = 1.0 - exp(-0.22 * water.r);
     // The top blends over warm sand, while the cut faces retain their original tint.
-    vec3 shallow = top ? vec3(0.15593, 0.52099, 0.66539) : vec3(0.27050, 0.66539, 0.63760);
+    vec3 shallow = top ? vec3(0.075, 0.49, 0.67) : vec3(0.27050, 0.66539, 0.63760);
     vec3 sediment = top ? vec3(0.59720, 0.33245, 0.13843) : vec3(0.49102, 0.38133, 0.21586);
     vec3 tint = mix(shallow, vec3(0.04971, 0.25016, 0.34191), absorption);
     tint = mix(tint, sediment, 0.65 * (1.0 - exp(-3.0 * water.g)));
@@ -57,6 +57,7 @@ void fragment() {
     float highlight;
     if (top) {
         float speed = length(water.ba);
+        opacity += 0.24 * smoothstep(0.12, 0.65, speed) * (1.0 - absorption);
         vec2 axis = speed > 0.001 ? water.ba / speed : vec2(0.8, -0.6);
         float along = dot(v_xz, axis);
         float across = dot(v_xz, vec2(-axis.y, axis.x));
@@ -74,11 +75,14 @@ void fragment() {
         float width = max(0.055, 1.45 * fwidth(v_below_surface));
         highlight = 0.65 * (1.0 - smoothstep(0.0, width, v_below_surface));
     }
+    float brush = top ? brush_mask(UV) : 0.0;
     if ((top && edge_fade <= 0.005) || (!top && water.r < 0.008)) {
         discard;
     }
     ALBEDO = mix(tint, vec3(0.77582, 0.97345, 0.89627), highlight);
-    ALPHA = min(0.94, opacity + highlight * 0.36) * (top ? edge_fade : 1.0);
+    ALBEDO = mix(ALBEDO, brush_color.rgb, brush);
+    EMISSION = brush * (brush_color.rgb * 0.78 + vec3(0.11));
+    ALPHA = min(0.96, opacity + highlight * 0.36 + brush * 0.6) * (top ? edge_fade : 1.0);
     ROUGHNESS = top ? 0.43 : 0.50;
     SPECULAR = 0.22;
 }

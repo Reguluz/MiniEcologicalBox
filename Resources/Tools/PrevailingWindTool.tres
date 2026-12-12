@@ -1,0 +1,16 @@
+[gd_resource type="Resource" script_class="ToolDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://Scripts/Data/ToolDefinition.cs" id="1_tool"]
+
+[resource]
+script = ExtResource("1_tool")
+Id = "core:prevailing_wind"
+DisplayName = "大风"
+KernelOpId = "wind"
+SupportsReverseMode = false
+PrimaryModeLabel = "引导季风"
+SecondaryModeLabel = ""
+ShortcutKeyLabel = "C"
+AccentColor = Color(0.51, 0.78, 0.86, 1.0)
+RequiresDragVector = true
+StrengthPerSecond = 4.0

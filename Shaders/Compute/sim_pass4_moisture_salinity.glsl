@@ -29,7 +29,6 @@ void main() {
     vec4 climate = imageLoad(in_climate, p);
     float dt = params.TimeAndScale.x;
     float seep = params.ErosionAndSoilParams.w;
-    float wettest = 0.0;
     float moisture_delta = 0.0;
     float salt_delta = 0.0;
     float total_weight = 0.0;
@@ -37,7 +36,6 @@ void main() {
         ivec2 q = clamp(p + offsets[i], ivec2(0), ivec2(last));
         vec4 other = imageLoad(in_climate, q);
         vec4 flow = imageLoad(in_water, q);
-        wettest = max(wettest, flow.r);
         moisture_delta += other.g - climate.g;
 
         // The same wet edge gates both diffusion and upwind freshwater flushing.
@@ -49,12 +47,9 @@ void main() {
         total_weight += weight;
     }
 
-    float moisture = climate.g;
-    if (water.r > 0.02) moisture = mix(moisture, 1.0, min(1.0, 5.0 * dt));
-    moisture += 1.8 * climate.b * dt;
-    if (wettest > 0.02) moisture += max(0.0, 0.85 - moisture) * seep * dt;
-    moisture += 0.25 * seep * dt * moisture_delta;
-    moisture -= params.ExtraPhysicsParams.z * max(0.0, climate.r) * (1.0 + 0.35 * params.ClimateParamsB.x) * dt;
+    // Pass 1 already exchanged water with the soil. Lateral seepage only
+    // redistributes that store across the four symmetric edges.
+    float moisture = climate.g + 0.25 * min(1.0, seep * dt) * moisture_delta;
 
     float salt = climate.a + salt_delta / max(1.0, total_weight);
     salt *= exp(-0.45 * climate.b * dt);

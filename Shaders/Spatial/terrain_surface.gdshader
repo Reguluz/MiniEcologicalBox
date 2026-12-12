@@ -61,7 +61,9 @@ void fragment() {
         tint = mix(tint, vec3(0.62396, 0.19120, 0.08022), 0.54 * aa_ramp(24.0, 40.0, slope_deg));
         tint = mix(tint, vec3(0.09990, 0.09759, 0.05613), 0.52 * line);
     }
-    ALBEDO = tint;
+    float brush = brush_mask(UV) * (1.0 - smoothstep(0.04, 0.16, water.r));
+    ALBEDO = mix(tint, brush_color.rgb, brush);
+    EMISSION = brush * (brush_color.rgb * 0.78 + vec3(0.11));
     ROUGHNESS = mix(0.93, 0.75, wet);
     SPECULAR = 0.24;
 }

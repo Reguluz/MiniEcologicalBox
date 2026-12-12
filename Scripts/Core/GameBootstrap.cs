@@ -4,6 +4,7 @@ using InModifiedYear.Data;
 using InModifiedYear.Modding;
 using InModifiedYear.Rendering;
 using InModifiedYear.Simulation;
+using InModifiedYear.Tools;
 
 namespace InModifiedYear.Core;
 
@@ -18,6 +19,8 @@ public partial class GameBootstrap : Node3D
     [Export] public TextureRect? GeoPreview { get; set; }
     [Export] public TextureRect? WaterPreview { get; set; }
     [Export] public DioramaRenderer? Renderer { get; set; }
+    [Export] public DioramaToolController? ToolController { get; set; }
+    [Export] public HBoxContainer? ToolDock { get; set; }
 
     public ModRegistry<DioramaConfig> Configs { get; } = new();
     public ModRegistry<SimulationParameters> SimulationConfigs { get; } = new();
@@ -46,6 +49,8 @@ public partial class GameBootstrap : Node3D
                 GD.PushWarning($"Invalid simulation parameters: {error}");
             Pipeline.SnapshotUpdated += OnSnapshotUpdated;
             Pipeline.SimulationReset += OnSimulationReset;
+            if (Renderer != null && ToolDock != null)
+                ToolController?.Initialize(Pipeline, Renderer, ToolDock);
         }
 
         _focus = CameraController?.GetNodeOrNull<Camera3D>("Camera3D")?.Attributes as CameraAttributesPractical;
@@ -78,6 +83,15 @@ public partial class GameBootstrap : Node3D
         _gpuStats = "GPU 重置中";
         _resetFeedback = 1.5;
         UpdateHud();
+    }
+
+    public override void _Input(InputEvent @event)
+    {
+        // Stop-filtered HUD controls must not interrupt an orbit or pan crossing them.
+        if (@event is InputEventMouseMotion motion &&
+            (motion.ButtonMask & (MouseButtonMask.Right | MouseButtonMask.Middle)) != 0 &&
+            GetViewport().GuiGetHoveredControl() != null)
+            CameraController?._UnhandledInput(motion);
     }
 
     public override void _UnhandledInput(InputEvent @event)
