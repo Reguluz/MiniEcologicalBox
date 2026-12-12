@@ -28,7 +28,7 @@ float height(vec4 g) {
     return g.r + g.g + 0.35 * g.a;
 }
 
-// At 20 Hz the maximum displacement is 0.3 cells per axis. Keep the
+// At 20 Hz and 0.5 m spacing the maximum displacement is 0.6 cells per axis. Keep the
 // backtrace within the one-ring stencil even for custom clock settings.
 vec2 departure(ivec2 p) {
     vec2 v = imageLoad(in_water, p).ba;
@@ -63,14 +63,18 @@ float advect(ivec2 p) {
 
 // Both ends evaluate this same directed transfer from immutable input.
 // Eight edges can spend at most two thirds of either donor budget.
-vec2 slide(vec4 from, vec4 to, float quake, float distance_cells, float wet_factor) {
+vec2 slide(vec4 from, vec4 to, float quake, float edge_len_cells, float wet) {
+    float edge_m = edge_len_cells * params.WaterParams.z;
     float hardness = 0.5 * (from.b + to.b);
-    float sediment_limit = params.ExtraPhysicsParams.x * (1.0 + 0.85 * hardness) * (1.0 - 0.55 * quake);
-    float bedrock_limit = params.ExtraPhysicsParams.y * (1.0 - 0.45 * quake);
-    float soil_excess = (height(from) - height(to)) / distance_cells - sediment_limit * wet_factor;
-    float rock_excess = (from.r - to.r) / distance_cells - bedrock_limit;
-    float soil = min(from.g / 12.0, 0.125 * max(0.0, soil_excess));
-    float rock = min(max(0.0, from.r + 20.0) / 12.0, 0.15 * max(0.0, rock_excess));
+    float sediment_limit = params.ExtraPhysicsParams.x * edge_m * (1.0 + 0.85 * hardness)
+                         * (1.0 - 0.55 * quake) * (1.0 - 0.25 * wet);
+    float bedrock_limit = params.ExtraPhysicsParams.y * edge_m * (1.0 - 0.45 * quake);
+    float drop = max(0.0, height(from) - height(to));
+    float rock_excess = max(0.0, from.r - to.r - bedrock_limit);
+    // Subcritical wet sand creeps downhill within the same symmetric edge budget.
+    float creep = 0.32 * params.TimeAndScale.x * wet * min(drop, sediment_limit);
+    float soil = min(from.g / 12.0, (0.125 * max(0.0, drop - sediment_limit) + creep) / edge_len_cells);
+    float rock = min(max(0.0, from.r + 20.0) / 12.0, 0.15 * rock_excess / edge_len_cells);
     return vec2(soil, rock);
 }
 
@@ -94,10 +98,10 @@ void main() {
         vec4 neighbor = imageLoad(in_geo, q);
         if (i < 4) elevations[i] = height(neighbor);
         float distance_cells = i < 4 ? 1.0 : sqrt(2.0);
-        float wet_factor = max(water.r, imageLoad(in_water, q).r) > 0.01 ? 0.75 : 1.0;
+        float wet = smoothstep(0.0, 0.005, max(water.r, imageLoad(in_water, q).r));
         float quake = clamp(max(env.a, imageLoad(in_env_mod, q).a), 0.0, 1.0);
-        loss += slide(g, neighbor, quake, distance_cells, wet_factor);
-        vec2 incoming = slide(neighbor, g, quake, distance_cells, wet_factor);
+        loss += slide(g, neighbor, quake, distance_cells, wet);
+        vec2 incoming = slide(neighbor, g, quake, distance_cells, wet);
         gain += incoming.x + incoming.y;
     }
     // Apply the edge budget before hydraulic exchange to avoid spending soil twice.

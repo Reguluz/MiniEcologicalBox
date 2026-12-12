@@ -49,8 +49,9 @@ void main() {
 
     float vapor = 0.72;
     float previous = sea;
+    float step_cells = 8.0 / max(params.WaterParams.z, 0.1);
     for (int k = 8; k > 0 && speed > 1e-5; --k) {
-        ivec2 q = inside(p - ivec2(round(dir * (8.0 * float(k)))));
+        ivec2 q = inside(p - ivec2(round(dir * (step_cells * float(k)))));
         float h = height_at(q);
         if (imageLoad(in_water, q).r > 0.05) vapor = min(1.0, vapor + 0.14);
         vapor = max(0.08, vapor - 0.018 * max(0.0, h - max(previous, sea)));

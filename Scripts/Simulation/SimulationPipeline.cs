@@ -232,11 +232,11 @@ public partial class SimulationPipeline : Node
 
         private Rid GetSet(Pass pass)
         {
-            // Init and summary always bind A. The five simulation passes alternate
-            // between two masks each, including across any number of resets.
+            // Only climate and erosion bind the alternating environment textures.
             int mask = pass is Pass.Init or Pass.Summary ? 0 :
                 Geo.ReadIndex | Water.ReadIndex << 1 | Flux.ReadIndex << 2 |
-                Climate.ReadIndex << 3 | EnvMod.ReadIndex << 4;
+                Climate.ReadIndex << 3;
+            if (pass is Pass.Climate or Pass.Erosion) mask |= EnvMod.ReadIndex << 4;
             long key = ((long)pass << 5) | (uint)mask;
             if (_sets.TryGetValue(key, out Rid set)) return set;
 
@@ -339,11 +339,15 @@ public partial class SimulationPipeline : Node
             Water.Swap();
             Climate.Swap();
 
-            Dispatch(Pass.Flux, grid);
-            Flux.Swap();
-
-            Dispatch(Pass.Water, grid);
-            Water.Swap();
+            // Each pipe kernel integrates half the fixed tick. All four display
+            // fields now swap an even number of times and finish on their A RID.
+            for (int substep = 0; substep < 2; substep++)
+            {
+                Dispatch(Pass.Flux, grid);
+                Flux.Swap();
+                Dispatch(Pass.Water, grid);
+                Water.Swap();
+            }
 
             Dispatch(Pass.Erosion, grid);
             Geo.Swap();
@@ -352,16 +356,6 @@ public partial class SimulationPipeline : Node
 
             Dispatch(Pass.Moisture, grid);
             Climate.Swap();
-
-            // EnvMod has no display consumer. Preserve the active read index on copy.
-            var size = new Vector3(grid, grid, 1);
-            for (int i = 0; i < 4; i++)
-            {
-                var pair = _fields[i];
-                if (pair.ReadRid != pair.DisplayRid && _rd.TextureCopy(pair.ReadRid, pair.DisplayRid,
-                    Vector3.Zero, Vector3.Zero, size, 0, 0, 0, 0) != Error.Ok)
-                    throw new InvalidOperationException("Cannot copy simulation field to display.");
-            }
         }
 
         public SimulationSnapshot ReadSnapshot(int resolution, long tickIndex, double simTime)

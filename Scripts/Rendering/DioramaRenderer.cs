@@ -84,7 +84,7 @@ public partial class DioramaRenderer : Node3D
             var material = new ShaderMaterial { Shader = shader };
             material.SetShaderParameter("state_geo_tex", Pipeline.GeoTexture);
             material.SetShaderParameter("height_scale", Config.HeightScale);
-            if (!water) material.SetShaderParameter("base_thickness", thickness);
+            material.SetShaderParameter("base_thickness", thickness);
             var instance = new MeshInstance3D { Name = name, Mesh = mesh, MaterialOverride = material };
             if (water)
             {
@@ -99,7 +99,6 @@ public partial class DioramaRenderer : Node3D
         _terrain.SetShaderParameter("state_water_tex", Pipeline.WaterTexture);
         _terrain.SetShaderParameter("state_climate_tex", Pipeline.ClimateTexture);
         _terrain.SetShaderParameter("world_size", size);
-        _terrain.SetShaderParameter("grid_res", n);
         _terrain.SetShaderParameter("overlay_mode", CurrentOverlayMode);
         Field("StrataSkirt", DioramaMeshBuilder.BuildStrataSkirtMesh(n, size, thickness), StrataShader);
         var water = Field("WaterVolume", DioramaMeshBuilder.BuildWaterVolumeMesh(n, size), WaterShader, true);

@@ -29,7 +29,7 @@ void main() {
     if (any(greaterThan(p, ivec2(last)))) return;
 
     vec4 pipe = params.WaterParams;
-    float dt = params.TimeAndScale.x;
+    float dt_sub = 0.5 * params.TimeAndScale.x;
     float cell = max(pipe.z, 1e-5);
     float sea = params.TimeAndScale.w;
     // Open edges see a sea-level reservoir. Inflow is handled by relaxation in 2B.
@@ -37,8 +37,8 @@ void main() {
                          p.x < last ? level(p + ivec2(1, 0)) : sea,
                          p.y > 0 ? level(p - ivec2(0, 1)) : sea,
                          p.y < last ? level(p + ivec2(0, 1)) : sea);
-    vec4 flux = max(vec4(0.0), imageLoad(in_flux, p) * max(0.0, 1.0 - pipe.w * dt)
-                  + (dt * pipe.y * pipe.x / cell) * (level(p) - adjacent));
+    vec4 flux = max(vec4(0.0), imageLoad(in_flux, p) * max(0.0, 1.0 - pipe.w * dt_sub)
+                  + (dt_sub * pipe.y * pipe.x / cell) * (level(p) - adjacent));
     if (params.GridAndTick.z == 1) {
         if (p.x == 0) flux.r = 0.0;
         if (p.x == last) flux.g = 0.0;
@@ -46,6 +46,6 @@ void main() {
         if (p.y == last) flux.a = 0.0;
     }
     float volume = imageLoad(in_water, p).r * cell * cell;
-    float scale = min(1.0, volume / max((dot(flux, vec4(1.0)) + 1e-6) * dt, 1e-5));
+    float scale = min(1.0, volume / max((dot(flux, vec4(1.0)) + 1e-6) * dt_sub, 1e-5));
     imageStore(out_flux, p, flux * scale);
 }

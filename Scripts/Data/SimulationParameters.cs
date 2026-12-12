@@ -19,8 +19,8 @@ public partial class SimulationParameters : IdentifiableResource
 
     [ExportGroup("Water")]
     [Export] public float Gravity { get; set; } = 9.81f;
-    [Export] public float PipeArea { get; set; } = 0.6f;
-    [Export] public float CellLength { get; set; } = 1.0f;
+    [Export] public float PipeArea { get; set; } = 0.30f;
+    [Export] public float CellLength { get; set; } = 0.5f;
     [Export] public float FluxDamping { get; set; } = 0.25f;
     [Export] public string BoundaryPolicyId { get; set; } = "core:open_sea";
 

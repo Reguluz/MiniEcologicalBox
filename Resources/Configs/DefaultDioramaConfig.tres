@@ -5,9 +5,9 @@
 [resource]
 script = ExtResource("1_config")
 Id = "core:default_diorama"
-DisplayName = "标准 256 微缩沙盘"
+DisplayName = "标准 512 高精微缩沙盘"
 SourceModId = "core"
-GridResolution = 256
+GridResolution = 512
 WorldSize = 64.0
 HeightScale = 0.25
 BaseThickness = 6.0

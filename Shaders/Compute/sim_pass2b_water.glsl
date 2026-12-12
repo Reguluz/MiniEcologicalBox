@@ -31,14 +31,16 @@ void main() {
                          p.y < last ? imageLoad(in_flux, p + ivec2(0, 1)).b : 0.0);
     vec4 net = incoming - outgoing;
     float cell = max(params.WaterParams.z, 1e-5);
-    float depth = max(0.0, water.r + params.TimeAndScale.x * dot(net, vec4(1.0)) / (cell * cell));
+    float dt_sub = 0.5 * params.TimeAndScale.x;
+    float depth = max(0.0, water.r + dt_sub * dot(net, vec4(1.0)) / (cell * cell));
     float avg = max(0.05, (water.r + depth) * 0.5);
     water.ba = clamp((net.rb - net.ga) / (2.0 * cell * avg), vec2(-6.0), vec2(6.0));
 
     if (params.GridAndTick.z == 0 && (p.x == 0 || p.y == 0 || p.x == last || p.y == last)) {
         vec4 g = imageLoad(in_geo, p);
         float target = params.TimeAndScale.w - (g.r + g.g + 0.35 * g.a);
-        depth = target > 0.0 ? mix(depth, target, 0.35) : depth * 0.85;
+        // Two half steps retain the original per-tick reservoir relaxation.
+        depth = target > 0.0 ? mix(target, depth, sqrt(0.65)) : depth * sqrt(0.85);
     }
     water.r = depth;
     imageStore(out_water, p, water);

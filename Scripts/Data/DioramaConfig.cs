@@ -6,9 +6,9 @@ namespace InModifiedYear.Data;
 [GlobalClass]
 public partial class DioramaConfig : IdentifiableResource
 {
-    [Export] public int GridResolution { get; set; } = 256;
+    [Export] public int GridResolution { get; set; } = 512;
     [Export] public float WorldSize { get; set; } = 64.0f;
-    [Export] public float HeightScale { get; set; } = 1.0f;
+    [Export] public float HeightScale { get; set; } = 0.25f;
     [Export] public float BaseThickness { get; set; } = 6.0f;
     [Export] public float SeaLevel { get; set; } = 0.0f;
     [Export] public string ContainerStyleId { get; set; } = "core:wooden_tray";
