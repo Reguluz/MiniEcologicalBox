@@ -1,0 +1,184 @@
+[gd_resource type="Resource" script_class="TimeOfDayProfile" format=3]
+
+[ext_resource type="Script" path="res://Scripts/Data/TimeOfDayProfile.cs" id="1_profile"]
+[ext_resource type="Script" path="res://Scripts/Data/TimeOfDayPhase.cs" id="2_phase"]
+
+[sub_resource type="Resource" id="Phase_night"]
+script = ExtResource("2_phase")
+Id = "core:night"
+DisplayName = "夜"
+Hour = 0
+Shortcut = true
+Zenith = Color(0.3216, 0.3451, 0.9569, 1)
+Horizon = Color(0.314, 0.631, 1.0, 1)
+KeyColor = Color(0.6353, 0.8000, 1.0000, 1)
+Energy = 0.92
+Elevation = 48
+Azimuth = 5
+Softness = 2.6
+Skylight = Color(0.7451, 0.7961, 1.0000, 1)
+Fill = 0.61
+Bounce = Color(0.6863, 0.5765, 1.0000, 1)
+Mist = Color(0.6275, 0.7294, 1.0000, 1)
+Moonlight = 1
+
+[sub_resource type="Resource" id="Phase_blue_hour"]
+script = ExtResource("2_phase")
+Id = "core:blue_hour"
+DisplayName = "拂晓"
+Hour = 4.5
+Shortcut = false
+Zenith = Color(0.5294, 0.3412, 0.9608, 1)
+Horizon = Color(0.9922, 0.5333, 0.8549, 1)
+KeyColor = Color(0.7647, 0.7765, 1.0000, 1)
+Energy = 0.82
+Elevation = 22
+Azimuth = 78
+Softness = 3
+Skylight = Color(0.8157, 0.8275, 1.0000, 1)
+Fill = 0.57
+Bounce = Color(0.9255, 0.6118, 0.7137, 1)
+Mist = Color(0.7882, 0.6745, 0.9765, 1)
+Moonlight = 0.7
+
+[sub_resource type="Resource" id="Phase_dawn"]
+script = ExtResource("2_phase")
+Id = "core:dawn"
+DisplayName = "晨"
+Hour = 6
+Shortcut = true
+Zenith = Color(1.0, 0.412, 0.52, 1)
+Horizon = Color(1.0000, 0.7490, 0.3843, 1)
+KeyColor = Color(1.0000, 0.7961, 0.5725, 1)
+Energy = 1.42
+Elevation = 23
+Azimuth = 110
+Softness = 2.3
+Skylight = Color(0.8353, 0.8941, 1.0000, 1)
+Fill = 0.55
+Bounce = Color(1.0000, 0.6510, 0.4784, 1)
+Mist = Color(1.0000, 0.8392, 0.7137, 1)
+Moonlight = 0.05
+
+[sub_resource type="Resource" id="Phase_morning"]
+script = ExtResource("2_phase")
+Id = "core:morning"
+DisplayName = "初晴"
+Hour = 8.5
+Shortcut = false
+Zenith = Color(0.3294, 0.5961, 1.0000, 1)
+Horizon = Color(0.3490, 0.9020, 1.0000, 1)
+KeyColor = Color(1.0000, 0.8941, 0.7529, 1)
+Energy = 1.36
+Elevation = 42
+Azimuth = 76
+Softness = 1.9
+Skylight = Color(0.8706, 0.9333, 1.0000, 1)
+Fill = 0.46
+Bounce = Color(1.0000, 0.7922, 0.5451, 1)
+Mist = Color(0.7216, 0.9098, 1.0000, 1)
+Moonlight = 0
+
+[sub_resource type="Resource" id="Phase_noon"]
+script = ExtResource("2_phase")
+Id = "core:noon"
+DisplayName = "昼"
+Hour = 12
+Shortcut = true
+Zenith = Color(0.0863, 0.6039, 1.0000, 1)
+Horizon = Color(0.3451, 0.9020, 1.0000, 1)
+KeyColor = Color(1.0000, 0.9529, 0.8471, 1)
+Energy = 1.13
+Elevation = 61
+Azimuth = -14
+Softness = 1.6
+Skylight = Color(0.8157, 0.9059, 1.0000, 1)
+Fill = 0.48
+Bounce = Color(1.0000, 0.7804, 0.5373, 1)
+Mist = Color(0.6980, 0.9137, 1.0000, 1)
+Moonlight = 0
+
+[sub_resource type="Resource" id="Phase_afternoon"]
+script = ExtResource("2_phase")
+Id = "core:afternoon"
+DisplayName = "午后"
+Hour = 16
+Shortcut = false
+Zenith = Color(0.2824, 0.6118, 1.0000, 1)
+Horizon = Color(0.4314, 0.8784, 0.9804, 1)
+KeyColor = Color(1.0000, 0.8745, 0.6745, 1)
+Energy = 1.43
+Elevation = 37
+Azimuth = -67
+Softness = 2
+Skylight = Color(0.8275, 0.9059, 1.0000, 1)
+Fill = 0.52
+Bounce = Color(1.0000, 0.7176, 0.4235, 1)
+Mist = Color(0.8000, 0.9294, 1.0000, 1)
+Moonlight = 0
+
+[sub_resource type="Resource" id="Phase_sunset"]
+script = ExtResource("2_phase")
+Id = "core:sunset"
+DisplayName = "暮"
+Hour = 18
+Shortcut = true
+Zenith = Color(1.0, 0.25, 0.55, 1)
+Horizon = Color(1.0, 0.55, 0.14, 1)
+KeyColor = Color(1.0000, 0.7059, 0.3490, 1)
+Energy = 1.94
+Elevation = 17
+Azimuth = -103
+Softness = 2.25
+Skylight = Color(0.8235, 0.8235, 1.0000, 1)
+Fill = 0.54
+Bounce = Color(1.0000, 0.5804, 0.3725, 1)
+Mist = Color(1.0000, 0.7333, 0.5569, 1)
+Moonlight = 0.22
+
+[sub_resource type="Resource" id="Phase_twilight"]
+script = ExtResource("2_phase")
+Id = "core:twilight"
+DisplayName = "晚霞"
+Hour = 19.5
+Shortcut = false
+Zenith = Color(0.5686, 0.2824, 0.9804, 1)
+Horizon = Color(1.0000, 0.3882, 0.6392, 1)
+KeyColor = Color(0.9608, 0.7216, 0.7961, 1)
+Energy = 1.19
+Elevation = 21
+Azimuth = -83
+Softness = 2.8
+Skylight = Color(0.7922, 0.7961, 1.0000, 1)
+Fill = 0.56
+Bounce = Color(0.9804, 0.5529, 0.6235, 1)
+Mist = Color(0.9373, 0.6353, 0.8510, 1)
+Moonlight = 0.61
+
+[sub_resource type="Resource" id="Phase_evening"]
+script = ExtResource("2_phase")
+Id = "core:evening"
+DisplayName = "星夜"
+Hour = 21
+Shortcut = false
+Zenith = Color(0.3294, 0.2980, 0.9804, 1)
+Horizon = Color(0.4627, 0.5922, 1.0000, 1)
+KeyColor = Color(0.6784, 0.7922, 1.0000, 1)
+Energy = 0.94
+Elevation = 36
+Azimuth = -47
+Softness = 2.65
+Skylight = Color(0.7451, 0.7961, 1.0000, 1)
+Fill = 0.6
+Bounce = Color(0.6980, 0.5882, 1.0000, 1)
+Mist = Color(0.6157, 0.6667, 1.0000, 1)
+Moonlight = 1
+
+[resource]
+script = ExtResource("1_profile")
+Id = "core:cartoon_day"
+DisplayName = "晴彩昼夜"
+DaySeconds = 480.0
+StartHour = 12.0
+AutoAdvance = true
+Phases = [SubResource("Phase_night"), SubResource("Phase_blue_hour"), SubResource("Phase_dawn"), SubResource("Phase_morning"), SubResource("Phase_noon"), SubResource("Phase_afternoon"), SubResource("Phase_sunset"), SubResource("Phase_twilight"), SubResource("Phase_evening")]

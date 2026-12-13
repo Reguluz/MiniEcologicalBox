@@ -55,12 +55,14 @@ public partial class CozyScenarioHud : Control
         return column;
     }
 
-    private PanelContainer Card(string name, float anchor, int x, int y, int radius = 20)
+    private PanelContainer Card(string name, float anchor, int x, int y, int radius = 20, bool bottom = false)
     {
         var card = Put(this, new PanelContainer
         {
             Name = name, MouseFilter = MouseFilterEnum.Stop, MouseForcePassScrollEvents = false,
             AnchorLeft = anchor, AnchorRight = anchor, OffsetLeft = x, OffsetRight = x, OffsetTop = y, OffsetBottom = y,
+            AnchorTop = bottom ? 1 : 0, AnchorBottom = bottom ? 1 : 0,
+            GrowVertical = bottom ? GrowDirection.Begin : GrowDirection.End,
             GrowHorizontal = anchor == 1 ? GrowDirection.Begin : anchor == 0 ? GrowDirection.End : GrowDirection.Both
         });
         var style = Box(new Color("fff8eaf2"), radius, 16, 13);
@@ -74,7 +76,7 @@ public partial class CozyScenarioHud : Control
         card.MinimumSizeChanged += () =>
         {
             card.ResetSize();
-            card.Position = new Vector2((Size.X - card.Size.X) * anchor + x, y);
+            card.Position = new Vector2((Size.X - card.Size.X) * anchor + x, bottom ? Size.Y - card.Size.Y + y : y);
         };
         return card;
     }
@@ -117,6 +119,7 @@ public partial class CozyScenarioHud : Control
     public void Initialize(GameBootstrap game)
     {
         _game = game;
+        if (game.Lighting.Initialized) BuildDayControls();
         var header = Row(Card("ChapterBar", 0.5f, 0, 22, 32));
         header.AddThemeConstantOverride("separation", 9);
         int i = 0;
@@ -177,6 +180,45 @@ public partial class CozyScenarioHud : Control
         Pipeline.SimulationReset += Rebuild;
         Pipeline.SnapshotUpdated += Snapshot;
         Rebuild();
+    }
+
+    private Label? _time;
+    private Button? _auto;
+    private int _lastMinute = -1;
+    private readonly List<(Button Button, float Hour)> _times = [];
+
+    private void BuildDayControls()
+    {
+        var clock = _game.Lighting;
+        var card = Card("DayControls", 0, 22, -22, 28, bottom: true);
+        var row = Row(card);
+        row.AddThemeConstantOverride("separation", 5);
+        _time = Text(row, "", 16);
+        _time.CustomMinimumSize = new(58, 0);
+        _auto = Chip(row, "自动", () => clock.Automatic = !clock.Automatic, Honey);
+        _auto.TooltipText = "自动流转跟随暂停与倍速  ·  再按锁定当前时刻";
+        _auto.ToggleMode = true;
+        foreach (var phase in clock.Profile.Phases.Where(p => p.Shortcut).OrderBy(p => p.Hour == 0 ? 24 : p.Hour))
+        {
+            var button = Chip(row, phase.DisplayName, () => clock.LockPhase(phase.Id),
+                phase.Zenith.Lerp(Colors.White, 0.72f));
+            button.ToggleMode = true;
+            button.TooltipText = $"锁定光照  ·  {TimeText((int)(phase.Hour * 60))}";
+            _times.Add((button, phase.Hour));
+        }
+    }
+
+    private static string TimeText(int minute) => $"{minute / 60:00}:{minute % 60:00}";
+
+    private void UpdateDayControls()
+    {
+        if (_time == null || _auto == null) return;
+        var clock = _game.Lighting;
+        int minute = (int)(clock.Hour * 60);
+        if (minute != _lastMinute) _time.Text = TimeText(_lastMinute = minute);
+        _auto.SetPressedNoSignal(clock.Automatic);
+        foreach (var (button, hour) in _times)
+            button.SetPressedNoSignal(!clock.Automatic && clock.Hour == hour);
     }
 
     public override void _ExitTree()
@@ -345,6 +387,7 @@ public partial class CozyScenarioHud : Control
     public override void _Process(double delta)
     {
         if (_game == null) return;
+        UpdateDayControls();
         if (_metrics.Visible)
         {
             double duration = Math.Max(0.01f, Scenario.RequiredStabilitySeconds);

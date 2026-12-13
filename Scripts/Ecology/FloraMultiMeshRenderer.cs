@@ -54,13 +54,16 @@ public partial class FloraMultiMeshRenderer : Node3D
                 UseColors = true, UseCustomData = true, Mesh = LowPolyBiotaMeshFactory.Create(stand.Species),
                 CustomAabb = new(new(-half, bottom, -half), new(half * 2, 85 * config.HeightScale + 5 - bottom, half * 2))
             };
-            AddChild(new MultiMeshInstance3D
+            var plants = new MultiMeshInstance3D
             {
                 // Ground cover receives shadows but need not enter every shadow cascade.
                 CastShadow = stand.Species.InstancesPerCell > 1 ? GeometryInstance3D.ShadowCastingSetting.Off
                     : GeometryInstance3D.ShadowCastingSetting.On,
                 Name = id.Replace(':', '_'), Multimesh = mesh, MaterialOverride = _material
-            });
+            };
+            var bounds = mesh.Mesh.GetAabb();
+            plants.SetInstanceShaderParameter("plant_span", new Vector2(bounds.Position.Y, bounds.Size.Y));
+            AddChild(plants);
             uint hash = 2166136261;
             foreach (char c in id) hash = unchecked((hash ^ c) * 16777619);
             _batches[id] = new Batch(mesh, hash, stand.Biomass.Length);

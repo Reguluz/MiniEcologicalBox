@@ -31,6 +31,7 @@ public partial class GameBootstrap : Node3D
     public ModRegistry<ScenarioDefinition> Scenarios { get; } = new();
     public ScenarioDefinition? Scenario { get; private set; }
     public GoalEvaluator Goals { get; private set; } = null!;
+    public TimeOfDay Lighting { get; private set; } = null!;
     public ModRegistry<DioramaConfig> Configs { get; } = new();
     public ModRegistry<SimulationParameters> SimulationConfigs { get; } = new();
 
@@ -128,6 +129,7 @@ public partial class GameBootstrap : Node3D
         ProcessPriority = 1; // Update the HUD after the clock and camera.
         if (Ecology != null)
         {
+            Lighting = GetNode<TimeOfDay>("TimeOfDay");
             Goals = GetNode<GoalEvaluator>("GoalEvaluator");
             Goals.Initialize(Ecology, Climates);
             if (Scenario != null)

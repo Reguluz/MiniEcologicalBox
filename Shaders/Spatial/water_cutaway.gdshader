@@ -2,9 +2,11 @@ shader_type spatial;
 render_mode blend_mix, depth_draw_always, cull_disabled;
 
 #include "field_sampling.gdshaderinc"
+#include "toy_light.gdshaderinc"
 
 uniform sampler2D state_climate_tex : filter_linear, repeat_disable;
 uniform sampler2D state_water_tex : filter_linear, repeat_disable;
+uniform sampler2D state_env_tex : filter_linear, repeat_disable;
 uniform float world_size = 64.0;
 
 varying vec2 v_xz;
@@ -78,6 +80,8 @@ void fragment() {
         float glint = smoothstep(0.83, 1.0, ripple) * smoothstep(0.12, 0.9, patches)
                     * (0.17 + 0.16 * min(speed, 1.0)) * resolved;
         float foam = foam_mask * (0.21 + 0.075 * ripple * resolved) * edge_fade;
+        vec2 wave_slope = vec2(cos(wave), sin(phase)) * (0.066 * resolved);
+        NORMAL = mat3(VIEW_MATRIX) * normalize(vec3(wave_slope.x, 1.0, wave_slope.y));
         highlight = glint + foam;
     } else {
         float width = max(0.055, 1.45 * fwidth(v_below_surface));
@@ -87,10 +91,22 @@ void fragment() {
     if ((top && edge_fade <= 0.005) || (!top && water.r < 0.008)) {
         discard;
     }
+    tint *= vec3(0.76, 1.03, 1.1);
     ALBEDO = mix(tint, vec3(0.77582, 0.97345, 0.89627), highlight);
     ALBEDO = mix(ALBEDO, brush_color.rgb, brush);
+    float fresnel = edge_light(NORMAL, VIEW);
+    vec3 reflection = mix(vec3(0.025, 0.6, 0.87), tod_mist.rgb, 0.35);
     EMISSION = brush * (brush_color.rgb * 0.48 + vec3(0.085));
+    EMISSION += (1.0 - brush) * (reflection * (0.085 + fresnel * 0.4) + tod_rim.rgb * highlight * 0.74);
+    if (top) EMISSION += (1.0 - brush) * spring_light(texture(state_env_tex, UV).r);
     ALPHA = min(0.96, opacity + highlight * 0.36 + brush * 0.32) * (top ? edge_fade : 1.0);
     ROUGHNESS = top ? 0.43 : 0.50;
     SPECULAR = 0.22;
+}
+
+void light() {
+    DIFFUSE_LIGHT += wrapped_diffuse(dot(NORMAL, LIGHT), LIGHT_COLOR, ATTENUATION);
+    float nh = max(dot(NORMAL, normalize(LIGHT + VIEW)), 0.0);
+    SPECULAR_LIGHT += tod_rim.rgb * (0.17 * smoothstep(0.945, 0.995, nh)
+                    + 0.67 * smoothstep(0.995, 0.9995, nh)) * ATTENUATION;
 }

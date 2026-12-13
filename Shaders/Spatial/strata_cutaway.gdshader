@@ -2,6 +2,7 @@ shader_type spatial;
 render_mode cull_back, diffuse_burley, specular_schlick_ggx;
 
 #include "field_sampling.gdshaderinc"
+#include "toy_light.gdshaderinc"
 
 varying vec3 v_local_pos;
 
@@ -26,7 +27,13 @@ void fragment() {
     tint = mix(tint, sand, smoothstep(-aa, aa, relative));
     float snow = smoothstep(0.0, aa, 0.35 * geo.a) * smoothstep(-aa, aa, relative - geo.g);
     tint = mix(tint, vec3(0.90466, 0.93011, 0.96469), snow);
-    ALBEDO = tint;
+    float foot = smoothstep(0.0, 2.0, v_local_pos.y + base_thickness);
+    ALBEDO = tint * mix(0.72, 1.0, foot);
+    EMISSION = ground_fill(ALBEDO, 0.0) + 0.04 * tod_rim.rgb * edge_light(NORMAL, VIEW);
     ROUGHNESS = 0.94;
     SPECULAR = 0.19;
+}
+
+void light() {
+    DIFFUSE_LIGHT += wrapped_diffuse(dot(NORMAL, LIGHT), LIGHT_COLOR, ATTENUATION);
 }

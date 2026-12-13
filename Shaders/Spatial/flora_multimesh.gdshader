@@ -2,6 +2,7 @@ shader_type spatial;
 render_mode cull_back, diffuse_burley, specular_schlick_ggx;
 
 #include "field_sampling.gdshaderinc"
+#include "toy_light.gdshaderinc"
 
 uniform float world_size = 64.0;
 uniform vec2 wind = vec2(-1.0, 0.22);
@@ -16,6 +17,8 @@ uniform bool swimming;
 uniform bool floating;
 uniform bool flying;
 uniform float body_height;
+instance uniform vec2 plant_span = vec2(0.0, 1.0);
+varying float crown;
 uniform float tail_end;
 // Snapshot anchor, then neck/stride/wag, wave/roll/draft or flap/bank/height.
 instance uniform vec4 pose;
@@ -26,6 +29,9 @@ mat2 turn(float a) {
 }
 
 void vertex() {
+    // Sample the unposed mesh, before growth, wind and terrain displacement.
+    crown = animal ? clamp(VERTEX.y / max(0.01, body_height), 0.0, 1.0)
+                   : clamp((VERTEX.y - plant_span.x) / max(0.01, plant_span.y), 0.0, 1.0);
     vec2 uv = MODEL_MATRIX[3].xz / world_size + 0.5;
     // The terrain maps its outermost vertices to texel centers, not texture edges.
     vec2 size = vec2(textureSize(state_geo_tex, 0));
@@ -111,7 +117,24 @@ void vertex() {
 }
 
 void fragment() {
-    ALBEDO = COLOR.rgb;
-    ROUGHNESS = 0.89;
-    SPECULAR = 0.21;
+    float height = smoothstep(0.0, 0.82, crown);
+    float up = (mat3(INV_VIEW_MATRIX) * NORMAL).y;
+    ALBEDO = COLOR.rgb * mix(animal ? 0.85 : 0.55, 1.04, height);
+    AO = mix(animal ? 0.82 : 0.6, 1.0, height);
+    EMISSION = ground_fill(ALBEDO, up) * mix(0.42, 0.9, height);
+    ROUGHNESS = 0.83;
+}
+
+void light() {
+    float nl = dot(NORMAL, LIGHT);
+    DIFFUSE_LIGHT += wrapped_diffuse(nl, LIGHT_COLOR, ATTENUATION);
+    float edge = edge_light(NORMAL, VIEW);
+    float back = smoothstep(-0.18, 0.75, -dot(VIEW, LIGHT));
+    float rim = edge * (0.12 + 0.34 * back + 0.15 * tod_bounce.a);
+    SPECULAR_LIGHT += tod_rim.rgb * rim * (0.32 + 0.68 * ATTENUATION);
+    if (!animal) {
+        float leaf = smoothstep(0.12, 0.63, crown) * smoothstep(0.035, 0.19, ALBEDO.g);
+        float transmission = leaf * back * tod_rim.a * smoothstep(-0.2, 0.75, -nl);
+        SPECULAR_LIGHT += vec3(1.0, 0.51, 0.065) * transmission * (0.06 + 0.34 * ATTENUATION);
+    }
 }

@@ -2,11 +2,14 @@ shader_type spatial;
 render_mode cull_back, diffuse_burley, specular_schlick_ggx;
 
 #include "field_sampling.gdshaderinc"
+#include "toy_light.gdshaderinc"
 
 uniform sampler2D state_water_tex : filter_linear, repeat_disable;
 uniform sampler2D state_climate_tex : filter_linear, repeat_disable;
 uniform float world_size = 64.0;
+uniform sampler2D state_env_tex : filter_linear, repeat_disable;
 uniform float sea_level;
+varying float snow_glaze;
 uniform int overlay_mode = 0;
 
 uniform sampler2DArray substrates : filter_linear_mipmap_anisotropic, repeat_enable;
@@ -168,7 +171,12 @@ void fragment() {
     }
     float brush = brush_mask(UV) * (1.0 - smoothstep(0.04, 0.16, water.r));
     ALBEDO = mix(clamp(tint, vec3(0.0), vec3(1.0)), brush_color.rgb, brush);
+    float clear = (overlay_mode == 0 && !niche_active) ? 1.0 - brush : 0.0;
+    snow_glaze = clear * snow;
     EMISSION = brush * (brush_color.rgb * 0.43 + vec3(0.085));
+    EMISSION += ground_fill(ALBEDO, world_normal.y);
+    EMISSION += clear * spring_light(texture(state_env_tex, UV).r) * (1.0 - smoothstep(0.0, 0.34, water.r));
+    EMISSION += snow_glaze * (0.1 * tod_mist.rgb + 0.28 * edge_light(NORMAL, VIEW) * tod_rim.rgb);
     if (niche_active) {
         // Interpolate the two masks independently to keep the outline soft
         // without inventing amber strips along a green-to-empty transition.
@@ -181,4 +189,11 @@ void fragment() {
     }
     ROUGHNESS = clamp(detail.paint.a - 0.09 * wet * (1.0 - snow), 0.32, 1.0);
     SPECULAR = 0.24;
+}
+
+void light() {
+    DIFFUSE_LIGHT += wrapped_diffuse(dot(NORMAL, LIGHT), LIGHT_COLOR, ATTENUATION);
+    float nh = max(dot(NORMAL, normalize(VIEW + LIGHT)), 0.0);
+    float sheen = mix(0.085 * (1.0 - ROUGHNESS), 0.32, snow_glaze);
+    SPECULAR_LIGHT += tod_rim.rgb * smoothstep(0.95, 0.998, nh) * sheen * ATTENUATION;
 }

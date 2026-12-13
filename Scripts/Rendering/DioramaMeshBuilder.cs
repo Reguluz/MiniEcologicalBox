@@ -123,16 +123,10 @@ public static class DioramaMeshBuilder
         var mesh = new ArrayMesh();
         wood.AppendTo(mesh);
         liner.AppendTo(mesh);
-        mesh.SurfaceSetMaterial(0, new StandardMaterial3D
-        {
-            AlbedoColor = style.WoodAlbedo, Roughness = style.Roughness,
-            AlbedoTexture = new NoiseTexture2D
-            {
-                Noise = new FastNoiseLite { Frequency = 0.045f },
-                Seamless = true,
-                ColorRamp = new Gradient { Colors = [new Color(0.74f, 0.63f, 0.53f), Godot.Colors.White] }
-            }
-        });
+        var finish = new ShaderMaterial { Shader = GD.Load<Shader>("res://Shaders/Spatial/beechwood.gdshader") };
+        finish.SetShaderParameter("wood", style.WoodAlbedo);
+        finish.SetShaderParameter("polish", style.Roughness);
+        mesh.SurfaceSetMaterial(0, finish);
         mesh.SurfaceSetMaterial(1, new StandardMaterial3D
         {
             AlbedoColor = style.InnerLinerAlbedo, Roughness = style.Roughness

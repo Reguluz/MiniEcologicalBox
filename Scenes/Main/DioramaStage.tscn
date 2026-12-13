@@ -1,4 +1,4 @@
-[gd_scene load_steps=33 format=3]
+[gd_scene format=3]
 
 [ext_resource type="Script" path="res://Scripts/Core/GameBootstrap.cs" id="1_bootstrap"]
 [ext_resource type="Resource" path="res://Resources/Configs/DefaultDioramaConfig.tres" id="2_config"]
@@ -20,22 +20,20 @@
 [ext_resource type="Script" path="res://Scripts/UI/CozyScenarioHud.cs" id="16_hud"]
 [ext_resource type="Script" path="res://Scripts/Goals/GoalEvaluator.cs" id="15_goals"]
 
-[sub_resource type="ProceduralSkyMaterial" id="SkyMaterial_cream"]
-sky_top_color = Color(0.745, 0.855, 0.9, 1)
-sky_horizon_color = Color(1, 0.936, 0.817, 1)
-sky_curve = 0.3
-ground_bottom_color = Color(0.72, 0.785, 0.72, 1)
-ground_horizon_color = Color(1, 0.936, 0.817, 1)
-ground_curve = 0.62
-sun_angle_max = 8.0
+[ext_resource type="Script" path="res://Scripts/Rendering/TimeOfDay.cs" id="17_tod"]
+[ext_resource type="Resource" path="res://Resources/Configs/CartoonDay.tres" id="18_day"]
+[ext_resource type="Shader" path="res://Shaders/Spatial/backdrop.gdshader" id="19_backdrop"]
 
-[sub_resource type="Sky" id="Sky_cream"]
-sky_material = SubResource("SkyMaterial_cream")
-
-[sub_resource type="Environment" id="Environment_afternoon"]
-background_mode = 2
-sky = SubResource("Sky_cream")
-ambient_light_source = 3
+[sub_resource type="Environment" id="Environment_day"]
+resource_local_to_scene = true
+background_mode = 1
+background_color = Color(0.28, 0.66, 1, 1)
+ambient_light_source = 2
+ambient_light_sky_contribution = 0.0
+reflected_light_source = 1
+fog_enabled = true
+fog_density = 0.00028
+fog_sky_affect = 0.0
 ambient_light_energy = 0.48
 tonemap_mode = 2
 tonemap_white = 5.0
@@ -57,15 +55,16 @@ dof_blur_near_transition = 20.0
 dof_blur_far_enabled = true
 dof_blur_far_distance = 81.84
 dof_blur_far_transition = 28.0
-dof_blur_amount = 0.025
+dof_blur_amount = 0.013
 
-[sub_resource type="StandardMaterial3D" id="Material_sage"]
-albedo_color = Color(0.648, 0.744, 0.743, 1)
-roughness = 1.0
+[sub_resource type="ShaderMaterial" id="Material_backdrop"]
+resource_local_to_scene = true
+shader = ExtResource("19_backdrop")
 
 [sub_resource type="PlaneMesh" id="Plane_tabletop"]
-material = SubResource("Material_sage")
-size = Vector2(1200, 1200)
+size = Vector2(440, 440)
+subdivide_width = 9
+subdivide_depth = 9
 
 [sub_resource type="StyleBoxFlat" id="Style_hud"]
 content_margin_left = 18.0
@@ -203,10 +202,10 @@ attributes = SubResource("Camera_focus")
 current = true
 fov = 74.0
 near = 0.1
-far = 300.0
+far = 600.0
 
 [node name="WorldEnvironment" type="WorldEnvironment" parent="."]
-environment = SubResource("Environment_afternoon")
+environment = SubResource("Environment_day")
 
 [node name="SunLight" type="DirectionalLight3D" parent="."]
 rotation_degrees = Vector3(-32, -61, 0)
@@ -215,8 +214,18 @@ light_energy = 1.62
 light_angular_distance = 5.0
 shadow_enabled = true
 shadow_opacity = 0.76
+directional_shadow_mode = 1
+directional_shadow_split_1 = 0.35
 directional_shadow_blend_splits = true
 directional_shadow_max_distance = 180.0
+
+[node name="TimeOfDay" type="Node" parent="." node_paths=PackedStringArray("Clock", "Key", "World")]
+script = ExtResource("17_tod")
+Profile = ExtResource("18_day")
+Clock = NodePath("../SimulationClock")
+Key = NodePath("../SunLight")
+World = NodePath("../WorldEnvironment")
+Backdrop = SubResource("Material_backdrop")
 
 [node name="DioramaRenderer" type="Node3D" parent="." node_paths=PackedStringArray("Pipeline", "Tabletop")]
 script = ExtResource("7_renderer")
@@ -228,7 +237,9 @@ Tabletop = NodePath("Tabletop")
 [node name="Tabletop" type="MeshInstance3D" parent="DioramaRenderer"]
 position = Vector3(0, -7.62, 0)
 cast_shadow = 0
+material_override = SubResource("Material_backdrop")
 mesh = SubResource("Plane_tabletop")
+extra_cull_margin = 260.0
 
 [node name="EcologySimulationSystem" type="Node" parent="." node_paths=PackedStringArray("Pipeline")]
 script = ExtResource("10_ecology")

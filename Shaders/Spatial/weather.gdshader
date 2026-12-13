@@ -2,6 +2,7 @@ shader_type spatial;
 render_mode unshaded, cull_disabled, depth_draw_never, blend_mix;
 
 #include "field_sampling.gdshaderinc"
+#include "toy_light.gdshaderinc"
 
 uniform sampler2D weather_tex : filter_nearest, repeat_disable;
 uniform sampler2D environment_tex : filter_linear, repeat_disable;
@@ -101,6 +102,6 @@ void fragment() {
     } else {
         alpha *= (1.0 - smoothstep(0.0, 1.0, abs(p.x))) * (1.0 - p.y * p.y);
     }
-    ALBEDO = tint;
+    ALBEDO = mix(tint, tod_mist.rgb, mist ? 0.48 : 0.16);
     ALPHA = alpha;
 }

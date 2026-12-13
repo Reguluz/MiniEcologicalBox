@@ -80,7 +80,11 @@ public partial class DioramaRenderer : Node3D
         _tray.Mesh = glass ? BuildGlass(Config, style) : DioramaMeshBuilder.BuildWoodenTrayMesh(Config, style);
         _tray.CastShadow = glass ? GeometryInstance3D.ShadowCastingSetting.Off : GeometryInstance3D.ShadowCastingSetting.On;
         if (Tabletop != null)
+        {
             Tabletop.Position = Vector3.Down * (Config.BaseThickness + style.PlinthThickness + 0.02f);
+            if (Tabletop.MaterialOverride is ShaderMaterial backdrop)
+                backdrop.SetShaderParameter("footprint", Config.WorldSize / 2 + style.RimWidth);
+        }
         return true;
     }
 
@@ -113,11 +117,22 @@ public partial class DioramaRenderer : Node3D
         }
         void Finish(Color color, float roughness)
         {
-            surface.SetMaterial(new StandardMaterial3D
+            if (color.A < 1)
             {
-                AlbedoColor = color, Roughness = roughness, CullMode = BaseMaterial3D.CullModeEnum.Disabled,
-                Transparency = color.A < 1 ? BaseMaterial3D.TransparencyEnum.Alpha : BaseMaterial3D.TransparencyEnum.Disabled
-            });
+                var glass = new ShaderMaterial
+                {
+                    Shader = GD.Load<Shader>("res://Shaders/Spatial/glass.gdshader"),
+                    RenderPriority = 1
+                };
+                glass.SetShaderParameter("glass", color);
+                glass.SetShaderParameter("polish", roughness);
+                surface.SetMaterial(glass);
+            }
+            else
+                surface.SetMaterial(new StandardMaterial3D
+                {
+                    AlbedoColor = color, Roughness = roughness, CullMode = BaseMaterial3D.CullModeEnum.Disabled
+                });
             surface.Commit(mesh);
         }
         float width = style.RimWidth;
@@ -180,6 +195,7 @@ public partial class DioramaRenderer : Node3D
 
         _terrain = Field("TerrainSurface", DioramaMeshBuilder.BuildTerrainSurfaceMesh(n, size), TerrainShader);
         _terrain.SetShaderParameter("state_water_tex", Pipeline.WaterTexture);
+        _terrain.SetShaderParameter("state_env_tex", Pipeline.EnvTexture);
         _terrain.SetShaderParameter("state_climate_tex", Pipeline.ClimateTexture);
         _terrain.SetShaderParameter("world_size", size);
         _terrain.SetShaderParameter("sea_level", Config.SeaLevel);
@@ -217,6 +233,7 @@ public partial class DioramaRenderer : Node3D
         Field("StrataSkirt", DioramaMeshBuilder.BuildStrataSkirtMesh(n, size, thickness), StrataShader);
         var water = Field("WaterVolume", DioramaMeshBuilder.BuildWaterVolumeMesh(n, size), WaterShader, true);
         water.SetShaderParameter("state_water_tex", Pipeline.WaterTexture);
+        water.SetShaderParameter("state_env_tex", Pipeline.EnvTexture);
         water.SetShaderParameter("world_size", size);
         water.SetShaderParameter("state_climate_tex", Pipeline.ClimateTexture);
     }

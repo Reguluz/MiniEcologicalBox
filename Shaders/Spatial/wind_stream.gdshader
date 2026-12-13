@@ -2,6 +2,7 @@ shader_type spatial;
 render_mode unshaded, cull_disabled, depth_draw_never;
 
 #include "field_sampling.gdshaderinc"
+#include "toy_light.gdshaderinc"
 
 uniform sampler2D state_water_tex : filter_linear, repeat_disable;
 uniform float world_size;
@@ -40,6 +41,6 @@ void vertex() {
 void fragment() {
     float edge = 1.0 - smoothstep(0.2, 0.5, abs(UV.y - 0.5));
     float pulse = smoothstep(0.0, 0.75, UV.x) * (1.0 - smoothstep(0.8, 1.0, UV.x));
-    ALBEDO = vec3(0.74, 1.06, 1.12);
+    ALBEDO = mix(vec3(0.74, 1.06, 1.12), tod_rim.rgb, 0.21);
     ALPHA = visibility * edge * strength * (0.24 + intensity * 0.76) * (0.45 + 0.55 * pulse);
 }
