@@ -1,0 +1,20 @@
+[gd_resource type="Resource" script_class="ScenarioDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://Scripts/Data/ScenarioDefinition.cs" id="1_scenario"]
+
+[resource]
+script = ExtResource("1_scenario")
+Id = "core:creative_terrarium"
+DisplayName = "自制生态瓶创造沙盒"
+ModeId = "core:creative_terrarium"
+TerrainPresetCode = 4
+DefaultContainerStyleId = "core:glass_terrarium_cube"
+DefaultBoundaryPolicyId = "core:closed_terrarium"
+BaseTemperatureC = 18.0
+WindDirection = Vector2(0.85, 0.52)
+WindSpeed = 0.95
+BasePrecipitation = 0.00055
+SeaSalinity = 1
+RequiredStabilitySeconds = 0.0
+Conditions = []
+GuideHint = "自由雕刻溪谷，观察水汽在瓶中循环。"

@@ -1,0 +1,57 @@
+[gd_resource type="Resource" script_class="ScenarioDefinition" load_steps=7 format=3]
+
+[ext_resource type="Script" path="res://Scripts/Data/ScenarioDefinition.cs" id="1_scenario"]
+[ext_resource type="Script" path="res://Scripts/Data/GoalConditionDefinition.cs" id="2_goal"]
+
+[sub_resource type="Resource" id="Goal_0"]
+script = ExtResource("2_goal")
+Id = "core:mountain_rain_shadow_beech"
+DisplayName = "水青冈与云杉"
+MetricTypeId = "flora_group_cells"
+TargetIds = PackedStringArray("core:beech", "core:spruce")
+RequiredThreshold = 700.0
+ConditionLabel = "水青冈与云杉"
+
+[sub_resource type="Resource" id="Goal_1"]
+script = ExtResource("2_goal")
+Id = "core:mountain_rain_shadow_saxoul"
+DisplayName = "梭梭"
+MetricTypeId = "flora_cells"
+TargetIds = PackedStringArray("core:saxoul")
+RequiredThreshold = 350.0
+ConditionLabel = "梭梭"
+
+[sub_resource type="Resource" id="Goal_2"]
+script = ExtResource("2_goal")
+Id = "core:mountain_rain_shadow_sika_deer"
+DisplayName = "梅花鹿"
+MetricTypeId = "fauna_count"
+TargetIds = PackedStringArray("core:sika_deer")
+RequiredThreshold = 3.0
+ConditionLabel = "梅花鹿"
+
+[sub_resource type="Resource" id="Goal_3"]
+script = ExtResource("2_goal")
+Id = "core:mountain_rain_shadow_corsac_fox"
+DisplayName = "沙狐"
+MetricTypeId = "fauna_count"
+TargetIds = PackedStringArray("core:corsac_fox")
+RequiredThreshold = 2.0
+ConditionLabel = "沙狐"
+
+[resource]
+script = ExtResource("1_scenario")
+Id = "core:mountain_rain_shadow"
+DisplayName = "迎风苍山与雨影沙洲"
+ModeId = "core:puzzle_goal"
+TerrainPresetCode = 2
+DefaultContainerStyleId = "core:wooden_tray"
+DefaultBoundaryPolicyId = "core:open_sea"
+BaseTemperatureC = 20.0
+WindDirection = Vector2(1, 0)
+WindSpeed = 1.15
+BasePrecipitation = 0.0016
+SeaSalinity = 1
+RequiredStabilitySeconds = 12.0
+Conditions = [SubResource("Goal_0"), SubResource("Goal_1"), SubResource("Goal_2"), SubResource("Goal_3")]
+GuideHint = "用 Z 在中部纵向隆起长山脊，再用 C 从西海向东吹。迎风坡育林，背风坡留给梭梭。"

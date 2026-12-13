@@ -1,6 +1,8 @@
 using System.Linq;
 using Godot;
 using InModifiedYear.Ecology;
+using InModifiedYear.Goals;
+using InModifiedYear.UI;
 using InModifiedYear.Camera;
 using InModifiedYear.Data;
 using InModifiedYear.Modding;
@@ -25,6 +27,9 @@ public partial class GameBootstrap : Node3D
     [Export] public DioramaToolController? ToolController { get; set; }
     [Export] public HBoxContainer? ToolDock { get; set; }
 
+    public ModRegistry<ScenarioDefinition> Scenarios { get; } = new();
+    public ScenarioDefinition? Scenario { get; private set; }
+    public GoalEvaluator Goals { get; private set; } = null!;
     public ModRegistry<DioramaConfig> Configs { get; } = new();
     public ModRegistry<SimulationParameters> SimulationConfigs { get; } = new();
 
@@ -42,6 +47,42 @@ public partial class GameBootstrap : Node3D
         // Wind and temperature edits belong to this board, not the cached resource.
         if (Pipeline?.Parameters is { } parameters)
             Pipeline.Parameters = (SimulationParameters)parameters.Duplicate();
+
+        const string folder = "res://Resources/Scenarios/";
+        foreach (var file in ResourceLoader.ListDirectory(folder).Order(System.StringComparer.Ordinal))
+        {
+            if (!file.EndsWith(".tres")) continue;
+            var scenario = GD.Load<ScenarioDefinition>(folder + file);
+            if (scenario != null && !Scenarios.Register(scenario, out string error))
+                GD.PushWarning($"Skipping {file}: {error}");
+        }
+        Scenario = Scenarios.GetOrDefault("core:estuary_egret") ?? Scenarios.All.FirstOrDefault();
+        ApplyClimate();
+    }
+
+    private void ApplyClimate()
+    {
+        if (Scenario == null || Pipeline?.Parameters is not { } p) return;
+        Pipeline.TerrainPresetCode = Scenario.TerrainPresetCode;
+        Pipeline.LimitWindToPresetRange = Scenario.IsCreative;
+        p.BaseTemperatureC = Scenario.BaseTemperatureC;
+        p.BasePrecipitation = Scenario.BasePrecipitation;
+        p.WindDirection = Scenario.WindDirection.Normalized();
+        p.WindSpeed = Scenario.WindSpeed;
+        p.SeaSalinity = Scenario.SeaSalinity;
+        p.BoundaryPolicyId = Scenario.DefaultBoundaryPolicyId;
+    }
+
+    public bool SwitchScenario(string id)
+    {
+        if (Pipeline == null || !Scenarios.TryGet(id, out var scenario) ||
+            Renderer?.ContainerStyles.GetOrDefault(scenario.DefaultContainerStyleId) == null) return false;
+        Scenario = scenario;
+        ToolController?.SelectTool(null);
+        // SimulationReset synchronously clears ecology, then applies this
+        // scenario in OnSimulationReset before the pipeline queues GPU init.
+        Pipeline.ResetSimulation();
+        return true;
     }
 
     public override void _Ready()
@@ -63,9 +104,9 @@ public partial class GameBootstrap : Node3D
             if (Pipeline.Parameters != null && !SimulationConfigs.Register(Pipeline.Parameters, out error))
                 GD.PushWarning($"Invalid simulation parameters: {error}");
             Pipeline.SnapshotUpdated += OnSnapshotUpdated;
-            Pipeline.SimulationReset += OnSimulationReset;
             if (Renderer != null && ToolDock != null)
                 ToolController?.Initialize(Pipeline, Renderer, ToolDock);
+            Pipeline.SimulationReset += OnSimulationReset;
         }
 
         _weatherDetails = DebugPanel?.GetNodeOrNull<Label>("Grid/Weather");
@@ -73,6 +114,15 @@ public partial class GameBootstrap : Node3D
         ProcessPriority = 1; // Update the HUD after the clock and camera.
         if (Ecology != null)
         {
+            Goals = GetNode<GoalEvaluator>("GoalEvaluator");
+            Goals.Initialize(Ecology);
+            if (Scenario != null)
+            {
+                Goals.Begin(Scenario);
+                if (Renderer?.ContainerStyle?.Id != Scenario.DefaultContainerStyleId)
+                    Renderer?.ApplyContainerStyle(Scenario.DefaultContainerStyleId);
+            }
+            if (Scenario != null) GetNode<CozyScenarioHud>("CozyHud/ScenarioHud").Initialize(this);
             Ecology.EcologyUpdated += UpdateSpecies;
             UpdateSpecies();
         }
@@ -102,6 +152,15 @@ public partial class GameBootstrap : Node3D
     private void OnSimulationReset()
     {
         SimClock?.Reset();
+        ApplyClimate();
+        if (Scenario != null)
+        {
+            ToolController?.SetTemperature(Scenario.BaseTemperatureC);
+            if (Renderer?.ContainerStyle?.Id != Scenario.DefaultContainerStyleId)
+                Renderer?.ApplyContainerStyle(Scenario.DefaultContainerStyleId);
+            Goals.Begin(Scenario);
+        }
+        UpdateSpecies();
         _gpuStats = "GPU 重置中";
         _weather = "";
         if (_weatherDetails != null) _weatherDetails.Text = "";

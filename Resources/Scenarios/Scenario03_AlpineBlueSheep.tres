@@ -1,0 +1,57 @@
+[gd_resource type="Resource" script_class="ScenarioDefinition" load_steps=7 format=3]
+
+[ext_resource type="Script" path="res://Scripts/Data/ScenarioDefinition.cs" id="1_scenario"]
+[ext_resource type="Script" path="res://Scripts/Data/GoalConditionDefinition.cs" id="2_goal"]
+
+[sub_resource type="Resource" id="Goal_0"]
+script = ExtResource("2_goal")
+Id = "core:alpine_blue_sheep_snow"
+DisplayName = "山巅积雪"
+MetricTypeId = "snow_cells"
+TargetIds = PackedStringArray()
+RequiredThreshold = 220.0
+ConditionLabel = "山巅积雪"
+
+[sub_resource type="Resource" id="Goal_1"]
+script = ExtResource("2_goal")
+Id = "core:alpine_blue_sheep_kobresia"
+DisplayName = "高山嵩草"
+MetricTypeId = "flora_cells"
+TargetIds = PackedStringArray("core:kobresia")
+RequiredThreshold = 400.0
+ConditionLabel = "高山嵩草"
+
+[sub_resource type="Resource" id="Goal_2"]
+script = ExtResource("2_goal")
+Id = "core:alpine_blue_sheep_edelweiss"
+DisplayName = "高山雪绒花"
+MetricTypeId = "flora_cells"
+TargetIds = PackedStringArray("core:edelweiss")
+RequiredThreshold = 120.0
+ConditionLabel = "高山雪绒花"
+
+[sub_resource type="Resource" id="Goal_3"]
+script = ExtResource("2_goal")
+Id = "core:alpine_blue_sheep_blue_sheep"
+DisplayName = "岩羊"
+MetricTypeId = "fauna_count"
+TargetIds = PackedStringArray("core:blue_sheep")
+RequiredThreshold = 4.0
+ConditionLabel = "岩羊"
+
+[resource]
+script = ExtResource("1_scenario")
+Id = "core:alpine_blue_sheep"
+DisplayName = "隆起雪峰岩羊谷"
+ModeId = "core:puzzle_goal"
+TerrainPresetCode = 3
+DefaultContainerStyleId = "core:wooden_tray"
+DefaultBoundaryPolicyId = "core:open_sea"
+BaseTemperatureC = 10.0
+WindDirection = Vector2(0.94, 0.34)
+WindSpeed = 1.1
+BasePrecipitation = 0.00032
+SeaSalinity = 1
+RequiredStabilitySeconds = 12.0
+Conditions = [SubResource("Goal_0"), SubResource("Goal_1"), SubResource("Goal_2"), SubResource("Goal_3")]
+GuideHint = "用 Z 沿谷地抬高两侧山峰，让峰顶积雪。用 X 震松岩坡，融水会滋养草甸。"

@@ -94,7 +94,7 @@ public partial class DioramaToolController : Node
             "seismic" => "震碎裸岩成土，陡坡可能滑落堵河。",
             "wind" => "轻拖转向增风，迎风坡多雨，背风坡升温变干。Alt 平息风力。",
             "climate" or "thermal_source" => "点按或涂抹让泉水渗出、局部融雪，反向只消散热源。",
-            "reclamation" => "筑堤挡水阻盐，反向剥土露岩，持续深挖开渠。引泥沙或按 X 震岩成土。",
+            "reclamation" => "筑堤挡水阻盐，反向疏浚露出青灰裸岩。引浑水淤积或按 X 震岩成土，恢复生草。",
             _ => ""
         };
         button.TooltipText = tool.PrimaryModeLabel + (tool.SupportsReverseMode ? $"  /  Alt  {tool.SecondaryModeLabel}" : "")
@@ -127,7 +127,7 @@ public partial class DioramaToolController : Node
     private void Cool() => SetTemperature(_pipeline.Parameters!.BaseTemperatureC - 1);
     private void Warm() => SetTemperature(_pipeline.Parameters!.BaseTemperatureC + 1);
 
-    private void SetTemperature(float value)
+    public void SetTemperature(float value)
     {
         value = Mathf.Clamp(value, MinTemperature, MaxTemperature);
         _pipeline.Parameters!.BaseTemperatureC = value;

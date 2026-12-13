@@ -22,6 +22,7 @@ layout(rgba32f, set = 0, binding = 5) uniform writeonly image2D out_geo;
 layout(rgba32f, set = 0, binding = 6) uniform writeonly image2D out_water;
 layout(rgba32f, set = 0, binding = 7) uniform writeonly image2D out_climate;
 layout(rgba32f, set = 0, binding = 8) uniform readonly image2D in_weather;
+layout(rgba32f, set = 0, binding = 9) uniform image2D reservoir;
 
 ivec2 inside(ivec2 p) {
     return clamp(p, ivec2(0), ivec2(params.GridAndTick.x - 1));
@@ -40,6 +41,12 @@ void main() {
     vec4 water = imageLoad(in_water, p);
     vec4 climate = imageLoad(in_climate, p);
     vec4 env = imageLoad(in_env_mod, p);
+    bool closed = params.GridAndTick.z == 1;
+    // The blue flag distinguishes the first sealed tick from a dry cell.
+    // This pass accesses only its own store, so no neighbours race this write.
+    vec4 store = imageLoad(reservoir, p);
+    if (!closed || store.b == 0.0)
+        store = vec4(0.0, climate.a * (water.r + 0.060 * climate.g), closed ? 1.0 : 0.0, 0.0);
     vec4 a = params.ClimateParamsA;
     vec4 b = params.ClimateParamsB;
     float dt = params.TimeAndScale.x;
@@ -78,6 +85,10 @@ void main() {
                + b.y * min(speed, 5.0) * vapor * clamp(lift, 0.0, 1.6) * (1.0 + 0.55 * rising);
     // Basal drainage bypasses surface soil. Pay it from the snow budget,
     // including fresh snowfall that no longer fits on the stable cap.
+    if (closed) {
+        rain = min(rain, store.r / dt);
+        store.r = max(0.0, store.r - rain * dt);
+    }
     float runoff = 0.0;
     float precipitation = 0.0;
     if (temp <= alpine.w) {
@@ -86,6 +97,12 @@ void main() {
         float ridge = smoothstep(4.0, 12.0, height_at(p) - sea);
         float frost = min(max(0.0, 0.52 - geo.a), alpine.x * dt) * ridge;
         float feed = alpine.y * ridge * (1.0 + 12.0 * smoothstep(0.85, 1.55, length(grad)));
+        if (closed) {
+            frost = min(frost, store.r);
+            store.r -= frost;
+            feed = min(feed, store.r / dt);
+            store.r = max(0.0, store.r - feed * dt);
+        }
         float pack = geo.a + frost + (rain + feed) * dt;
         float basal = (smoothstep(0.02, 0.15, geo.a) * feed
                      + smoothstep(0.45, 0.55, geo.a) * (0.00035 + 0.65 * rain)) * dt;
@@ -119,8 +136,14 @@ void main() {
     float evaporation = 0.015 * params.ExtraPhysicsParams.z * max(0.0, temp)
                       * (1.0 + 0.35 * speed) * (1.0 + 2.8 * lee - 0.58 * rising) * dt * exposed;
     float evaporated = min(available, evaporation);
+    float old_moisture = climate.g;
     climate.g *= max(0.0, 1.0 - (evaporation - evaporated) / soil_capacity);
     float spring = 0.004 * smoothstep(1.0, 12.0, heat);
+    if (closed) {
+        store.r += evaporated + soil_capacity * (old_moisture - climate.g);
+        spring = min(spring, store.r / dt);
+        store.r = max(0.0, store.r - spring * dt);
+    }
     water.r = water.r * (1.0 - exposed) + (available - evaporated) + runoff + spring * dt;
 
     // A cut-off tidal flat drains through its alluvium, leaving a shallow
@@ -135,6 +158,8 @@ void main() {
     }
 
     float sublimation = 0.012 * speed * max(0.0, geo.a - 2.2) * dt;
+    if (closed) store.r += min(geo.a, sublimation);
+    imageStore(reservoir, p, store);
     geo.a = max(0.0, geo.a - sublimation);
     climate.rb = vec2(temp, rain);
     imageStore(out_geo, p, geo);

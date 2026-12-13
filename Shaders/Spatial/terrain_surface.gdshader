@@ -98,6 +98,9 @@ SamplePair terrain_layers(Lattice grid, float coverage[7]) {
                       mean_paint / max(mass, 1e-5) + paint * gain);
 }
 
+uniform sampler2D niche_highlight_tex : filter_linear, repeat_disable;
+uniform bool niche_active = false;
+
 void vertex() {
     VERTEX.y = surface_y(UV);
     v_world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
@@ -166,6 +169,16 @@ void fragment() {
     float brush = brush_mask(UV) * (1.0 - smoothstep(0.04, 0.16, water.r));
     ALBEDO = mix(clamp(tint, vec3(0.0), vec3(1.0)), brush_color.rgb, brush);
     EMISSION = brush * (brush_color.rgb * 0.43 + vec3(0.085));
+    if (niche_active) {
+        // Interpolate the two masks independently to keep the outline soft
+        // without inventing amber strips along a green-to-empty transition.
+        vec2 fit = texture(niche_highlight_tex, UV).rg;
+        float mask = max(fit.r, fit.g);
+        float border = 1.0 - smoothstep(0.0, 0.22, abs(mask - 0.5));
+        vec3 ink = mix(vec3(1.0, 0.47, 0.065), vec3(0.055, 0.95, 0.32), smoothstep(0.0, 0.46, fit.r));
+        ALBEDO = mix(ALBEDO, ink, 0.42 * mask);
+        EMISSION += ink * (0.24 * mask + 1.45 * border);
+    }
     ROUGHNESS = clamp(detail.paint.a - 0.09 * wet * (1.0 - snow), 0.32, 1.0);
     SPECULAR = 0.24;
 }

@@ -16,6 +16,8 @@ public struct SimUniformBlock
 
     public float AlpineFrostRate, AlpineRunoffRate, FoehnWarmingC, SnowFreezeTempC;
 
+    public int TerrainPresetCode, ReservedA, ReservedB, ReservedC;
+
     public SimUniformBlock() { }
 
     public static byte[] ToBytes(in SimUniformBlock block) =>

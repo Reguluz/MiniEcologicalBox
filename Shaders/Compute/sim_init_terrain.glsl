@@ -11,6 +11,8 @@ layout(std140, set = 0, binding = 0) uniform SimParamsBlock {
     vec4 WaterParams;
     vec4 ErosionAndSoilParams;
     vec4 ExtraPhysicsParams;
+    vec4 AlpineParams;
+    ivec4 ScenarioParams;
 } params;
 
 layout(rgba32f, set = 0, binding = 1) uniform writeonly image2D out_geo;
@@ -93,6 +95,73 @@ void main() {
     float coast = 1.0 - smoothstep(sea, sea + 3.0, h);
     float moisture = mix(0.32 - 0.18 * rock, 1.0, max(coast, valley));
     float salinity = params.ExtraPhysicsParams.w * (1.0 - smoothstep(sea - 3.0, sea + 0.5, h));
+    int preset = params.ScenarioParams.x;
+    if (preset != 0) {
+        // Coordinates of the physical 256 m basin. Author the bed surface first
+        // so sediment variation cannot accidentally breach a tidal divide.
+        float wave = 0.52 * foothills + 0.38 * spurs;
+        float z = y - 0.5;
+        snow = 0.0;
+        load = 0.0;
+        salinity = 0.0;
+        depth = 0.0;
+        if (preset == 1) {
+            float inland = 1.0 - smoothstep(0.15, 0.58, x);
+            float banks = abs(z + 0.025 * sin(21.0*x));
+            float neck = bell((x - 0.68) / 0.072);
+            float lagoon = 0.34 * sqrt(max(0.0, 1.0 - pow(abs(x-0.49)/0.24, 2.0)));
+            float mouth = 0.09 + 0.40 * smoothstep(0.69, 0.83, x);
+            float reach_width = mix(lagoon, mouth, smoothstep(0.57, 0.68, x));
+            float tidal = 1.0 - smoothstep(reach_width, reach_width + 0.035, banks);
+            tidal *= smoothstep(0.25, 0.33, x);
+            float creek = (1.0 - smoothstep(0.013, 0.042, distance_to_river))
+                        * (1.0 - smoothstep(0.27, 0.38, x));
+            float ground = 0.85 + 1.4 * neck + inland * (2.8 + 7.5 * ridge + 1.15 * wave);
+            // Deep enough to leave the channel open before reclamation.
+            // Freshly isolated silt drains to a reed marsh; the outer
+            // shelf remains below the wading depth until freshened.
+            float shoal_bed = mix(-0.99, -0.54, smoothstep(0.68, 0.76, x))
+                            + 0.036 * wave - 0.03 * neck;
+            h = mix(ground, shoal_bed, tidal);
+            h = mix(h, 2.8 - 10.0 * x, creek);
+            h = mix(h, -7.5, smoothstep(0.845, 0.99, x + 0.035 * sin(21.0*y)));
+            sediment = 0.85 + 0.35 * tidal + 0.22 * wave;
+            hardness = mix(0.5, 0.22, tidal);
+            depth = creek * (0.42 + 0.3 * inland);
+            load = depth * 0.04;
+            moisture = mix(0.36, 0.99, max(tidal, creek));
+            salinity = params.ExtraPhysicsParams.w * tidal;
+        } else if (preset == 2) {
+            float shore = x + 0.041 * sin(11.0*y) + 0.014 * sin(29.0*y);
+            float dunes = 0.35 * spurs + 0.25 * foothills;
+            h = mix(-6.0, 1.8 + dunes + 1.4 * x, smoothstep(0.025, 0.21, shore));
+            sediment = 1.0 + 0.22 * scarp;
+            hardness = 0.38;
+            moisture = 0.58 + 0.06 * wave;
+            salinity = params.ExtraPhysicsParams.w * (1.0 - smoothstep(-0.2, 0.55, h));
+        } else if (preset == 3) {
+            float ravine = bell((x - 0.5 - 0.045 * sin(13.0*y)) / 0.119);
+            float crag = sin(25.0*x + 4.0*y + 0.7*sin(18.0*y));
+            h = 7.8 + 1.75 * crag + 1.25 * wave - 3.6 * ravine + 1.25 * cos(10.0*y);
+            sediment = 0.035 + 0.11 * scarp + 0.16 * ravine;
+            hardness = 0.71 - 0.28 * ravine;
+            moisture = 0.11 + 0.06 * scarp + 0.09 * ravine;
+        } else {
+            vec2 q = (uv - vec2(0.56, 0.51)) * vec2(1.18, 0.93);
+            float basin = length(q) + 0.035 * wave;
+            h = -3.2 + 7.6 * smoothstep(0.05, 0.47, basin)
+              + 7.0 * ridge + 0.84 * wave - 1.6 * valley;
+            // Islands of thin topsoil keep the basin legible after succession.
+            float soil_patch = smoothstep(-0.25, 0.8, wave + 0.55 * sin(10.0*x + 5.0*y));
+            sediment = 0.09 + 0.55 * soil_patch + 0.045 * scarp;
+            hardness = 0.37;
+            moisture = 0.28 + 0.21 * soil_patch + 0.18 * valley;
+            salinity = 0.06 * (1.0 - smoothstep(-2.0, 0.0, h));
+        }
+        h += sea;
+        bedrock = h - sediment;
+        depth = max(depth, sea - h);
+    }
     precise float temperature = params.ClimateParamsA.x - params.ClimateParamsA.y * max(0.0, h - sea);
 
     imageStore(out_env_mod, p, vec4(0.0));

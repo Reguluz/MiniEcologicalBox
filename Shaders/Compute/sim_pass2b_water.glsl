@@ -17,6 +17,14 @@ layout(rgba32f, set = 0, binding = 1) uniform readonly image2D in_geo;
 layout(rgba32f, set = 0, binding = 2) uniform readonly image2D in_water;
 layout(rgba32f, set = 0, binding = 3) uniform readonly image2D in_flux;
 layout(rgba32f, set = 0, binding = 4) uniform writeonly image2D out_water;
+layout(rgba32f, set = 0, binding = 5) uniform readonly image2D in_store;
+layout(rgba32f, set = 0, binding = 6) uniform writeonly image2D out_store;
+layout(rgba32f, set = 0, binding = 7) uniform readonly image2D in_climate;
+
+float concentration(ivec2 p) {
+    float solvent = imageLoad(in_water, p).r + 0.060 * imageLoad(in_climate, p).g;
+    return min(1.0, imageLoad(in_store, p).g / max(solvent, 1e-8));
+}
 
 void main() {
     ivec2 p = ivec2(gl_GlobalInvocationID.xy);
@@ -43,6 +51,18 @@ void main() {
         float target = params.TimeAndScale.w - (g.r + g.g + 0.35 * g.a);
         // Two half steps retain the original per-tick reservoir relaxation.
         depth = target > 0.0 ? mix(target, depth, sqrt(0.65)) : depth * sqrt(0.85);
+    }
+    if (params.GridAndTick.z == 1) {
+        // Each face transfers the same quantity that its donor loses. Excess
+        // salt stays in dry sediment until water returns.
+        vec4 store = imageLoad(in_store, p);
+        vec4 source = vec4(concentration(max(p - ivec2(1,0), ivec2(0))),
+                           concentration(min(p + ivec2(1,0), ivec2(last))),
+                           concentration(max(p - ivec2(0,1), ivec2(0))),
+                           concentration(min(p + ivec2(0,1), ivec2(last))));
+        float transfer = dot(incoming, source) - dot(outgoing, vec4(concentration(p)));
+        store.g = max(0.0, store.g + transfer * dt_sub / (cell * cell));
+        imageStore(out_store, p, store);
     }
     water.r = depth;
     imageStore(out_water, p, water);

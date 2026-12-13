@@ -1,0 +1,48 @@
+[gd_resource type="Resource" script_class="ScenarioDefinition" load_steps=6 format=3]
+
+[ext_resource type="Script" path="res://Scripts/Data/ScenarioDefinition.cs" id="1_scenario"]
+[ext_resource type="Script" path="res://Scripts/Data/GoalConditionDefinition.cs" id="2_goal"]
+
+[sub_resource type="Resource" id="Goal_0"]
+script = ExtResource("2_goal")
+Id = "core:estuary_egret_reed"
+DisplayName = "芦苇"
+MetricTypeId = "flora_cells"
+TargetIds = PackedStringArray("core:reed")
+RequiredThreshold = 420.0
+ConditionLabel = "芦苇"
+
+[sub_resource type="Resource" id="Goal_1"]
+script = ExtResource("2_goal")
+Id = "core:estuary_egret_mangrove"
+DisplayName = "秋茄红树"
+MetricTypeId = "flora_cells"
+TargetIds = PackedStringArray("core:mangrove")
+RequiredThreshold = 180.0
+ConditionLabel = "秋茄红树"
+
+[sub_resource type="Resource" id="Goal_2"]
+script = ExtResource("2_goal")
+Id = "core:estuary_egret_egret"
+DisplayName = "白鹭"
+MetricTypeId = "fauna_count"
+TargetIds = PackedStringArray("core:egret")
+RequiredThreshold = 4.0
+ConditionLabel = "白鹭"
+
+[resource]
+script = ExtResource("1_scenario")
+Id = "core:estuary_egret"
+DisplayName = "河口围垦白鹭洲"
+ModeId = "core:puzzle_goal"
+TerrainPresetCode = 1
+DefaultContainerStyleId = "core:wooden_tray"
+DefaultBoundaryPolicyId = "core:open_sea"
+BaseTemperatureC = 22.0
+WindDirection = Vector2(-1, 0.15)
+WindSpeed = 1.1
+BasePrecipitation = 0.00028
+SeaSalinity = 0.62
+RequiredStabilitySeconds = 10.0
+Conditions = [SubResource("Goal_0"), SubResource("Goal_1"), SubResource("Goal_2")]
+GuideHint = "沿湾口最窄处按 B 筑堤。让河水冲淡内湾，给堤外的红树留一片微咸浅滩。"

@@ -1,0 +1,15 @@
+[gd_resource type="Resource" script_class="ContainerStyleDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://Scripts/Data/ContainerStyleDefinition.cs" id="1_style"]
+
+[resource]
+script = ExtResource("1_style")
+Id = "core:glass_terrarium_cube"
+DisplayName = "圆角玻璃生态方缸"
+WoodAlbedo = Color(0.73, 0.96, 0.99, 0.18)
+InnerLinerAlbedo = Color(0.48, 0.63, 0.62, 1)
+RimWidth = 1.55
+RimLipHeight = 9.5
+PlinthThickness = 1.25
+Roughness = 0.14
+DefaultBoundaryPolicyId = "core:closed_terrarium"

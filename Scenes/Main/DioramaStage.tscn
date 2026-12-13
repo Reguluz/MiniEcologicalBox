@@ -1,4 +1,4 @@
-[gd_scene load_steps=31 format=3]
+[gd_scene load_steps=33 format=3]
 
 [ext_resource type="Script" path="res://Scripts/Core/GameBootstrap.cs" id="1_bootstrap"]
 [ext_resource type="Resource" path="res://Resources/Configs/DefaultDioramaConfig.tres" id="2_config"]
@@ -16,6 +16,9 @@
 [ext_resource type="Script" path="res://Scripts/Rendering/WindStreamRenderer.cs" id="13_wind"]
 
 [ext_resource type="Script" path="res://Scripts/Rendering/WeatherRenderer.cs" id="14_weather"]
+
+[ext_resource type="Script" path="res://Scripts/UI/CozyScenarioHud.cs" id="16_hud"]
+[ext_resource type="Script" path="res://Scripts/Goals/GoalEvaluator.cs" id="15_goals"]
 
 [sub_resource type="ProceduralSkyMaterial" id="SkyMaterial_cream"]
 sky_top_color = Color(0.745, 0.855, 0.9, 1)
@@ -248,6 +251,9 @@ script = ExtResource("13_wind")
 Pipeline = NodePath("../SimulationPipeline")
 Tools = NodePath("../DioramaToolController")
 
+[node name="GoalEvaluator" type="Node" parent="."]
+script = ExtResource("15_goals")
+
 [node name="CozyHud" type="CanvasLayer" parent="."]
 
 [node name="Card" type="PanelContainer" parent="CozyHud"]
@@ -265,14 +271,8 @@ label_settings = SubResource("Label_hud")
 
 [node name="DebugPanel" type="PanelContainer" parent="CozyHud"]
 visible = false
-anchors_preset = 1
-anchor_left = 1.0
-anchor_right = 1.0
-offset_left = -22.0
-offset_top = 22.0
-offset_right = -22.0
-offset_bottom = 22.0
-grow_horizontal = 0
+offset_left = 22.0
+offset_top = 635.0
 mouse_filter = 0
 theme_override_styles/panel = SubResource("Style_hud")
 
@@ -381,6 +381,13 @@ mouse_filter = 0
 tooltip_text = "全局升温（=）  抬高雪线，释放融水"
 theme_override_font_sizes/font_size = 20
 text = "+"
+
+[node name="ScenarioHud" type="Control" parent="CozyHud"]
+anchor_right = 1.0
+anchor_bottom = 1.0
+mouse_filter = 2
+theme = SubResource("Theme_dock")
+script = ExtResource("16_hud")
 
 [node name="DioramaToolController" type="Node" parent="."]
 script = ExtResource("9_tools")

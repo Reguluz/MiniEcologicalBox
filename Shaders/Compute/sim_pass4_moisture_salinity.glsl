@@ -21,6 +21,7 @@ layout(rgba32f, set = 0, binding = 4) uniform writeonly image2D out_climate;
 layout(rgba32f, set = 0, binding = 5) uniform readonly image2D in_weather;
 layout(rgba32f, set = 0, binding = 6) uniform writeonly image2D out_weather;
 layout(rgba32f, set = 0, binding = 7) uniform readonly image2D in_env;
+layout(rgba32f, set = 0, binding = 8) uniform readonly image2D reservoir;
 
 const ivec2 offsets[4] = ivec2[](ivec2(-1, 0), ivec2(1, 0), ivec2(0, -1), ivec2(0, 1));
 
@@ -90,6 +91,14 @@ void main() {
     float coast = 1.0 - smoothstep(0.5, 4.0, abs(h - params.TimeAndScale.w));
     float fog = smoothstep(0.65, 0.98, humidity) * (1.0 - smoothstep(1.5, 5.5, speed))
               * clamp(0.78 * cool + 0.32 * coast + 0.45 * smoothstep(0.001, 0.004, rain), 0.0, 1.0);
+    if (params.GridAndTick.z == 1) {
+        // No external fog recharge, leaching, tidal wetting or marine salt.
+        float solvent = water.r + 0.060 * moisture;
+        climate.ga = clamp(vec2(moisture, imageLoad(reservoir, p).g / max(solvent, 1e-8)), 0.0, 1.0);
+        imageStore(out_weather, p, vec4(0.0, fog, rain, snow));
+        imageStore(out_climate, p, climate);
+        return;
+    }
     // Condensate recharges the unsaturated fraction without flooding the valley.
     moisture += (1.0 - moisture) * (1.0 - exp(-0.008 * fog * coast * dt));
     imageStore(out_weather, p, vec4(tide, fog, rain, snow));

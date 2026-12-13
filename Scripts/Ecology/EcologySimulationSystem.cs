@@ -113,7 +113,7 @@ public partial class EcologySimulationSystem : Node
         return x < range.Y ? (x - range.X) / (range.Y - range.X) : (range.W - x) / (range.W - range.Z);
     }
 
-    private static float Suitability(SpeciesDefinition d, SimulationSnapshot s, int i)
+    internal static float Suitability(SpeciesDefinition d, SimulationSnapshot s, int i)
     {
         if (s.SurfaceHeight[i] < d.MinElevationMeters) return 0;
         float score = d.UseTemperature ? Trap(s.TemperatureC[i], d.TemperatureRangeC) : 1;
@@ -126,7 +126,7 @@ public partial class EcologySimulationSystem : Node
         return score;
     }
 
-    private static bool HasFood(Habitat habitat, int i, int n)
+    internal static bool HasFood(Habitat habitat, int i, int n)
     {
         if (habitat.Species.RequiredFloraIds.Length == 0) return true;
         if (habitat.Food.Length == 0) return false;
