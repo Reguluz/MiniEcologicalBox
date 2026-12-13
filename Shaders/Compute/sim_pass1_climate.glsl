@@ -23,6 +23,7 @@ layout(rgba32f, set = 0, binding = 6) uniform writeonly image2D out_water;
 layout(rgba32f, set = 0, binding = 7) uniform writeonly image2D out_climate;
 layout(rgba32f, set = 0, binding = 8) uniform readonly image2D in_weather;
 layout(rgba32f, set = 0, binding = 9) uniform image2D reservoir;
+layout(rgba32f, set = 0, binding = 10) uniform readonly image2D forcing;
 
 ivec2 inside(ivec2 p) {
     return clamp(p, ivec2(0), ivec2(params.GridAndTick.x - 1));
@@ -83,6 +84,10 @@ void main() {
     vapor *= 1.0 - 0.85 * lee;
     float rain = b.z * (0.35 + 0.65 * vapor) * (1.0 - 0.85 * lee)
                + b.y * min(speed, 5.0) * vapor * clamp(lift, 0.0, 1.6) * (1.0 + 0.55 * rising);
+    // Frontal ascent supplies condensate even on a flat plain. High pressure
+    // suppresses cloud and increases evaporative demand on exposed ground.
+    vec3 local = imageLoad(forcing, p).rgb;
+    rain = (rain + 0.0055 * local.r * (0.7 + 0.3 * vapor)) * (1.0 - 0.995 * local.g);
     // Basal drainage bypasses surface soil. Pay it from the snow budget,
     // including fresh snowfall that no longer fits on the stable cap.
     if (closed) {
@@ -126,7 +131,7 @@ void main() {
     float available = precipitation + water.r * exposed;
     const float soil_capacity = 0.060; // metres of water at saturation
     float pore_space = (1.0 - climate.g) * soil_capacity;
-    float permeability = 1.0 - geo.b;
+    float permeability = mix(1.0 - geo.b, 1.6, local.b);
     float infiltration = min(available, pore_space * min(1.0, params.ErosionAndSoilParams.w * permeability * dt));
     available -= infiltration;
     climate.g = min(1.0, climate.g + infiltration / soil_capacity);
@@ -135,6 +140,7 @@ void main() {
     // Spend the potential loss once, on standing water then on moist soil.
     float evaporation = 0.015 * params.ExtraPhysicsParams.z * max(0.0, temp)
                       * (1.0 + 0.35 * speed) * (1.0 + 2.8 * lee - 0.58 * rising) * dt * exposed;
+    evaporation *= (1.0 + 1.8 * local.g) * (1.0 - 0.68 * local.b);
     float evaporated = min(available, evaporation);
     float old_moisture = climate.g;
     climate.g *= max(0.0, 1.0 - (evaporation - evaporated) / soil_capacity);

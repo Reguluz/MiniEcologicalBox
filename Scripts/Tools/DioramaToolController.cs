@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Linq;
 using Godot;
 using InModifiedYear.Data;
 using InModifiedYear.Modding;
@@ -10,6 +11,10 @@ namespace InModifiedYear.Tools;
 public partial class DioramaToolController : Node
 {
     public ModRegistry<ToolDefinition> Tools { get; } = new();
+    public ModRegistry<ToolCategoryDefinition> Categories { get; } = new();
+    public string CategoryId { get; private set; } = "";
+    private readonly Dictionary<string, Button> _tabs = new();
+    private string[] _recommended = [];
     public ToolDefinition? ActiveTool { get; private set; }
     public float RadiusMeters { get; private set; }
     public bool Reverse => ActiveTool?.SupportsReverseMode == true && (_reverse != _alt);
@@ -39,6 +44,8 @@ public partial class DioramaToolController : Node
         _pipeline = pipeline;
         _renderer = renderer;
         _dock = dock;
+        dock.MouseForcePassScrollEvents = false;
+        dock.GetParent<Control>().MouseForcePassScrollEvents = false;
         _radius = dock.GetNode<Label>("Radius");
         _mode = dock.GetNode<Button>("Mode");
         _mode.Pressed += ToggleMode;
@@ -61,18 +68,59 @@ public partial class DioramaToolController : Node
         _initialWind = pipeline.Parameters.WindDirection;
         _initialSpeed = pipeline.Parameters.WindSpeed;
         _pipeline.SimulationReset += ResetTools;
-        foreach (string asset in new[] { "TectonicShift", "SeismicTremor", "PrevailingWind", "ClimateShift", "ArtificialReclamation" })
+        const string categories = "res://Resources/ToolCategories/";
+        foreach (var file in ResourceLoader.ListDirectory(categories).Order(System.StringComparer.Ordinal))
         {
-            var tool = GD.Load<ToolDefinition>($"res://Resources/Tools/{asset}Tool.tres");
+            if (!file.EndsWith(".tres")) continue;
+            var category = GD.Load<ToolCategoryDefinition>(categories + file);
+            if (category == null || !Categories.Register(category, out _)) continue;
+            var tab = new Button
+            {
+                Text = category.DisplayName, TooltipText = category.Description, ToggleMode = true,
+                FocusMode = Control.FocusModeEnum.None, MouseFilter = Control.MouseFilterEnum.Stop,
+                CustomMinimumSize = new(74, 40)
+            };
+            tab.AddThemeStyleboxOverride("normal", Pill(new Color("ebe7d9")));
+            tab.AddThemeStyleboxOverride("pressed", Pill(new Color("93caac")));
+            tab.AddThemeStyleboxOverride("hover_pressed", Pill(new Color("a4d4b8")));
+            tab.Pressed += () => SelectCategory(category.Id);
+            _tabs.Add(category.Id, tab);
+            _dock.AddChild(tab);
+            _dock.MoveChild(tab, _tabs.Count - 1);
+        }
+        CategoryId = Categories.All.First().Id;
+        const string tools = "res://Resources/Tools/";
+        foreach (var file in ResourceLoader.ListDirectory(tools).Order(System.StringComparer.Ordinal))
+        {
+            if (!file.EndsWith(".tres")) continue;
+            var tool = GD.Load<ToolDefinition>(tools + file);
             string error = "missing definition";
             if (tool == null || !RegisterTool(tool, out error))
-                GD.PushError($"Cannot register {asset}: {error}");
+                GD.PushError($"Cannot register {file}: {error}");
         }
         UpdateDock();
     }
 
+    public void Recommend(string[] ids)
+    {
+        _recommended = ids;
+        SelectCategory(ids.Length > 0 && Tools.TryGet(ids[0], out var tool)
+            ? tool.CategoryId : Categories.All.First().Id);
+    }
+
+    private void SelectCategory(string id)
+    {
+        CategoryId = id;
+        SelectTool(null);
+    }
+
     public bool RegisterTool(ToolDefinition tool, out string error)
     {
+        if (!Categories.TryGet(tool.CategoryId, out _))
+        {
+            error = $"Unknown category {tool.CategoryId}";
+            return false;
+        }
         if (!Tools.Register(tool, out error)) return false;
         string id = tool.Id;
         if (!_buttons.TryGetValue(id, out var button))
@@ -85,18 +133,11 @@ public partial class DioramaToolController : Node
             button.Pressed += () => SelectTool(ActiveTool?.Id == id ? null : id);
             _buttons.Add(id, button);
             _dock.AddChild(button);
-            _dock.MoveChild(button, _buttons.Count - 1);
+            _dock.MoveChild(button, _tabs.Count + _buttons.Count - 1);
         }
+        string hint = tool.Description;
+        button.Visible = tool.CategoryId == CategoryId;
         button.Text = $"{tool.ShortcutKeyLabel}   {tool.DisplayName}";
-        string hint = tool.KernelOpId switch
-        {
-            "tectonic" => "沿拖拽方向隆起山脊拦雨，反向下切成谷。",
-            "seismic" => "震碎裸岩成土，陡坡可能滑落堵河。",
-            "wind" => "轻拖转向增风，迎风坡多雨，背风坡升温变干。Alt 平息风力。",
-            "climate" or "thermal_source" => "点按或涂抹让泉水渗出、局部融雪，反向只消散热源。",
-            "reclamation" => "筑堤挡水阻盐，反向疏浚露出青灰裸岩。引浑水淤积或按 X 震岩成土，恢复生草。",
-            _ => ""
-        };
         button.TooltipText = tool.PrimaryModeLabel + (tool.SupportsReverseMode ? $"  /  Alt  {tool.SecondaryModeLabel}" : "")
             + (hint.Length > 0 ? $"\n{hint}" : "");
         button.AddThemeStyleboxOverride("normal", Pill(new Color(tool.AccentColor, 0.14f)));
@@ -119,6 +160,7 @@ public partial class DioramaToolController : Node
         EndStroke();
         HideBrush();
         ActiveTool = id == null ? null : Tools.GetOrDefault(id);
+        if (ActiveTool != null) CategoryId = ActiveTool.CategoryId;
         RadiusMeters = ActiveTool?.DefaultRadiusMeters ?? 0;
         _reverse = false;
         UpdateDock();
@@ -152,8 +194,20 @@ public partial class DioramaToolController : Node
 
     private void UpdateDock()
     {
+        foreach (var (id, tab) in _tabs)
+        {
+            tab.SetPressedNoSignal(CategoryId == id);
+            bool suggested = _recommended.Any(key => Tools.GetOrDefault(key)?.CategoryId == id);
+            tab.Text = Categories.GetOrDefault(id)!.DisplayName + (suggested ? " •" : "");
+        }
         foreach (var (id, button) in _buttons)
+        {
+            var tool = Tools.GetOrDefault(id)!;
+            button.Visible = tool.CategoryId == CategoryId;
+            string mark = _recommended.Contains(id) ? "★ " : "";
+            button.Text = $"{mark}{tool.ShortcutKeyLabel}  {tool.DisplayName}";
             button.SetPressedNoSignal(ActiveTool?.Id == id);
+        }
         _radius.Text = ActiveTool == null ? "选择工具" : $"半径  {RadiusMeters:0.#} m";
         _mode.Disabled = ActiveTool?.SupportsReverseMode != true;
         _mode.Text = ActiveTool == null ? "观察模式" :
@@ -183,7 +237,7 @@ public partial class DioramaToolController : Node
             _alt = key.Pressed;
             UpdateDock();
         }
-        if (ActiveTool != null && @event is InputEventMouseButton
+        if (ActiveTool != null && GetViewport().GuiGetHoveredControl() == null && @event is InputEventMouseButton
             { CtrlPressed: true, Pressed: true, ButtonIndex: MouseButton.WheelUp or MouseButton.WheelDown } wheel)
         {
             ResizeBrush(wheel.ButtonIndex == MouseButton.WheelUp ? 1 : -1);
@@ -219,7 +273,7 @@ public partial class DioramaToolController : Node
                 return;
             }
         }
-        else if (ActiveTool != null && @event is InputEventMouseButton
+        else if (ActiveTool != null && GetViewport().GuiGetHoveredControl() == null && @event is InputEventMouseButton
             { ButtonIndex: MouseButton.Left, Pressed: true } click && Pick(click.Position, out _startUv))
         {
             _painting = !ActiveTool.IsSinglePulse;
@@ -238,7 +292,7 @@ public partial class DioramaToolController : Node
         return _pipeline.IsInitialized && viewport.GuiGetHoveredControl() == null &&
             viewport.GetCamera3D() is { } camera &&
             DioramaRayPicker.TryPick(camera, screen, _pipeline.Config!, _pipeline.LatestSnapshot,
-                ActiveTool?.KernelOpId == "reclamation", out _, out uv);
+                ActiveTool?.KernelOpId is "wind" or "reclamation" or "dredge" or "front" or "subsidence", out _, out uv);
     }
 
     private void Apply(Vector2 uv, float dt)

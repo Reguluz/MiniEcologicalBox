@@ -19,6 +19,7 @@ layout(rgba32f, set = 0, binding = 3) uniform readonly image2D in_env_mod;
 layout(rgba32f, set = 0, binding = 4) uniform writeonly image2D out_geo;
 layout(rgba32f, set = 0, binding = 5) uniform writeonly image2D out_water;
 layout(rgba32f, set = 0, binding = 6) uniform writeonly image2D out_env_mod;
+layout(rgba32f, set = 0, binding = 7) uniform readonly image2D forcing;
 
 const ivec2 offsets[8] = ivec2[](
     ivec2(-1, 0), ivec2(1, 0), ivec2(0, -1), ivec2(0, 1),
@@ -130,6 +131,7 @@ void main() {
     float jet = smoothstep(0.25, 1.6, length(water.ba)) * smoothstep(0.005, 0.05, water.r);
     float scour = jet * (1.0 - smoothstep(0.25, 0.8, g.b));
     capacity = max(capacity, coeff.x * 0.6 * scour);
+    capacity *= 1.0 - 0.85 * imageLoad(forcing, p).b;
     if (capacity > suspended) {
         float demand = coeff.y * (1.0 - 0.85 * g.b) * (capacity - suspended) * dt;
         float soil = min(g.g, demand * (1.0 + 4.0 * scour));

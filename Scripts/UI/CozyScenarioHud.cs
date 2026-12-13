@@ -6,6 +6,7 @@ using Godot;
 using InModifiedYear.Core;
 using InModifiedYear.Data;
 using InModifiedYear.Ecology;
+using InModifiedYear.Goals;
 using InModifiedYear.Simulation;
 
 namespace InModifiedYear.UI;
@@ -121,9 +122,10 @@ public partial class CozyScenarioHud : Control
         int i = 0;
         foreach (var s in game.Scenarios.All)
         {
-            var tab = Chip(header, s.IsCreative ? "创造 · 生态瓶" : $"{++i:00}  {s.DisplayName}",
+            var tab = Chip(header, s.IsCreative ? "创造 · 生态瓶" : $"Demo {++i:00}",
                 () => { if (s != Scenario) game.SwitchScenario(s.Id); });
-            tab.TooltipText = s.DisplayName;
+            tab.TooltipText = game.Climates.TryGet(s.TargetClimateId, out var profile)
+                ? $"{s.DisplayName}  ·  {profile.DisplayName}" : s.DisplayName;
             tab.ToggleMode = true;
             tab.Pressed += () => tab.SetPressedNoSignal(s == Scenario);
             _tabs.Add(s.Id, tab);
@@ -160,7 +162,7 @@ public partial class CozyScenarioHud : Control
         var band = Row(_banner);
         band.AddThemeConstantOverride("separation", 12);
         Text(band, "✦", 23).AddThemeColorOverride("font_color", new Color("c77e2c"));
-        Text(band, "生态已平衡  ·  这一季，万物安家", 19);
+        Text(band, "气候已稳定  ·  目标达成", 19);
         Chip(band, "继续游玩", () => _banner.Hide(), Sage);
         Chip(band, "下一站  ›", () =>
         {
@@ -200,6 +202,7 @@ public partial class CozyScenarioHud : Control
         _banner.Hide();
         _guide.Hide();
         _restoreBanner = false;
+        _deficit = null;
         _refresh.Clear();
         _sync.Clear();
         foreach (var child in _body.GetChildren())
@@ -212,6 +215,12 @@ public partial class CozyScenarioHud : Control
         foreach (var (id, tab) in _tabs) tab.SetPressedNoSignal(Scenario.Id == id);
         _metrics.Visible = !Scenario.IsCreative;
         _title.Text = Scenario.IsCreative ? "自制生态瓶" : Scenario.DisplayName;
+        if (_game.Goals.Target is { } target)
+        {
+            ClimateCard(target);
+            Snapshot(0);
+            return;
+        }
         if (Scenario.IsCreative) Creative();
         else
         {
@@ -229,6 +238,73 @@ public partial class CozyScenarioHud : Control
         Text(key, "●  适宜", 14, true).AddThemeColorOverride("font_color", new Color("337851"));
         Text(key, "●  接近适宜，需调节", 14).AddThemeColorOverride("font_color", new Color("a46c23"));
         Snapshot(0);
+    }
+
+    private string? _diagnostic;
+    private Label? _deficit;
+    private void ClimateCard(ClimateDefinition target)
+    {
+        var goals = _game.Goals;
+        var hint = Row(_body);
+        Text(hint, "当前区域气候", 14, true);
+        Text(hint, "目标气候", 14);
+        var names = Row(_body);
+        var current = Text(names, "", 17, true);
+        Text(names, " ──▶  ", 16);
+        Text(names, target.DisplayName, 18).AddThemeColorOverride("font_color", new Color("23744e"));
+        _refresh.Add(() => current.Text = goals.CurrentClimateName);
+
+        void Rule(string id, string label, Func<float> fraction, Color color)
+        {
+            var button = Chip(_body, "", null, color);
+            button.Name = id.Length == 0 ? "Joint" : id.Split(':').Last();
+            var row = Row(button);
+            row.SetAnchorsAndOffsetsPreset(LayoutPreset.FullRect);
+            row.OffsetLeft = 12;
+            row.OffsetRight = -12;
+            row.MouseFilter = MouseFilterEnum.Ignore;
+            Text(row, label, 15, true);
+            var value = Text(row, "", 15);
+            button.MouseEntered += () => Diagnose(id);
+            button.MouseExited += () => Highlight([]);
+            _refresh.Add(() =>
+            {
+                float portion = fraction();
+                value.Text = $"{portion * 100:0.#}%";
+                value.AddThemeColorOverride("font_color", portion >= target.RequiredCoverage
+                    ? new Color("247548") : new Color("99511e"));
+            });
+        }
+        Rule("", $"同时达标面积  ≥  {target.RequiredCoverage * 100:0}%", () => goals.Coverage, Sage);
+        foreach (var c in target.Conditions)
+            Rule(c.Id, c.ConditionLabel, () => (float)goals.Counts[c.Id] / Math.Max(1, goals.RegionCells), new Color("efeedf"));
+        var legend = Row(_body);
+        Text(legend, "悬停诊断", 14, true);
+        Text(legend, "● 达标   ", 14).AddThemeColorOverride("font_color", new Color("337851"));
+        _deficit = Text(legend, "● 未达标", 14);
+        _deficit.AddThemeColorOverride("font_color", new Color("a46018"));
+        Text(_body, "本关调整   ·   ★ 推荐工具", 16);
+        foreach (string lesson in Scenario.Lessons)
+            Text(_body, lesson, 15);
+    }
+
+    private void Diagnose(string id)
+    {
+        if (Pipeline.LatestSnapshot is not { } s || _game.Goals.Target is not { } target) return;
+        if (_diagnostic != id && _deficit != null)
+            _deficit.Text = "● " + (target.Conditions.FirstOrDefault(c => c.Id == id)?.DeficitLabel ?? "未达标");
+        _diagnostic = id;
+        int n = s.Resolution;
+        using var image = Image.CreateEmpty(n, n, false, Image.Format.Rgbaf);
+        for (int i = 0; i < n * n; i++)
+        {
+            if (!_game.Goals.InRegion(i, n)) continue;
+            bool met = true;
+            foreach (var rule in target.Conditions)
+                if (id.Length == 0 || id == rule.Id) met &= GoalEvaluator.Matches(rule, s, i);
+            image.SetPixel(i % n, i / n, met ? new Color(1, 0, 0) : new Color(0, 1, 0));
+        }
+        ShowMap(image);
     }
 
     private void SpeciesRow(Node parent, string name, string[] ids, Func<int> read, float threshold = 0)
@@ -259,9 +335,10 @@ public partial class CozyScenarioHud : Control
         foreach (var refresh in _refresh) refresh();
         var goals = _game.Goals;
         _progress.Value = goals.Progress;
-        _progressText.Text = $"配方 {goals.Progress * 100:0}%   ";
+        _progressText.Text = $"达成 {goals.Progress * 100:0}%   ";
         _holdText.Text = $"稳定 {goals.StabilityElapsedSeconds:0.#} / {Scenario.RequiredStabilitySeconds:0} 秒";
         if (tick == 0) _hold.Value = 0;
+        if (_diagnostic != null) Diagnose(_diagnostic);
         if (_preview.Length > 0) Highlight(_preview);
     }
 
@@ -280,6 +357,7 @@ public partial class CozyScenarioHud : Control
 
     private void Creative()
     {
+        Text(_body, $"全部工具已开放  ·  {_game.ToolController!.Categories.Count} 类 / {_game.ToolController.Tools.Count} 项", 15);
         void Slider(string title, double min, double max, double step, Func<double> get, Action<double> set, string unit)
         {
             var row = Row(_body);
@@ -403,6 +481,8 @@ public partial class CozyScenarioHud : Control
 
     private void Highlight(string[] ids)
     {
+        if (_deficit != null) _deficit.Text = "● 未达标";
+        _diagnostic = null;
         _preview = ids;
         if (ids.Length == 0 || Pipeline.LatestSnapshot is not { } s)
         {
@@ -425,6 +505,11 @@ public partial class CozyScenarioHud : Control
                     image.SetPixel(i % n, i / n, green ? new Color(1, 0, 0) : new Color(0, 1, 0));
             }
         }
+        ShowMap(image);
+    }
+
+    private void ShowMap(Image image)
+    {
         if (_map == null) _map = ImageTexture.CreateFromImage(image);
         else _map.Update(image);
         _game.Renderer?.SetNiche(_map);
@@ -475,7 +560,7 @@ public partial class CozyScenarioHud : Control
         Chip(head, "关闭  Esc", () => ShowGuide(false));
         var tabs = Row(drawer);
         var terrain = Column(drawer, 12);
-        var tools = Column(drawer, 12);
+        var tools = Column(drawer, 8);
         tools.Hide();
         var a = Chip(tabs, "地表颜色与材质", terrain.Show, Sage);
         var b = Chip(tabs, "工具与雪线", tools.Show, Honey);
@@ -499,18 +584,26 @@ public partial class CozyScenarioHud : Control
         Entry(terrain, "e8c782", "暖黄浅米  ·  干沙土", "松散而缺水的沙洲和河堤适合梭梭、沙棘。靠近溪水会长出胡杨和野花草甸。");
         Entry(terrain, "936747", "深暖褐  ·  湿润土", "潮滩退水或雨后，湿土利于芦苇、野花和水青冈幼苗扎根。");
         Entry(terrain, "8ab67a", "柔绿  ·  苔衣表土", "低盐温润的缓坡上，草本、灌木和乔木逐层生长。林缘的草甸会引来梅花鹿。");
-        Entry(terrain, "859ca3", "青灰条纹  ·  裸露基岩", "陡坡或 B 疏浚后常见。缺土时树木和芦苇无法扎根。引浑水淤积、用 X 震碎表岩，或等风化出薄土，再让先锋草本定居。");
+        Entry(terrain, "859ca3", "青灰条纹  ·  裸露基岩", "陡坡或 N 疏浚后常见。缺土时树木和芦苇无法扎根。引浑水淤积、用 X 震碎表岩，或等风化出薄土，再让先锋草本定居。");
         Entry(terrain, "d6e6ed", "纯白  ·  高寒积雪", "山顶低至 1.5°C 时开始积雪。融水滋养雪线下的嵩草和雪绒花，也会引来岩羊。");
         Entry(terrain, "77cacc", "浅青与白沫  ·  浅水", "淡水浅滩育芦苇，温暖微咸的滩地育红树。白鹭在水边觅食，深水可见鱼群。");
         Entry(terrain, "c89753", "棕黄  ·  含沙浊流", "流速放缓后泥沙沉降，形成沙洲和三角洲，也能为疏浚后的裸岩补土。");
         Entry(terrain, "826052", "四壁剖面  ·  地层", "从下往上看深褐基岩、浅灰硬岩、黄土，再到雪冠与青绿水体。沿边造山或疏浚能看到剖面变化。");
 
-        Entry(tools, "dfa56b", "左键施作  ·  Alt 反向", "点底栏或按快捷键选择工具。用 [ ] 或 Ctrl + 滚轮调半径，Esc 收起工具。");
-        Entry(tools, "db9568", "Z  板块运动", "沿拖拽方向抬升山脊，反向下切成谷。抬高山巅能在数秒内凝霜，融水沿新谷流下。");
-        Entry(tools, "ad907f", "X  地震", "单击震碎基岩成土。坡面松动后可能滑坡，堵住河道形成堰塞湖。");
-        Entry(tools, "78aba7", "C  大风", "从海面向山脊拖动。迎风面降雨育林，背风面因焚风升温变干，利于梭梭。反向可平息风力。");
-        Entry(tools, "e18f76", "V  温泉热源", "点按或涂抹，暖泉会融雪成溪。反向消散热源，恢复原有气温。");
-        Entry(tools, "c8ac72", "B  人工围垦", "沿浅湾筑堤隔盐，等河水和雨水慢慢冲淡围区。反向疏浚可开渠，露青灰裸岩后用 X 或泥沙补土。");
+        Entry(tools, "dfa56b", "左键施作  ·  Alt 反向  ·  Esc 收起", "用 [ ] 或 Ctrl + 滚轮调整半径。悬停右侧条件查看观测区，绿色达标、橙色待调。同一格需满足所有条件，达标面积需连续保持。");
+        var controller = _game.ToolController!;
+        foreach (var category in controller.Categories.All)
+        {
+            Text(tools, category.DisplayName + "   /   " + category.Description, 16);
+            foreach (var tool in controller.Tools.All.Where(t => t.CategoryId == category.Id))
+            {
+                var line = Row(tools);
+                var name = Text(line, $"{tool.ShortcutKeyLabel}  {tool.DisplayName}", 15);
+                name.CustomMinimumSize = new(100, 0);
+                var desc = Text(line, tool.Description, 14);
+                desc.AddThemeColorOverride("font_color", new Color("615b50"));
+            }
+        }
         Entry(tools, "93bacc", "全局气温  ·  − / =  调节雪线", "底栏可调 −8 至 34°C。降温扩大积雪，升温释放融水。温泉只影响局地。");
         Entry(tools, "57afbf", "雪线供水与溢流", "山顶凝霜，雪底缓慢排水。下游遇堤先蓄湖，持续来水会漫顶并冲刷松土。闭环瓶的供水受瓶内水量限制。");
     }

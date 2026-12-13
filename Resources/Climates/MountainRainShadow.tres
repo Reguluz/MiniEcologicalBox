@@ -1,0 +1,38 @@
+[gd_resource type="Resource" script_class="ClimateDefinition" format=3]
+
+[ext_resource type="Script" path="res://Scripts/Data/ClimateDefinition.cs" id="1"]
+[ext_resource type="Script" path="res://Scripts/Data/GoalConditionDefinition.cs" id="2"]
+
+[sub_resource type="Resource" id="temperature"]
+script = ExtResource("2")
+Id = "core:desert_temperature"
+DisplayName = "气温 ≥ 26°C"
+MetricTypeId = "core:temperature"
+Range = Vector2(26, 45)
+ConditionLabel = "气温 ≥ 26°C"
+DeficitLabel = "偏冷"
+
+[sub_resource type="Resource" id="rain_mm"]
+script = ExtResource("2")
+Id = "core:desert_rain_mm"
+DisplayName = "降雨 ≤ 0.2 mm/s"
+MetricTypeId = "core:rain_mm"
+Range = Vector2(0, 0.2)
+ConditionLabel = "降雨 ≤ 0.2 mm/s"
+DeficitLabel = "多雨"
+
+[sub_resource type="Resource" id="moisture"]
+script = ExtResource("2")
+Id = "core:desert_moisture"
+DisplayName = "土湿 ≤ 24%"
+MetricTypeId = "core:moisture"
+Range = Vector2(0, 0.24)
+ConditionLabel = "土湿 ≤ 24%"
+DeficitLabel = "过湿"
+
+[resource]
+script = ExtResource("1")
+Id = "core:desert"
+DisplayName = "热带沙漠"
+RequiredCoverage = 0.6
+Conditions = [SubResource("temperature"), SubResource("rain_mm"), SubResource("moisture")]

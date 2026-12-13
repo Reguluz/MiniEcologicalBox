@@ -6,6 +6,7 @@ namespace InModifiedYear.Data;
 [GlobalClass]
 public partial class ToolDefinition : IdentifiableResource
 {
+    [Export] public string CategoryId { get; set; } = "core:geology";
     [Export] public string KernelOpId { get; set; } = "tectonic";
     [Export] public float DefaultRadiusMeters { get; set; } = 18.0f;
     [Export] public float MinRadiusMeters { get; set; } = 6.0f;
@@ -24,8 +25,8 @@ public partial class ToolDefinition : IdentifiableResource
     public override bool Validate(out string error)
     {
         if (!base.Validate(out error)) return false;
-        if (string.IsNullOrWhiteSpace(KernelOpId))
-            error = "KernelOpId must be nonempty.";
+        if (string.IsNullOrWhiteSpace(CategoryId) || string.IsNullOrWhiteSpace(KernelOpId))
+            error = "CategoryId and KernelOpId must be nonempty.";
         else if (!(0 < MinRadiusMeters && MinRadiusMeters <= DefaultRadiusMeters &&
                    DefaultRadiusMeters <= MaxRadiusMeters && float.IsFinite(MaxRadiusMeters)))
             error = "Expected finite radii with 0 < min <= default <= max.";

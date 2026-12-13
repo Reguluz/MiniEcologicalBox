@@ -1,0 +1,19 @@
+[gd_resource type="Resource" script_class="ToolDefinition" format=3]
+
+[ext_resource type="Script" path="res://Scripts/Data/ToolDefinition.cs" id="1_tool"]
+
+[resource]
+script = ExtResource("1_tool")
+Id = "core:front"
+DisplayName = "锋面雨带"
+CategoryId = "core:meteorology"
+Description = "涂出驻留雨带，低温时降雪。反向清除天气干预。"
+KernelOpId = "front"
+SupportsReverseMode = true
+PrimaryModeLabel = "锋面抬升"
+SecondaryModeLabel = "恢复天气"
+ShortcutKeyLabel = "F"
+DefaultRadiusMeters = 68
+MaxRadiusMeters = 80
+StrengthPerSecond = 6
+AccentColor = Color(0.33,0.72,0.93,1)

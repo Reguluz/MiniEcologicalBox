@@ -6,6 +6,8 @@
 script = ExtResource("1_tool")
 Id = "core:climate_shift"
 DisplayName = "温泉热源"
+CategoryId = "core:geology"
+Description = "涂抹地热泉眼，局部融雪渗水。反向消散热源。"
 KernelOpId = "thermal_source"
 DefaultRadiusMeters = 12.0
 SupportsReverseMode = true

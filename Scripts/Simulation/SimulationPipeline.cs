@@ -245,7 +245,7 @@ public partial class SimulationPipeline : Node
         private readonly Rid[] _pipelines = new Rid[ShaderNames.Length];
         private readonly Dictionary<long, Rid> _sets = new();
         private readonly RDShaderSpirV?[] _imports = new RDShaderSpirV?[ShaderNames.Length];
-        private Rid _ubo, _toolUbo, _summaryA, _summaryB, _summaryWeather;
+        private Rid _ubo, _toolUbo, _summaryA, _summaryB, _summaryWeather, _forcing;
         private readonly PingPongTexturePair[] _fields = new PingPongTexturePair[7];
         private PingPongTexturePair Geo => _fields[0];
         private PingPongTexturePair Water => _fields[1];
@@ -281,6 +281,7 @@ public partial class SimulationPipeline : Node
             _toolUbo = Require(_rd.UniformBufferCreate(64), "tool uniform buffer");
             for (int i = 0; i < _fields.Length; i++)
                 _fields[i] = new PingPongTexturePair(_rd, block.GridRes);
+            _forcing = PingPongTexturePair.CreateTexture(_rd, block.GridRes);
             _summaryA = PingPongTexturePair.CreateTexture(_rd, block.DownsampleRes);
             _summaryB = PingPongTexturePair.CreateTexture(_rd, block.DownsampleRes);
             _summaryWeather = PingPongTexturePair.CreateTexture(_rd, block.DownsampleRes);
@@ -310,18 +311,18 @@ public partial class SimulationPipeline : Node
             {
                 Pass.Init => CreateSet(shader, Geo.RidA, Water.RidA, Flux.RidA, Climate.RidA, EnvMod.RidA),
                 Pass.Climate => CreateSet(shader, Geo.ReadRid, Water.ReadRid, Climate.ReadRid, EnvMod.ReadRid,
-                    Geo.WriteRid, Water.WriteRid, Climate.WriteRid, Weather.ReadRid, Reservoir.RidA),
+                    Geo.WriteRid, Water.WriteRid, Climate.WriteRid, Weather.ReadRid, Reservoir.RidA, _forcing),
                 Pass.Flux => CreateSet(shader, Geo.ReadRid, Water.ReadRid, Flux.ReadRid, Flux.WriteRid),
                 Pass.Water => CreateSet(shader, Geo.ReadRid, Water.ReadRid, Flux.ReadRid, Water.WriteRid,
                     Reservoir.ReadRid, Reservoir.WriteRid, Climate.ReadRid),
                 Pass.Erosion => CreateSet(shader, Geo.ReadRid, Water.ReadRid, EnvMod.ReadRid,
-                    Geo.WriteRid, Water.WriteRid, EnvMod.WriteRid),
+                    Geo.WriteRid, Water.WriteRid, EnvMod.WriteRid, _forcing),
                 Pass.Moisture => CreateSet(shader, Geo.ReadRid, Water.ReadRid, Climate.ReadRid, Climate.WriteRid,
                     Weather.ReadRid, Weather.WriteRid, EnvMod.ReadRid, Reservoir.RidA),
                 Pass.Summary => CreateSet(shader, Geo.DisplayRid, Water.DisplayRid, Climate.DisplayRid,
                     _summaryA, _summaryB, Weather.ReadRid, _summaryWeather),
                 Pass.Tool => CreateSet(shader, Geo.ReadRid, EnvMod.ReadRid, Water.ReadRid,
-                    Geo.WriteRid, EnvMod.WriteRid),
+                    Geo.WriteRid, EnvMod.WriteRid, _forcing),
                 _ => throw new ArgumentOutOfRangeException(nameof(pass))
             };
             _sets.Add(key, set);
@@ -398,8 +399,10 @@ public partial class SimulationPipeline : Node
             {
                 foreach (var pair in _fields) pair.ResetReadIndex();
                 Dispatch(Pass.Init, block.GridRes);
-                if (_rd.TextureClear(Reservoir.RidA, default, 0, 1, 0, 1) != Error.Ok)
-                    throw new InvalidOperationException("Cannot reset terrarium stores.");
+                // The forcing image is edited in place, never sampled across texels.
+                if (_rd.TextureClear(_forcing, default, 0, 1, 0, 1) != Error.Ok ||
+                    _rd.TextureClear(Reservoir.RidA, default, 0, 1, 0, 1) != Error.Ok)
+                    throw new InvalidOperationException("Cannot reset weather drivers or terrarium stores.");
                 if (_rd.TextureClear(Weather.RidA, default, 0, 1, 0, 1) != Error.Ok ||
                     _rd.TextureClear(Weather.RidB, default, 0, 1, 0, 1) != Error.Ok)
                     throw new InvalidOperationException("Cannot reset the weather and tidal fields.");
@@ -495,6 +498,7 @@ public partial class SimulationPipeline : Node
             Release(_summaryA);
             Release(_summaryB);
             Release(_summaryWeather);
+            Release(_forcing);
             foreach (var pair in _fields) pair?.FreeRids(_rd);
         }
     }

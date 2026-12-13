@@ -1,0 +1,38 @@
+[gd_resource type="Resource" script_class="ClimateDefinition" format=3]
+
+[ext_resource type="Script" path="res://Scripts/Data/ClimateDefinition.cs" id="1"]
+[ext_resource type="Script" path="res://Scripts/Data/GoalConditionDefinition.cs" id="2"]
+
+[sub_resource type="Resource" id="temperature"]
+script = ExtResource("2")
+Id = "core:subtropical_temperature"
+DisplayName = "气温 18～22°C"
+MetricTypeId = "core:temperature"
+Range = Vector2(18, 22)
+ConditionLabel = "气温 18～22°C"
+DeficitLabel = "温度不适"
+
+[sub_resource type="Resource" id="rain_mm"]
+script = ExtResource("2")
+Id = "core:subtropical_rain_mm"
+DisplayName = "降雨 ≥ 1.2 mm/s"
+MetricTypeId = "core:rain_mm"
+Range = Vector2(1.2, 100)
+ConditionLabel = "降雨 ≥ 1.2 mm/s"
+DeficitLabel = "少雨"
+
+[sub_resource type="Resource" id="salinity"]
+script = ExtResource("2")
+Id = "core:subtropical_salinity"
+DisplayName = "盐度 ≤ 0.22"
+MetricTypeId = "core:salinity"
+Range = Vector2(0, 0.22)
+ConditionLabel = "盐度 ≤ 0.22"
+DeficitLabel = "过咸"
+
+[resource]
+script = ExtResource("1")
+Id = "core:subtropical"
+DisplayName = "亚热带湿润"
+RequiredCoverage = 0.5
+Conditions = [SubResource("temperature"), SubResource("rain_mm"), SubResource("salinity")]

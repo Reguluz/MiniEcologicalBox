@@ -1,0 +1,19 @@
+[gd_resource type="Resource" script_class="ToolDefinition" format=3]
+
+[ext_resource type="Script" path="res://Scripts/Data/ToolDefinition.cs" id="1_tool"]
+
+[resource]
+script = ExtResource("1_tool")
+Id = "core:terrace"
+DisplayName = "梯田固土"
+CategoryId = "core:engineering"
+Description = "整坡成阶，增加入渗、减少冲蚀。重挖可拆除。"
+KernelOpId = "terrace"
+SupportsReverseMode = false
+PrimaryModeLabel = "整坡保水"
+SecondaryModeLabel = "恢复天气"
+ShortcutKeyLabel = "T"
+DefaultRadiusMeters = 48
+MaxRadiusMeters = 60
+StrengthPerSecond = 7
+AccentColor = Color(0.72,0.78,0.41,1)

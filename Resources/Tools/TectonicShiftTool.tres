@@ -6,6 +6,8 @@
 script = ExtResource("1_tool")
 Id = "core:tectonic_shift"
 DisplayName = "板块运动"
+CategoryId = "core:geology"
+Description = "拖出高脊，山顶降温凝雪。反向下切成裂谷。"
 KernelOpId = "tectonic"
 SupportsReverseMode = true
 PrimaryModeLabel = "挤压隆起"
@@ -13,3 +15,4 @@ SecondaryModeLabel = "断层沉降"
 ShortcutKeyLabel = "Z"
 AccentColor = Color(0.84, 0.56, 0.36, 1.0)
 RequiresDragVector = true
+DefaultRadiusMeters = 36

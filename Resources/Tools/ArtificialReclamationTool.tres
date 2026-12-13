@@ -6,6 +6,8 @@
 script = ExtResource("1_tool")
 Id = "core:artificial_reclamation"
 DisplayName = "人工围垦"
+CategoryId = "core:engineering"
+Description = "横穿浅湾筑硬堤隔潮，再引雨洗盐。反向可挖除。"
 KernelOpId = "reclamation"
 SupportsReverseMode = true
 PrimaryModeLabel = "筑堤围垦"
@@ -14,3 +16,4 @@ ShortcutKeyLabel = "B"
 AccentColor = Color(0.65, 0.77, 0.56, 1.0)
 TargetHardness = 0.85
 StrengthPerSecond = 22.0
+DefaultRadiusMeters = 12

@@ -8,6 +8,10 @@ namespace InModifiedYear.Data;
 public partial class ScenarioDefinition : IdentifiableResource
 {
     [Export] public string ModeId { get; set; } = "core:puzzle_goal";
+    [Export] public string TargetClimateId { get; set; } = "";
+    [Export] public Rect2 FocusUv { get; set; } = new(0, 0, 1, 1);
+    [Export] public string[] Lessons { get; set; } = [];
+    [Export] public string[] RecommendedToolIds { get; set; } = [];
     [Export] public int TerrainPresetCode { get; set; }
     [Export] public string DefaultContainerStyleId { get; set; } = "core:wooden_tray";
     [Export] public string DefaultBoundaryPolicyId { get; set; } = "core:open_sea";
@@ -24,7 +28,7 @@ public partial class ScenarioDefinition : IdentifiableResource
     public override bool Validate(out string error)
     {
         if (!base.Validate(out error)) return false;
-        if (TerrainPresetCode is < 0 or > 4 || string.IsNullOrWhiteSpace(ModeId) ||
+        if (TerrainPresetCode is < 0 or > 6 || string.IsNullOrWhiteSpace(ModeId) ||
             string.IsNullOrWhiteSpace(DefaultContainerStyleId) || string.IsNullOrWhiteSpace(DefaultBoundaryPolicyId))
             error = "Invalid terrain preset, mode, style or boundary.";
         else if (!WindDirection.IsFinite() || WindDirection.IsZeroApprox() ||
@@ -32,7 +36,8 @@ public partial class ScenarioDefinition : IdentifiableResource
                  !(SeaSalinity is >= 0 and <= 1) || !(BaseTemperatureC is >= -25 and <= 45))
             error = "Invalid starting climate.";
         else if (!float.IsFinite(RequiredStabilitySeconds) || RequiredStabilitySeconds < 0 ||
-                 (!IsCreative && Conditions.Length == 0))
+                 (!IsCreative && Conditions.Length == 0 && string.IsNullOrWhiteSpace(TargetClimateId)) ||
+                 !FocusUv.HasArea() || !new Rect2(0, 0, 1, 1).Encloses(FocusUv))
             error = "Invalid stability duration or missing conditions.";
         if (error.Length > 0) return false;
         HashSet<string> ids = [];

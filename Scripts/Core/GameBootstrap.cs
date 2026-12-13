@@ -27,6 +27,7 @@ public partial class GameBootstrap : Node3D
     [Export] public DioramaToolController? ToolController { get; set; }
     [Export] public HBoxContainer? ToolDock { get; set; }
 
+    public ModRegistry<ClimateDefinition> Climates { get; } = new();
     public ModRegistry<ScenarioDefinition> Scenarios { get; } = new();
     public ScenarioDefinition? Scenario { get; private set; }
     public GoalEvaluator Goals { get; private set; } = null!;
@@ -48,15 +49,28 @@ public partial class GameBootstrap : Node3D
         if (Pipeline?.Parameters is { } parameters)
             Pipeline.Parameters = (SimulationParameters)parameters.Duplicate();
 
+        const string climateFolder = "res://Resources/Climates/";
+        foreach (var file in ResourceLoader.ListDirectory(climateFolder).Order(System.StringComparer.Ordinal))
+        {
+            if (!file.EndsWith(".tres")) continue;
+            var climate = GD.Load<ClimateDefinition>(climateFolder + file);
+            if (climate != null && !Climates.Register(climate, out string error))
+                GD.PushWarning($"Skipping {file}: {error}");
+        }
         const string folder = "res://Resources/Scenarios/";
         foreach (var file in ResourceLoader.ListDirectory(folder).Order(System.StringComparer.Ordinal))
         {
             if (!file.EndsWith(".tres")) continue;
             var scenario = GD.Load<ScenarioDefinition>(folder + file);
+            if (scenario != null && scenario.TargetClimateId.Length > 0 && !Climates.TryGet(scenario.TargetClimateId, out _))
+            {
+                GD.PushWarning($"Skipping {file}: unknown climate {scenario.TargetClimateId}");
+                continue;
+            }
             if (scenario != null && !Scenarios.Register(scenario, out string error))
                 GD.PushWarning($"Skipping {file}: {error}");
         }
-        Scenario = Scenarios.GetOrDefault("core:estuary_egret") ?? Scenarios.All.FirstOrDefault();
+        Scenario = Scenarios.All.FirstOrDefault();
         ApplyClimate();
     }
 
@@ -115,10 +129,10 @@ public partial class GameBootstrap : Node3D
         if (Ecology != null)
         {
             Goals = GetNode<GoalEvaluator>("GoalEvaluator");
-            Goals.Initialize(Ecology);
+            Goals.Initialize(Ecology, Climates);
             if (Scenario != null)
             {
-                Goals.Begin(Scenario);
+                BeginScenario(Scenario);
                 if (Renderer?.ContainerStyle?.Id != Scenario.DefaultContainerStyleId)
                     Renderer?.ApplyContainerStyle(Scenario.DefaultContainerStyleId);
             }
@@ -149,6 +163,12 @@ public partial class GameBootstrap : Node3D
         Pipeline.SimulationReset -= OnSimulationReset;
     }
 
+    private void BeginScenario(ScenarioDefinition scenario)
+    {
+        Goals.Begin(scenario);
+        ToolController?.Recommend(scenario.IsCreative ? [] : scenario.RecommendedToolIds);
+    }
+
     private void OnSimulationReset()
     {
         SimClock?.Reset();
@@ -158,7 +178,7 @@ public partial class GameBootstrap : Node3D
             ToolController?.SetTemperature(Scenario.BaseTemperatureC);
             if (Renderer?.ContainerStyle?.Id != Scenario.DefaultContainerStyleId)
                 Renderer?.ApplyContainerStyle(Scenario.DefaultContainerStyleId);
-            Goals.Begin(Scenario);
+            BeginScenario(Scenario);
         }
         UpdateSpecies();
         _gpuStats = "GPU 重置中";
@@ -221,7 +241,7 @@ public partial class GameBootstrap : Node3D
         if (flurries > area / 100) events.Add(snow > 1.5f ? "大雪" : "飘雪");
         if (fog > area / 50) events.Add(fog > area / 3 ? "浓雾" : "薄雾");
         string sky = events.Count == 0 ? "晴朗" : string.Join(" · ", events);
-        _weather = $"气候  {zone}    {state.X:F1} °C\n天气  {sky}\n";
+        _weather = $"全盘  {zone}    {state.X:F1} °C\n天气  {sky}\n";
         if (_weatherDetails != null)
             _weatherDetails.Text = $"全盘平均（水当量）\n雨 {rain:F2} mm/s\n雪 {snow:F2} mm/s\n土湿 {moisture:P0}  ·  雾区 {(float)fog / area:P0}";
     }

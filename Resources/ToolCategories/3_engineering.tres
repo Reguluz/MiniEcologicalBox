@@ -1,0 +1,9 @@
+[gd_resource type="Resource" script_class="ToolCategoryDefinition" format=3]
+
+[ext_resource type="Script" path="res://Scripts/Data/ToolCategoryDefinition.cs" id="1"]
+
+[resource]
+script = ExtResource("1")
+Id = "core:engineering"
+DisplayName = "人工"
+Description = "筑堤隔潮、开渠引水和坡地保土"

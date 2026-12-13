@@ -345,6 +345,11 @@ layout_mode = 2
 focus_mode = 0
 mouse_filter = 0
 
+[node name="GlobalLabel" type="Label" parent="CozyHud/ToolDock/Row"]
+layout_mode = 2
+mouse_filter = 2
+text = "全局气温"
+
 [node name="Temperature" type="PanelContainer" parent="CozyHud/ToolDock/Row"]
 layout_mode = 2
 mouse_filter = 0

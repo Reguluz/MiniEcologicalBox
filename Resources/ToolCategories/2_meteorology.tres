@@ -1,0 +1,9 @@
+[gd_resource type="Resource" script_class="ToolCategoryDefinition" format=3]
+
+[ext_resource type="Script" path="res://Scripts/Data/ToolCategoryDefinition.cs" id="1"]
+
+[resource]
+script = ExtResource("1")
+Id = "core:meteorology"
+DisplayName = "气象"
+Description = "改变水汽输送、降水与蒸发"

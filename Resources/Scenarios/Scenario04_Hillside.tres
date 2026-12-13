@@ -1,0 +1,19 @@
+[gd_resource type="Resource" script_class="ScenarioDefinition" format=3]
+
+[ext_resource type="Script" path="res://Scripts/Data/ScenarioDefinition.cs" id="1"]
+
+[resource]
+script = ExtResource("1")
+Id = "core:hillside"
+DisplayName = "坡地涵水"
+TerrainPresetCode = 6
+BaseTemperatureC = 28
+BasePrecipitation = 9e-05
+WindDirection = Vector2(1, 0)
+WindSpeed = 1.1
+SeaSalinity = 0.85
+TargetClimateId = "core:oceanic"
+FocusUv = Rect2(0.38, 0.36, 0.24, 0.28)
+RequiredStabilitySeconds = 10
+RecommendedToolIds = PackedStringArray("core:terrace", "core:prevailing_wind")
+Lessons = PackedStringArray("T 在中坡按住 1 秒，修梯田拦水保土", "C 从海面拖向中坡，迎风抬升降雨", "− 降到 18°C，缓和坡地蒸发")

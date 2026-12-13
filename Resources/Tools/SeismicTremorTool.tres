@@ -6,6 +6,8 @@
 script = ExtResource("1_tool")
 Id = "core:seismic_tremor"
 DisplayName = "地震"
+CategoryId = "core:geology"
+Description = "点按震岩成土。陡坡碎屑会滑落，可能堵河成湖。"
 KernelOpId = "seismic"
 SupportsReverseMode = false
 PrimaryModeLabel = "震碎滑坡"

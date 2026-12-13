@@ -1,0 +1,19 @@
+[gd_resource type="Resource" script_class="ToolDefinition" format=3]
+
+[ext_resource type="Script" path="res://Scripts/Data/ToolDefinition.cs" id="1_tool"]
+
+[resource]
+script = ExtResource("1_tool")
+Id = "core:subsidence"
+DisplayName = "高压干晴"
+CategoryId = "core:meteorology"
+Description = "下沉气流抑雨、加快蒸发。反向清除天气干预。"
+KernelOpId = "subsidence"
+SupportsReverseMode = true
+PrimaryModeLabel = "下沉抑雨"
+SecondaryModeLabel = "恢复天气"
+ShortcutKeyLabel = "H"
+DefaultRadiusMeters = 68
+MaxRadiusMeters = 80
+StrengthPerSecond = 6
+AccentColor = Color(0.96,0.72,0.31,1)

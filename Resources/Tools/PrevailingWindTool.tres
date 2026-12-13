@@ -6,6 +6,8 @@
 script = ExtResource("1_tool")
 Id = "core:prevailing_wind"
 DisplayName = "大风"
+CategoryId = "core:meteorology"
+Description = "从海向山拖动，迎风多雨，背风干热。反向减风。"
 KernelOpId = "wind"
 SupportsReverseMode = true
 DefaultRadiusMeters = 32.0

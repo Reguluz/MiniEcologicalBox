@@ -1,0 +1,38 @@
+[gd_resource type="Resource" script_class="ClimateDefinition" format=3]
+
+[ext_resource type="Script" path="res://Scripts/Data/ClimateDefinition.cs" id="1"]
+[ext_resource type="Script" path="res://Scripts/Data/GoalConditionDefinition.cs" id="2"]
+
+[sub_resource type="Resource" id="elevation"]
+script = ExtResource("2")
+Id = "core:alpine_elevation"
+DisplayName = "高程 ≥ 16 m"
+MetricTypeId = "core:elevation"
+Range = Vector2(16, 120)
+ConditionLabel = "高程 ≥ 16 m"
+DeficitLabel = "地势低"
+
+[sub_resource type="Resource" id="temperature"]
+script = ExtResource("2")
+Id = "core:alpine_temperature"
+DisplayName = "气温 ≤ 1.5°C"
+MetricTypeId = "core:temperature"
+Range = Vector2(-25, 1.5)
+ConditionLabel = "气温 ≤ 1.5°C"
+DeficitLabel = "过暖"
+
+[sub_resource type="Resource" id="snow"]
+script = ExtResource("2")
+Id = "core:alpine_snow"
+DisplayName = "雪厚 ≥ 0.2 m"
+MetricTypeId = "core:snow"
+Range = Vector2(0.2, 5)
+ConditionLabel = "雪厚 ≥ 0.2 m"
+DeficitLabel = "缺雪"
+
+[resource]
+script = ExtResource("1")
+Id = "core:alpine"
+DisplayName = "高山高寒"
+RequiredCoverage = 0.12
+Conditions = [SubResource("elevation"), SubResource("temperature"), SubResource("snow")]

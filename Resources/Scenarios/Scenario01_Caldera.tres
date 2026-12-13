@@ -1,0 +1,19 @@
+[gd_resource type="Resource" script_class="ScenarioDefinition" format=3]
+
+[ext_resource type="Script" path="res://Scripts/Data/ScenarioDefinition.cs" id="1"]
+
+[resource]
+script = ExtResource("1")
+Id = "core:caldera"
+DisplayName = "干谷唤雨"
+TerrainPresetCode = 5
+BaseTemperatureC = 34
+BasePrecipitation = 4e-05
+WindDirection = Vector2(1, 0)
+WindSpeed = 1.1
+SeaSalinity = 0.85
+TargetClimateId = "core:rainforest"
+FocusUv = Rect2(0.35, 0.35, 0.3, 0.3)
+RequiredStabilitySeconds = 7
+RecommendedToolIds = PackedStringArray("core:front")
+Lessons = PackedStringArray("− 降到 28°C，减弱谷底蒸发", "F 在盆地中央按住 1 秒，让雨水浸透土层")

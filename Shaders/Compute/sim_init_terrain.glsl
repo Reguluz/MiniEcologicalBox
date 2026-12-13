@@ -146,6 +146,23 @@ void main() {
             sediment = 0.035 + 0.11 * scarp + 0.16 * ravine;
             hardness = 0.71 - 0.28 * ravine;
             moisture = 0.11 + 0.06 * scarp + 0.09 * ravine;
+        } else if (preset == 5) {
+            // A hot, desiccated caldera with a breach on the east rim.
+            vec2 r = (uv - 0.5) * vec2(0.92, 1.13);
+            float rim = bell((length(r) + 0.018 * wave - 0.35) / 0.078);
+            h = 2.0 + rim * (13.0 + 3.0 * wave) * (1.0 - 0.85 * valley) + 0.6 * wave;
+            sediment = 1.18 - 0.95 * rim;
+            hardness = 0.24 + 0.42 * rim;
+            moisture = 0.11 + 0.04 * scarp;
+        } else if (preset == 6) {
+            // Parallel gullies draining a compact, stripped coastal hillside.
+            float gullies = sin(23.0 * y + 4.0 * x + 1.2 * sin(10.0 * x));
+            float land = 1.0 - smoothstep(0.73, 0.93, x + 0.05 * gullies);
+            h = mix(-5.5, 2.0 + (1.0 - x) * (17.0 + 6.0 * gullies) + wave, land);
+            sediment = 0.33 + 0.12 * scarp;
+            hardness = 0.91;
+            moisture = 0.13 + 0.65 * (1.0 - land);
+            salinity = params.ExtraPhysicsParams.w * (1.0 - land);
         } else {
             vec2 q = (uv - vec2(0.56, 0.51)) * vec2(1.18, 0.93);
             float basin = length(q) + 0.035 * wave;

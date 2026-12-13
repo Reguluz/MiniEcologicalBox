@@ -1,0 +1,19 @@
+[gd_resource type="Resource" script_class="ScenarioDefinition" format=3]
+
+[ext_resource type="Script" path="res://Scripts/Data/ScenarioDefinition.cs" id="1"]
+
+[resource]
+script = ExtResource("1")
+Id = "core:estuary_egret"
+DisplayName = "内湾洗盐"
+TerrainPresetCode = 1
+BaseTemperatureC = 12
+BasePrecipitation = 5e-05
+WindDirection = Vector2(1, 0)
+WindSpeed = 1.1
+SeaSalinity = 0.85
+TargetClimateId = "core:subtropical"
+FocusUv = Rect2(0.35, 0.35, 0.24, 0.3)
+RequiredStabilitySeconds = 11
+RecommendedToolIds = PackedStringArray("core:artificial_reclamation", "core:front")
+Lessons = PackedStringArray("B 横跨最窄湾口筑堤，截断海潮补盐", "F 在内湾按住 1 秒，靠降雨洗盐", "＋ 升到 21°C，让浅滩回暖")
