@@ -99,11 +99,14 @@ public partial class DioramaRenderer : Node3D
         _terrain.SetShaderParameter("state_water_tex", Pipeline.WaterTexture);
         _terrain.SetShaderParameter("state_climate_tex", Pipeline.ClimateTexture);
         _terrain.SetShaderParameter("world_size", size);
+        _terrain.SetShaderParameter("sea_level", Config.SeaLevel);
+        _terrain.SetShaderParameter("substrates", TerrainDetail.Create());
         _terrain.SetShaderParameter("overlay_mode", CurrentOverlayMode);
         Field("StrataSkirt", DioramaMeshBuilder.BuildStrataSkirtMesh(n, size, thickness), StrataShader);
         var water = Field("WaterVolume", DioramaMeshBuilder.BuildWaterVolumeMesh(n, size), WaterShader, true);
         water.SetShaderParameter("state_water_tex", Pipeline.WaterTexture);
         water.SetShaderParameter("world_size", size);
+        water.SetShaderParameter("state_climate_tex", Pipeline.ClimateTexture);
     }
 
     public override void _ExitTree()

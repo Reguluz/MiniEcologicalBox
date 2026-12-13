@@ -1,0 +1,22 @@
+[gd_resource type="Resource" script_class="SpeciesDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://Scripts/Data/SpeciesDefinition.cs" id="1_species"]
+
+[resource]
+script = ExtResource("1_species")
+Id = "core:seagull"
+DisplayName = "海鸥"
+CategoryId = "animal"
+ProceduralModelId = "seagull"
+LocomotionId = "fly"
+FlightHeight = Vector2(1.6, 3.4)
+TemperatureRangeC = Vector4(-4, 2, 32, 40)
+UseMoisture = false
+WaterDepthRangeM = Vector4(0.1, 0.4, 5, 9)
+UseSalinity = false
+UseSlope = false
+MaxAgentCount = 16
+CellsPerAgent = 14
+PrimaryColor = Color(0.99, 0.98, 0.92, 1)
+SecondaryColor = Color(0.16, 0.20, 0.26, 1)
+AccentColor = Color(1, 0.64, 0.12, 1)

@@ -1,0 +1,22 @@
+[gd_resource type="Resource" script_class="SpeciesDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://Scripts/Data/SpeciesDefinition.cs" id="1_species"]
+
+[resource]
+script = ExtResource("1_species")
+Id = "core:meadow_grass"
+DisplayName = "野花草甸"
+CategoryId = "plant"
+ProceduralModelId = "meadow_grass"
+TemperatureRangeC = Vector4(2, 6, 26, 33)
+MoistureRange = Vector4(0.12, 0.22, 0.82, 0.94)
+WaterDepthRangeM = Vector4(-0.05, 0, 0.02, 0.06)
+SalinityRange = Vector4(-0.05, 0, 0.10, 0.12)
+SlopeRangeDeg = Vector4(0, 0, 30, 30)
+MinSedimentMeters = 0.04
+InstancesPerCell = 4
+PrimaryColor = Color(0.36, 0.66, 0.29, 1)
+SecondaryColor = Color(0.66, 0.81, 0.32, 1)
+AccentColor = Color(1, 0.97, 0.84, 1)
+BaseScale = 0.72
+SwayAmplitude = 0.055

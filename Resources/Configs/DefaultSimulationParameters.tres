@@ -13,7 +13,20 @@ WindDirection = Vector2(-1.0, 0.22)
 WindSpeed = 1.25
 OrographicRainCoeff = 0.0045
 BasePrecipitation = 0.00035
+ClimateProfiles = Dictionary[String, Vector3]({
+"极地苔原": Vector3(-5, 0.5, 0.45),
+"亚寒带冷湿": Vector3(3, 1.0, 0.68),
+"温带海洋性": Vector3(12, 1.0, 0.68),
+"温带大陆性干旱": Vector3(14, 0.18, 0.22),
+"亚热带湿润": Vector3(20, 1.3, 0.72),
+"热带草原": Vector3(26, 0.67, 0.48),
+"热带雨林": Vector3(27, 2.2, 0.85),
+"热带沙漠": Vector3(29, 0.16, 0.16)
+})
 SnowFreezeTempC = 1.5
+AlpineFrostRate = 0.105
+AlpineRunoffRate = 0.00045
+FoehnWarmingC = 7.0
 SnowMeltTempC = 2.0
 SnowMeltCoeff = 0.075
 Gravity = 9.81

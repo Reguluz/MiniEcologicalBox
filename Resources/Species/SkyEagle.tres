@@ -1,0 +1,24 @@
+[gd_resource type="Resource" script_class="SpeciesDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://Scripts/Data/SpeciesDefinition.cs" id="1_species"]
+
+[resource]
+script = ExtResource("1_species")
+Id = "core:sky_eagle"
+DisplayName = "高山苍鹰"
+CategoryId = "animal"
+ProceduralModelId = "sky_eagle"
+LocomotionId = "fly"
+FlightHeight = Vector2(2.4, 4.8)
+MinElevationMeters = 12.0
+TemperatureRangeC = Vector4(-12, -4, 26, 34)
+UseMoisture = false
+UseWaterDepth = false
+UseSalinity = false
+UseSlope = false
+MaxAgentCount = 12
+CellsPerAgent = 95
+PrimaryColor = Color(0.45, 0.27, 0.15, 1)
+SecondaryColor = Color(0.22, 0.15, 0.10, 1)
+AccentColor = Color(0.99, 0.71, 0.24, 1)
+BaseScale = 1.32

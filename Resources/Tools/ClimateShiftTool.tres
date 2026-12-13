@@ -5,11 +5,12 @@
 [resource]
 script = ExtResource("1_tool")
 Id = "core:climate_shift"
-DisplayName = "降温调温"
-KernelOpId = "climate"
+DisplayName = "温泉热源"
+KernelOpId = "thermal_source"
+DefaultRadiusMeters = 12.0
 SupportsReverseMode = true
-PrimaryModeLabel = "局部降温"
-SecondaryModeLabel = "局部回暖"
+PrimaryModeLabel = "点设温泉"
+SecondaryModeLabel = "消散热源"
 ShortcutKeyLabel = "V"
-AccentColor = Color(0.62, 0.84, 0.96, 1.0)
+AccentColor = Color(1.0, 0.63, 0.42, 1.0)
 StrengthPerSecond = 18.0

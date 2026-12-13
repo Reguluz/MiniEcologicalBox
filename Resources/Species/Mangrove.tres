@@ -1,0 +1,24 @@
+[gd_resource type="Resource" script_class="SpeciesDefinition" load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://Scripts/Data/SpeciesDefinition.cs" id="1_species"]
+[ext_resource type="ArrayMesh" path="res://Resources/Biota/flora/mangrove.res" id="2_mesh"]
+
+[resource]
+script = ExtResource("1_species")
+Id = "core:mangrove"
+DisplayName = "秋茄红树"
+CategoryId = "plant"
+ProceduralModelId = "mangrove"
+CustomMesh = ExtResource("2_mesh")
+TemperatureRangeC = Vector4(14, 18, 30, 36)
+MoistureRange = Vector4(0.75, 0.85, 1, 1)
+WaterDepthRangeM = Vector4(0.02, 0.1, 0.55, 0.75)
+SalinityRange = Vector4(0.15, 0.28, 0.78, 0.92)
+SlopeRangeDeg = Vector4(0, 0, 8, 8)
+MinSedimentMeters = 0.45
+InstancesPerCell = 1
+PrimaryColor = Color(0.2235, 0.5059, 0.3569, 1)
+SecondaryColor = Color(0.6, 0.3647, 0.2588, 1)
+AccentColor = Color(0.4706, 0.6745, 0.3333, 1)
+BaseScale = 1.16
+SwayAmplitude = 0.03

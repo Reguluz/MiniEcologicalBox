@@ -1,0 +1,24 @@
+[gd_resource type="Resource" script_class="SpeciesDefinition" load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://Scripts/Data/SpeciesDefinition.cs" id="1_species"]
+[ext_resource type="ArrayMesh" path="res://Resources/Biota/flora/spruce.res" id="2_mesh"]
+
+[resource]
+script = ExtResource("1_species")
+Id = "core:spruce"
+DisplayName = "云杉"
+CategoryId = "plant"
+ProceduralModelId = "spruce"
+CustomMesh = ExtResource("2_mesh")
+TemperatureRangeC = Vector4(-5, 0, 12, 18)
+MoistureRange = Vector4(0.42, 0.55, 0.85, 0.95)
+WaterDepthRangeM = Vector4(-0.05, 0, 0.02, 0.05)
+SalinityRange = Vector4(-0.05, 0, 0.04, 0.05)
+SlopeRangeDeg = Vector4(0, 0, 36, 36)
+MinSedimentMeters = 0.15
+InstancesPerCell = 1
+PrimaryColor = Color(0.2196, 0.4588, 0.4118, 1)
+SecondaryColor = Color(0.4039, 0.2549, 0.2078, 1)
+AccentColor = Color(0.4078, 0.6392, 0.5412, 1)
+BaseScale = 1.0
+SwayAmplitude = 0.036

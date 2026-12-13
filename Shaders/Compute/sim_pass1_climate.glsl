@@ -11,6 +11,7 @@ layout(std140, set = 0, binding = 0) uniform SimParamsBlock {
     vec4 WaterParams;
     vec4 ErosionAndSoilParams;
     vec4 ExtraPhysicsParams;
+    vec4 AlpineParams; // frost, drainage, foehn, freezing point
 } params;
 
 layout(rgba32f, set = 0, binding = 1) uniform readonly image2D in_geo;
@@ -20,6 +21,7 @@ layout(rgba32f, set = 0, binding = 4) uniform readonly image2D in_env_mod;
 layout(rgba32f, set = 0, binding = 5) uniform writeonly image2D out_geo;
 layout(rgba32f, set = 0, binding = 6) uniform writeonly image2D out_water;
 layout(rgba32f, set = 0, binding = 7) uniform writeonly image2D out_climate;
+layout(rgba32f, set = 0, binding = 8) uniform readonly image2D in_weather;
 
 ivec2 inside(ivec2 p) {
     return clamp(p, ivec2(0), ivec2(params.GridAndTick.x - 1));
@@ -45,47 +47,92 @@ void main() {
     vec2 wind = b.x * a.zw + env.gb;
     float speed = length(wind);
     vec2 dir = wind / max(speed, 1e-5);
-    float temp = clamp(a.x + env.r - a.y * max(0.0, height_at(p) - sea), -25.0, 45.0);
+    float heat = clamp(env.r, 0.0, 20.0);
+    float temp = clamp(a.x + heat - a.y * max(0.0, height_at(p) - sea), -25.0, 45.0);
 
+    vec4 alpine = params.AlpineParams;
+    float gale = smoothstep(1.25, 4.0, speed);
     float vapor = 0.72;
+    float crest = sea;
     float previous = sea;
     float step_cells = 8.0 / max(params.WaterParams.z, 0.1);
     for (int k = 8; k > 0 && speed > 1e-5; --k) {
         ivec2 q = inside(p - ivec2(round(dir * (step_cells * float(k)))));
         float h = height_at(q);
         if (imageLoad(in_water, q).r > 0.05) vapor = min(1.0, vapor + 0.14);
-        vapor = max(0.08, vapor - 0.018 * max(0.0, h - max(previous, sea)));
+        crest = max(crest, h);
+        vapor = max(0.06, vapor - (0.018 + 0.024 * gale) * max(0.0, h - max(previous, sea)));
         previous = h;
     }
 
     vec2 grad = vec2(height_at(p + ivec2(1, 0)) - height_at(p - ivec2(1, 0)),
                      height_at(p + ivec2(0, 1)) - height_at(p - ivec2(0, 1)))
               / max(2.0 * params.WaterParams.z, 1e-5);
-    float rain = b.z * (0.35 + 0.65 * vapor) + b.y * speed * vapor * max(0.0, dot(dir, grad));
-    if (temp <= 1.5) {
-        geo.a = min(3.5, geo.a + rain * dt);
+    float lift = dot(dir, grad);
+    float descent = smoothstep(0.0, 9.0, crest - height_at(p));
+    float lee = gale * descent * (1.0 - smoothstep(-0.26, 0.05, lift));
+    float rising = gale * smoothstep(0.0, 0.32, lift);
+    temp = clamp(temp + alpine.z * lee - 1.8 * rising, -25.0, 45.0);
+    vapor *= 1.0 - 0.85 * lee;
+    float rain = b.z * (0.35 + 0.65 * vapor) * (1.0 - 0.85 * lee)
+               + b.y * min(speed, 5.0) * vapor * clamp(lift, 0.0, 1.6) * (1.0 + 0.55 * rising);
+    // Basal drainage bypasses surface soil. Pay it from the snow budget,
+    // including fresh snowfall that no longer fits on the stable cap.
+    float runoff = 0.0;
+    float precipitation = 0.0;
+    if (temp <= alpine.w) {
+        // Bonded rime collects rapidly. Sustained supply drains through the
+        // mature pack, strongest along steep headwalls.
+        float ridge = smoothstep(4.0, 12.0, height_at(p) - sea);
+        float frost = min(max(0.0, 0.52 - geo.a), alpine.x * dt) * ridge;
+        float feed = alpine.y * ridge * (1.0 + 12.0 * smoothstep(0.85, 1.55, length(grad)));
+        float pack = geo.a + frost + (rain + feed) * dt;
+        float basal = (smoothstep(0.02, 0.15, geo.a) * feed
+                     + smoothstep(0.45, 0.55, geo.a) * (0.00035 + 0.65 * rain)) * dt;
+        geo.a = clamp(pack - basal, 0.0, 3.5);
+        runoff = pack - geo.a;
     } else {
         float melt = min(geo.a, b.w * max(0.0, temp - 2.0) * dt);
         geo.a -= melt;
-        water.r += rain * dt + melt;
+        precipitation = rain * dt + melt;
     }
 
-    // Only unsaturated, permeable soil can accept runoff. Keep the exchange
-    // here while both output fields are writable, before the two pipe steps.
+    // Protect concentrated runoff and its advancing shoreline. Otherwise
+    // every newly wetted rim cell can drain the lake before it overtops.
+    float pool = water.r;
+    pool = max(pool, imageLoad(in_water, inside(p + ivec2(1, 0))).r);
+    pool = max(pool, imageLoad(in_water, inside(p - ivec2(1, 0))).r);
+    pool = max(pool, imageLoad(in_water, inside(p + ivec2(0, 1))).r);
+    pool = max(pool, imageLoad(in_water, inside(p - ivec2(0, 1))).r);
+    float exposed = 1.0 - smoothstep(0.004, 0.02, pool);
+    // Fresh rain and thin films still recharge unsaturated soil.
+    float available = precipitation + water.r * exposed;
     const float soil_capacity = 0.060; // metres of water at saturation
     float pore_space = (1.0 - climate.g) * soil_capacity;
     float permeability = 1.0 - geo.b;
-    float infiltration = min(water.r, pore_space * min(1.0, params.ErosionAndSoilParams.w * permeability * dt));
-    water.r -= infiltration;
+    float infiltration = min(available, pore_space * min(1.0, params.ErosionAndSoilParams.w * permeability * dt));
+    available -= infiltration;
     climate.g = min(1.0, climate.g + infiltration / soil_capacity);
 
     // Convert the fractional drying rate to metres using a 15 mm active layer.
     // Spend the potential loss once, on standing water then on moist soil.
     float evaporation = 0.015 * params.ExtraPhysicsParams.z * max(0.0, temp)
-                      * (1.0 + 0.35 * speed) * dt;
-    float evaporated = min(water.r, evaporation);
-    water.r -= evaporated;
+                      * (1.0 + 0.35 * speed) * (1.0 + 2.8 * lee - 0.58 * rising) * dt * exposed;
+    float evaporated = min(available, evaporation);
     climate.g *= max(0.0, 1.0 - (evaporation - evaporated) / soil_capacity);
+    float spring = 0.004 * smoothstep(1.0, 12.0, heat);
+    water.r = water.r * (1.0 - exposed) + (available - evaporated) + runoff + spring * dt;
+
+    // A cut-off tidal flat drains through its alluvium, leaving a shallow
+    // marsh. Never apply this sink to a valley reservoir or the closed board.
+    if (imageLoad(in_weather, p).r < 0.0 && params.GridAndTick.z == 0) {
+        float bed = geo.r + geo.g + 0.35 * geo.a;
+        float mud = smoothstep(0.08, 0.45, geo.g) * (1.0 - smoothstep(2.0, 3.5, sea - bed));
+        float residual = max(0.16, sea - 0.85 - bed);
+        float drain = min(max(0.0, water.r - residual), 0.105 * mud * dt);
+        water.r -= drain;
+        climate.g = min(1.0, climate.g + drain / soil_capacity);
+    }
 
     float sublimation = 0.012 * speed * max(0.0, geo.a - 2.2) * dt;
     geo.a = max(0.0, geo.a - sublimation);

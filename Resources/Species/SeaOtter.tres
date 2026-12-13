@@ -1,0 +1,24 @@
+[gd_resource type="Resource" script_class="SpeciesDefinition" load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://Scripts/Data/SpeciesDefinition.cs" id="1_species"]
+[ext_resource type="ArrayMesh" path="res://Resources/Biota/mammals/otter.res" id="2_mesh"]
+
+[resource]
+script = ExtResource("1_species")
+Id = "core:sea_otter"
+DisplayName = "海獭"
+CategoryId = "animal"
+ProceduralModelId = "sea_otter"
+CustomMesh = ExtResource("2_mesh")
+LocomotionId = "swim"
+SwimDraft = 0.095
+TemperatureRangeC = Vector4(4, 9, 26, 33)
+UseMoisture = false
+WaterDepthRangeM = Vector4(0.25, 0.6, 4.5, 8)
+SalinityRange = Vector4(0.1, 0.25, 1, 1)
+SlopeRangeDeg = Vector4(0, 0, 26, 55)
+MaxAgentCount = 18
+CellsPerAgent = 10
+PrimaryColor = Color(0.34, 0.21, 0.13, 1)
+SecondaryColor = Color(0.83, 0.69, 0.52, 1)
+BaseScale = 1.34

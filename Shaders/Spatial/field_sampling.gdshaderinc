@@ -8,23 +8,23 @@ uniform float brush_radius_uv = 0.07;
 uniform vec2 brush_drag_dir;
 uniform vec4 brush_color : source_color = vec4(1.0);
 
-// A constant screen-space rim surrounds a soft wash. The chevron follows the drag.
+// A translucent wash with a broad feather on either side of the working radius.
 float brush_mask(vec2 uv) {
     if (!brush_active) return 0.0;
     vec2 p = (uv - brush_uv) / max(brush_radius_uv, 0.00001);
     float r = length(p);
     float px = clamp(fwidth(r), 0.002, 0.18);
-    float rim = 1.0 - smoothstep(0.55 * px, 1.75 * px, abs(r - 1.0));
-    float glow = 1.0 - smoothstep(0.0, 0.09 + px, abs(r - 1.0));
-    float mark = 1.0 - smoothstep(px, 2.3 * px, r);
+    float wash = 1.0 - smoothstep(0.3, 1.14, r);
+    float glow = 1.0 - smoothstep(0.0, 0.235 + px, abs(r - 0.965));
+    float mark = 0.37 * (1.0 - smoothstep(0.0, 0.085 + px, r));
     if (dot(brush_drag_dir, brush_drag_dir) > 0.5) {
         vec2 q = vec2(dot(p, brush_drag_dir), abs(dot(p, vec2(-brush_drag_dir.y, brush_drag_dir.x))));
         vec2 arm = vec2(-0.26, 0.22);
         q.x -= 0.64;
         float d = length(q - arm * clamp(dot(q, arm) / dot(arm, arm), 0.0, 1.0));
-        mark = max(mark, 1.0 - smoothstep(0.015, 0.025 + fwidth(d), d));
+        mark = max(mark, 0.56 * (1.0 - smoothstep(0.0, 0.074 + fwidth(d), d)));
     }
-    return brush_color.a * clamp(max(rim, mark) + 0.24 * glow + 0.09 * (1.0 - smoothstep(0.7, 1.0, r)), 0.0, 1.0);
+    return brush_color.a * (0.14 * wash + 0.49 * glow + mark);
 }
 
 // Pair adjacent cubic B-spline weights on each axis. The four linear fetches

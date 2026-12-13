@@ -18,6 +18,9 @@ public sealed class SimulationSnapshot
     public float[] TemperatureC { get; }
     public float[] SoilMoisture { get; }
     public float[] Salinity { get; }
+    public float[] RainRate { get; }
+    public float[] SnowRate { get; }
+    public float[] FogDensity { get; }
     public float[] SnowHeight { get; }
 
     public float MinElevation { get; } = float.PositiveInfinity;
@@ -27,12 +30,13 @@ public sealed class SimulationSnapshot
     public int SnowCellCount { get; }
 
     public SimulationSnapshot(long tickIndex, double simTime, int resolution,
-        ReadOnlySpan<byte> summaryPhysA, ReadOnlySpan<byte> summaryPhysB)
+        ReadOnlySpan<byte> summaryPhysA, ReadOnlySpan<byte> summaryPhysB, ReadOnlySpan<byte> weather = default)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(resolution);
         int count = checked(resolution * resolution);
-        if (summaryPhysA.Length != checked(count * 4 * sizeof(float)) || summaryPhysB.Length != summaryPhysA.Length)
-            throw new ArgumentException("Expected two complete RGBA32F summary textures.");
+        if (summaryPhysA.Length != checked(count * 4 * sizeof(float)) || summaryPhysB.Length != summaryPhysA.Length ||
+            (!weather.IsEmpty && weather.Length != summaryPhysA.Length))
+            throw new ArgumentException("Expected complete RGBA32F summary textures.");
 
         TickIndex = tickIndex;
         SimTime = simTime;
@@ -45,6 +49,10 @@ public sealed class SimulationSnapshot
         SoilMoisture = new float[count];
         Salinity = new float[count];
         SnowHeight = new float[count];
+        RainRate = new float[count];
+        SnowRate = new float[count];
+        FogDensity = new float[count];
+        var conditions = MemoryMarshal.Cast<byte, float>(weather);
 
         var a = MemoryMarshal.Cast<byte, float>(summaryPhysA);
         var b = MemoryMarshal.Cast<byte, float>(summaryPhysB);
@@ -60,6 +68,12 @@ public sealed class SimulationSnapshot
             SoilMoisture[i] = b[offset + 1];
             Salinity[i] = b[offset + 2];
             SnowHeight[i] = b[offset + 3];
+            if (!conditions.IsEmpty)
+            {
+                FogDensity[i] = conditions[offset + 1];
+                RainRate[i] = conditions[offset + 2];
+                SnowRate[i] = conditions[offset + 3];
+            }
 
             MinElevation = MathF.Min(MinElevation, SurfaceHeight[i]);
             MaxElevation = MathF.Max(MaxElevation, SurfaceHeight[i]);

@@ -14,6 +14,8 @@ public struct SimUniformBlock
     public float SedCapacityCoeff, ErosionCoeff, DepositionCoeff, SeepageCoeff;
     public float TalusAngleSediment = 0.75f, TalusAngleBedrock = 1.60f, EvaporationCoeff = 0.004f, SeaSalinity = 1.0f;
 
+    public float AlpineFrostRate, AlpineRunoffRate, FoehnWarmingC, SnowFreezeTempC;
+
     public SimUniformBlock() { }
 
     public static byte[] ToBytes(in SimUniformBlock block) =>

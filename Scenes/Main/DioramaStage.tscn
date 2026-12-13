@@ -1,4 +1,4 @@
-[gd_scene load_steps=25 format=3]
+[gd_scene load_steps=31 format=3]
 
 [ext_resource type="Script" path="res://Scripts/Core/GameBootstrap.cs" id="1_bootstrap"]
 [ext_resource type="Resource" path="res://Resources/Configs/DefaultDioramaConfig.tres" id="2_config"]
@@ -9,6 +9,13 @@
 [ext_resource type="Script" path="res://Scripts/Rendering/DioramaRenderer.cs" id="7_renderer"]
 [ext_resource type="Resource" path="res://Resources/Containers/WoodenTrayStyle.tres" id="8_tray"]
 [ext_resource type="Script" path="res://Scripts/Tools/DioramaToolController.cs" id="9_tools"]
+[ext_resource type="Script" path="res://Scripts/Ecology/EcologySimulationSystem.cs" id="10_ecology"]
+[ext_resource type="Script" path="res://Scripts/Ecology/FloraMultiMeshRenderer.cs" id="11_flora"]
+[ext_resource type="Script" path="res://Scripts/Ecology/FaunaRoamController.cs" id="12_fauna"]
+
+[ext_resource type="Script" path="res://Scripts/Rendering/WindStreamRenderer.cs" id="13_wind"]
+
+[ext_resource type="Script" path="res://Scripts/Rendering/WeatherRenderer.cs" id="14_weather"]
 
 [sub_resource type="ProceduralSkyMaterial" id="SkyMaterial_cream"]
 sky_top_color = Color(0.745, 0.855, 0.9, 1)
@@ -136,6 +143,13 @@ corner_radius_top_right = 20
 corner_radius_bottom_left = 20
 corner_radius_bottom_right = 20
 
+[sub_resource type="StyleBoxFlat" id="Style_temperature"]
+bg_color = Color(0.98, 0.872, 0.737, 0.85)
+corner_radius_top_left = 20
+corner_radius_top_right = 20
+corner_radius_bottom_left = 20
+corner_radius_bottom_right = 20
+
 [sub_resource type="Theme" id="Theme_dock"]
 default_font = SubResource("Font_hud")
 default_font_size = 15
@@ -150,7 +164,7 @@ Button/styles/pressed = SubResource("Style_mode")
 Button/styles/disabled = SubResource("Style_mode")
 Label/colors/font_color = Color(0.29, 0.26, 0.21, 1)
 
-[node name="DioramaStage" type="Node3D" node_paths=PackedStringArray("SimClock", "Pipeline", "CameraController", "StatusLabel", "DebugPanel", "GeoPreview", "WaterPreview", "Renderer", "ToolController", "ToolDock")]
+[node name="DioramaStage" type="Node3D" node_paths=PackedStringArray("SimClock", "Pipeline", "CameraController", "StatusLabel", "DebugPanel", "GeoPreview", "WaterPreview", "Renderer", "ToolController", "ToolDock", "Ecology")]
 script = ExtResource("1_bootstrap")
 ActiveConfig = ExtResource("2_config")
 SimClock = NodePath("SimulationClock")
@@ -163,6 +177,7 @@ WaterPreview = NodePath("CozyHud/DebugPanel/Grid/Water")
 Renderer = NodePath("DioramaRenderer")
 ToolController = NodePath("DioramaToolController")
 ToolDock = NodePath("CozyHud/ToolDock/Row")
+Ecology = NodePath("EcologySimulationSystem")
 
 [node name="SimulationClock" type="Node" parent="."]
 script = ExtResource("3_clock")
@@ -211,6 +226,27 @@ Tabletop = NodePath("Tabletop")
 position = Vector3(0, -7.62, 0)
 cast_shadow = 0
 mesh = SubResource("Plane_tabletop")
+
+[node name="EcologySimulationSystem" type="Node" parent="." node_paths=PackedStringArray("Pipeline")]
+script = ExtResource("10_ecology")
+Pipeline = NodePath("../SimulationPipeline")
+
+[node name="FloraMultiMeshRenderer" type="Node3D" parent="." node_paths=PackedStringArray("Ecology")]
+script = ExtResource("11_flora")
+Ecology = NodePath("../EcologySimulationSystem")
+
+[node name="FaunaRoamController" type="Node3D" parent="." node_paths=PackedStringArray("Ecology")]
+script = ExtResource("12_fauna")
+Ecology = NodePath("../EcologySimulationSystem")
+
+[node name="WeatherRenderer" type="Node3D" parent="." node_paths=PackedStringArray("Pipeline")]
+script = ExtResource("14_weather")
+Pipeline = NodePath("../SimulationPipeline")
+
+[node name="WindStreamRenderer" type="MeshInstance3D" parent="." node_paths=PackedStringArray("Pipeline", "Tools")]
+script = ExtResource("13_wind")
+Pipeline = NodePath("../SimulationPipeline")
+Tools = NodePath("../DioramaToolController")
 
 [node name="CozyHud" type="CanvasLayer" parent="."]
 
@@ -273,6 +309,11 @@ layout_mode = 2
 mouse_filter = 2
 expand_mode = 1
 
+[node name="Weather" type="Label" parent="CozyHud/DebugPanel/Grid"]
+layout_mode = 2
+mouse_filter = 2
+label_settings = SubResource("Label_hud")
+
 [node name="ToolDock" type="PanelContainer" parent="CozyHud"]
 anchor_left = 0.5
 anchor_right = 0.5
@@ -303,6 +344,43 @@ custom_minimum_size = Vector2(108, 40)
 layout_mode = 2
 focus_mode = 0
 mouse_filter = 0
+
+[node name="Temperature" type="PanelContainer" parent="CozyHud/ToolDock/Row"]
+layout_mode = 2
+mouse_filter = 0
+theme_override_styles/panel = SubResource("Style_temperature")
+
+[node name="Controls" type="HBoxContainer" parent="CozyHud/ToolDock/Row/Temperature"]
+layout_mode = 2
+mouse_filter = 0
+theme_override_constants/separation = 0
+
+[node name="Decrease" type="Button" parent="CozyHud/ToolDock/Row/Temperature/Controls"]
+custom_minimum_size = Vector2(40, 40)
+layout_mode = 2
+focus_mode = 0
+mouse_filter = 0
+tooltip_text = "全局降温（-）  降低雪线，扩大高寒草甸"
+theme_override_font_sizes/font_size = 20
+text = "−"
+
+[node name="Reading" type="Label" parent="CozyHud/ToolDock/Row/Temperature/Controls"]
+custom_minimum_size = Vector2(58, 40)
+layout_mode = 2
+mouse_filter = 0
+tooltip_text = "全局基准气温  -8°C 至 34°C，Backspace 重置沙盘和气温"
+text = "18°C"
+horizontal_alignment = 1
+vertical_alignment = 1
+
+[node name="Increase" type="Button" parent="CozyHud/ToolDock/Row/Temperature/Controls"]
+custom_minimum_size = Vector2(40, 40)
+layout_mode = 2
+focus_mode = 0
+mouse_filter = 0
+tooltip_text = "全局升温（=）  抬高雪线，释放融水"
+theme_override_font_sizes/font_size = 20
+text = "+"
 
 [node name="DioramaToolController" type="Node" parent="."]
 script = ExtResource("9_tools")

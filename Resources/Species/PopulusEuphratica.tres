@@ -1,0 +1,24 @@
+[gd_resource type="Resource" script_class="SpeciesDefinition" load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://Scripts/Data/SpeciesDefinition.cs" id="1_species"]
+[ext_resource type="ArrayMesh" path="res://Resources/Biota/flora/populus_euphratica.res" id="2_mesh"]
+
+[resource]
+script = ExtResource("1_species")
+Id = "core:populus_euphratica"
+DisplayName = "胡杨"
+CategoryId = "plant"
+ProceduralModelId = "populus"
+CustomMesh = ExtResource("2_mesh")
+TemperatureRangeC = Vector4(8, 14, 34, 40)
+MoistureRange = Vector4(0.3, 0.42, 0.7, 0.85)
+WaterDepthRangeM = Vector4(-0.05, 0, 0.12, 0.25)
+SalinityRange = Vector4(-0.05, 0, 0.38, 0.48)
+SlopeRangeDeg = Vector4(0, 0, 16, 16)
+MinSedimentMeters = 0.35
+InstancesPerCell = 1
+PrimaryColor = Color(0.9569, 0.7216, 0.2039, 1)
+SecondaryColor = Color(0.4745, 0.3216, 0.2353, 1)
+AccentColor = Color(0.5725, 0.702, 0.298, 1)
+BaseScale = 0.8
+SwayAmplitude = 0.043

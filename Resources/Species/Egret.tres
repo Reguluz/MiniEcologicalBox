@@ -1,0 +1,28 @@
+[gd_resource type="Resource" script_class="SpeciesDefinition" load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://Scripts/Data/SpeciesDefinition.cs" id="1_species"]
+[ext_resource type="ArrayMesh" path="res://Resources/Biota/birds/egret.res" id="2_mesh"]
+
+[resource]
+script = ExtResource("1_species")
+Id = "core:egret"
+DisplayName = "白鹭"
+CategoryId = "animal"
+LocomotionId = "wade"
+ProceduralModelId = "egret"
+CustomMesh = ExtResource("2_mesh")
+TemperatureRangeC = Vector4(6, 12, 32, 38)
+UseMoisture = false
+WaterDepthRangeM = Vector4(0.04, 0.04, 0.45, 0.45)
+SalinityRange = Vector4(-0.05, 0, 0.7, 0.7)
+SlopeRangeDeg = Vector4(0, 0, 10, 10)
+RequiredFloraIds = PackedStringArray("core:reed", "core:mangrove")
+DependencyRadiusMeters = 6.0
+MinFloraCoverage = 0.22
+MaxAgentCount = 16
+CellsPerAgent = 5.0
+PrimaryColor = Color(1, 0.9882, 0.9412, 1)
+SecondaryColor = Color(0.2196, 0.2039, 0.2196, 1)
+AccentColor = Color(0.9529, 0.6392, 0.2196, 1)
+BaseScale = 1.0
+SwayAmplitude = 0.015

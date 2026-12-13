@@ -1,0 +1,22 @@
+[gd_resource type="Resource" script_class="SpeciesDefinition" load_steps=2 format=3]
+
+[ext_resource type="Script" path="res://Scripts/Data/SpeciesDefinition.cs" id="1_species"]
+
+[resource]
+script = ExtResource("1_species")
+Id = "core:desert_grass"
+DisplayName = "沙草"
+CategoryId = "plant"
+ProceduralModelId = "desert_grass"
+TemperatureRangeC = Vector4(6, 12, 34, 42)
+MoistureRange = Vector4(0.05, 0.11, 0.34, 0.50)
+WaterDepthRangeM = Vector4(-0.05, 0, 0.01, 0.03)
+SalinityRange = Vector4(0, 0, 0.40, 0.45)
+SlopeRangeDeg = Vector4(0, 0, 28, 28)
+MinSedimentMeters = 0.06
+InstancesPerCell = 3
+PrimaryColor = Color(0.75, 0.69, 0.27, 1)
+SecondaryColor = Color(0.57, 0.58, 0.24, 1)
+AccentColor = Color(0.95, 0.81, 0.48, 1)
+BaseScale = 0.74
+SwayAmplitude = 0.065

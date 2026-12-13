@@ -16,6 +16,9 @@ public partial class SimulationPipeline : Node
 
     public Texture2DRD GeoTexture { get; } = new();
     public Texture2DRD WaterTexture { get; } = new();
+    // A is refreshed by every stroke and every second decay step (at most one tick old).
+    public Texture2DRD EnvTexture { get; } = new();
+    public Texture2DRD WeatherTexture { get; } = new();
     public Texture2DRD FluxTexture { get; } = new();
     public Texture2DRD ClimateTexture { get; } = new();
 
@@ -97,12 +100,18 @@ public partial class SimulationPipeline : Node
             return;
         }
 
-        if (request.KernelOpId == "wind" && request.DragMeters.Length() >= request.RadiusMeters)
+        if (request.KernelOpId == "wind")
         {
-            float weight = 1 - Mathf.Exp(-0.35f * request.StrengthDt);
-            float angle = Mathf.LerpAngle(Parameters.GetNormalizedWindDirection().Angle(), request.DragMeters.Angle(), weight);
-            Parameters.WindDirection = Vector2.FromAngle(angle);
-            Parameters.WindSpeed = Mathf.Clamp(Mathf.Lerp(Parameters.WindSpeed, 2.5f, weight), 0.1f, 2.5f);
+            if (request.Reverse)
+                Parameters.WindSpeed *= Mathf.Exp(-0.55f * request.StrengthDt);
+            else
+            {
+                if (request.DragMeters.Length() < ToolStrokeCommand.WindDragMeters) return;
+                float weight = 1 - Mathf.Exp(-2.8f * request.StrengthDt);
+                float angle = Mathf.LerpAngle(Parameters.GetNormalizedWindDirection().Angle(), request.DragMeters.Angle(), weight);
+                Parameters.WindDirection = Vector2.FromAngle(angle);
+                Parameters.WindSpeed = Mathf.Lerp(Parameters.WindSpeed, 4.5f, weight);
+            }
         }
 
         ulong now = Time.GetTicksMsec();
@@ -138,7 +147,9 @@ public partial class SimulationPipeline : Node
             SedCapacityCoeff = p.SedimentCapacityCoeff, ErosionCoeff = p.ErosionCoeff,
             DepositionCoeff = p.DepositionCoeff, SeepageCoeff = p.SeepageCoeff,
             TalusAngleSediment = p.TalusAngleSediment, TalusAngleBedrock = p.TalusAngleBedrock,
-            EvaporationCoeff = p.EvaporationCoeff, SeaSalinity = p.SeaSalinity
+            EvaporationCoeff = p.EvaporationCoeff, SeaSalinity = p.SeaSalinity,
+            AlpineFrostRate = p.AlpineFrostRate, AlpineRunoffRate = p.AlpineRunoffRate,
+            FoehnWarmingC = p.FoehnWarmingC, SnowFreezeTempC = p.SnowFreezeTempC
         };
 
         QueueRender(tickIndex, simTime, readback, state => state.Run(block, reset));
@@ -178,13 +189,15 @@ public partial class SimulationPipeline : Node
         }));
     }
 
-    private void Publish(RenderState state, (Rid Geo, Rid Water, Rid Flux, Rid Climate) display,
+    private void Publish(RenderState state, (Rid Geo, Rid Water, Rid Flux, Rid Climate, Rid Env, Rid Weather) display,
         SimulationSnapshot snapshot)
     {
         // Ignore queued completions after shutdown, including an exit during initialization.
         if (_state != state) return;
         if (!IsInitialized)
         {
+            EnvTexture.TextureRdRid = display.Env;
+            WeatherTexture.TextureRdRid = display.Weather;
             GeoTexture.TextureRdRid = display.Geo;
             WaterTexture.TextureRdRid = display.Water;
             FluxTexture.TextureRdRid = display.Flux;
@@ -204,6 +217,8 @@ public partial class SimulationPipeline : Node
         if (Clock != null) Clock.SimulationTicked -= OnTick;
         IsInitialized = false;
         LatestSnapshot = null;
+        EnvTexture.TextureRdRid = new Rid();
+        WeatherTexture.TextureRdRid = new Rid();
         GeoTexture.TextureRdRid = new Rid();
         WaterTexture.TextureRdRid = new Rid();
         FluxTexture.TextureRdRid = new Rid();
@@ -226,17 +241,18 @@ public partial class SimulationPipeline : Node
         private readonly Rid[] _pipelines = new Rid[ShaderNames.Length];
         private readonly Dictionary<long, Rid> _sets = new();
         private readonly RDShaderSpirV?[] _imports = new RDShaderSpirV?[ShaderNames.Length];
-        private Rid _ubo, _toolUbo, _summaryA, _summaryB;
-        private readonly PingPongTexturePair[] _fields = new PingPongTexturePair[5];
+        private Rid _ubo, _toolUbo, _summaryA, _summaryB, _summaryWeather;
+        private readonly PingPongTexturePair[] _fields = new PingPongTexturePair[6];
         private PingPongTexturePair Geo => _fields[0];
         private PingPongTexturePair Water => _fields[1];
         private PingPongTexturePair Flux => _fields[2];
         private PingPongTexturePair Climate => _fields[3];
         public PingPongTexturePair EnvMod => _fields[4];
+        private PingPongTexturePair Weather => _fields[5];
 
         public bool Failed { get; set; }
-        public (Rid Geo, Rid Water, Rid Flux, Rid Climate) DisplayRids =>
-            (Geo.DisplayRid, Water.DisplayRid, Flux.DisplayRid, Climate.DisplayRid);
+        public (Rid Geo, Rid Water, Rid Flux, Rid Climate, Rid Env, Rid Weather) DisplayRids =>
+            (Geo.DisplayRid, Water.DisplayRid, Flux.DisplayRid, Climate.DisplayRid, EnvMod.DisplayRid, Weather.DisplayRid);
 
         public RenderState()
         {
@@ -261,6 +277,7 @@ public partial class SimulationPipeline : Node
                 _fields[i] = new PingPongTexturePair(_rd, block.GridRes);
             _summaryA = PingPongTexturePair.CreateTexture(_rd, block.DownsampleRes);
             _summaryB = PingPongTexturePair.CreateTexture(_rd, block.DownsampleRes);
+            _summaryWeather = PingPongTexturePair.CreateTexture(_rd, block.DownsampleRes);
 
             for (int i = 0; i < ShaderNames.Length; i++)
             {
@@ -276,8 +293,9 @@ public partial class SimulationPipeline : Node
             int mask = pass is Pass.Init or Pass.Summary ? 0 :
                 Geo.ReadIndex | Water.ReadIndex << 1 | Flux.ReadIndex << 2 |
                 Climate.ReadIndex << 3;
-            if (pass is Pass.Climate or Pass.Erosion or Pass.Tool) mask |= EnvMod.ReadIndex << 4;
-            long key = ((long)pass << 5) | (uint)mask;
+            if (pass is Pass.Climate or Pass.Erosion or Pass.Tool or Pass.Moisture) mask |= EnvMod.ReadIndex << 4;
+            if (pass is Pass.Climate or Pass.Moisture or Pass.Summary) mask |= Weather.ReadIndex << 5;
+            long key = ((long)pass << 6) | (uint)mask;
             if (_sets.TryGetValue(key, out Rid set)) return set;
 
             Rid shader = _shaders[(int)pass];
@@ -285,14 +303,15 @@ public partial class SimulationPipeline : Node
             {
                 Pass.Init => CreateSet(shader, Geo.RidA, Water.RidA, Flux.RidA, Climate.RidA, EnvMod.RidA),
                 Pass.Climate => CreateSet(shader, Geo.ReadRid, Water.ReadRid, Climate.ReadRid, EnvMod.ReadRid,
-                    Geo.WriteRid, Water.WriteRid, Climate.WriteRid),
+                    Geo.WriteRid, Water.WriteRid, Climate.WriteRid, Weather.ReadRid),
                 Pass.Flux => CreateSet(shader, Geo.ReadRid, Water.ReadRid, Flux.ReadRid, Flux.WriteRid),
                 Pass.Water => CreateSet(shader, Geo.ReadRid, Water.ReadRid, Flux.ReadRid, Water.WriteRid),
                 Pass.Erosion => CreateSet(shader, Geo.ReadRid, Water.ReadRid, EnvMod.ReadRid,
                     Geo.WriteRid, Water.WriteRid, EnvMod.WriteRid),
-                Pass.Moisture => CreateSet(shader, Geo.ReadRid, Water.ReadRid, Climate.ReadRid, Climate.WriteRid),
+                Pass.Moisture => CreateSet(shader, Geo.ReadRid, Water.ReadRid, Climate.ReadRid, Climate.WriteRid,
+                    Weather.ReadRid, Weather.WriteRid, EnvMod.ReadRid),
                 Pass.Summary => CreateSet(shader, Geo.DisplayRid, Water.DisplayRid, Climate.DisplayRid,
-                    _summaryA, _summaryB),
+                    _summaryA, _summaryB, Weather.ReadRid, _summaryWeather),
                 Pass.Tool => CreateSet(shader, Geo.ReadRid, EnvMod.ReadRid, Water.ReadRid,
                     Geo.WriteRid, EnvMod.WriteRid),
                 _ => throw new ArgumentOutOfRangeException(nameof(pass))
@@ -371,6 +390,9 @@ public partial class SimulationPipeline : Node
             {
                 foreach (var pair in _fields) pair.ResetReadIndex();
                 Dispatch(Pass.Init, block.GridRes);
+                if (_rd.TextureClear(Weather.RidA, default, 0, 1, 0, 1) != Error.Ok ||
+                    _rd.TextureClear(Weather.RidB, default, 0, 1, 0, 1) != Error.Ok)
+                    throw new InvalidOperationException("Cannot reset the weather and tidal fields.");
                 if (_rd.TextureClear(EnvMod.WriteRid, default, 0, 1, 0, 1) != Error.Ok)
                     throw new InvalidOperationException("Cannot reset environment modifiers.");
                 return;
@@ -401,6 +423,7 @@ public partial class SimulationPipeline : Node
             EnvMod.Swap();
 
             Dispatch(Pass.Moisture, grid);
+            Weather.Swap();
             Climate.Swap();
         }
 
@@ -428,7 +451,8 @@ public partial class SimulationPipeline : Node
         {
             Dispatch(Pass.Summary, resolution, 8);
             return new SimulationSnapshot(tickIndex, simTime, resolution,
-                _rd.TextureGetData(_summaryA, 0), _rd.TextureGetData(_summaryB, 0));
+                _rd.TextureGetData(_summaryA, 0), _rd.TextureGetData(_summaryB, 0),
+                _rd.TextureGetData(_summaryWeather, 0));
         }
 
         private void Dispatch(Pass pass, int resolution, int localSize = 16)
@@ -459,6 +483,7 @@ public partial class SimulationPipeline : Node
             Release(_toolUbo);
             Release(_summaryA);
             Release(_summaryB);
+            Release(_summaryWeather);
             foreach (var pair in _fields) pair?.FreeRids(_rd);
         }
     }

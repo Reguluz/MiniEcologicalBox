@@ -1,0 +1,27 @@
+[gd_resource type="Resource" script_class="SpeciesDefinition" load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://Scripts/Data/SpeciesDefinition.cs" id="1_species"]
+[ext_resource type="ArrayMesh" path="res://Resources/Biota/mammals/blue_sheep.res" id="2_mesh"]
+
+[resource]
+script = ExtResource("1_species")
+Id = "core:blue_sheep"
+DisplayName = "岩羊"
+CategoryId = "animal"
+ProceduralModelId = "blue_sheep"
+CustomMesh = ExtResource("2_mesh")
+TemperatureRangeC = Vector4(-14, -8, 9, 15)
+UseMoisture = false
+WaterDepthRangeM = Vector4(-0.05, 0, 0, 0)
+SalinityRange = Vector4(-0.05, 0, 0.04, 0.05)
+SlopeRangeDeg = Vector4(15, 15, 50, 50)
+RequiredFloraIds = PackedStringArray("core:kobresia", "core:edelweiss")
+DependencyRadiusMeters = 6.0
+MinFloraCoverage = 0.18
+MaxAgentCount = 16
+CellsPerAgent = 32.0
+PrimaryColor = Color(0.4706, 0.5333, 0.6, 1)
+SecondaryColor = Color(0.8549, 0.8431, 0.7451, 1)
+AccentColor = Color(0.3255, 0.2549, 0.2275, 1)
+BaseScale = 1.0
+SwayAmplitude = 0.19

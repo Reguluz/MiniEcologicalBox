@@ -82,7 +82,7 @@ vec2 slide(vec4 from, vec4 to, float quake, float edge_len_cells, float wet) {
 float snow_slide(vec4 from, vec4 to, float edge_dist_meters) {
     float snow_limit = 0.50 * edge_dist_meters;
     float drop = (from.r + from.g + from.a) - (to.r + to.g + to.a);
-    float budget = min(from.a / 12.0, max(0.0, 3.5 - to.a) / 8.0);
+    float budget = min(max(0.0, from.a - 0.52) / 12.0, max(0.0, 3.5 - to.a) / 8.0);
     return min(budget, 0.10 * max(0.0, drop - snow_limit));
 }
 
@@ -125,10 +125,15 @@ void main() {
     float slope = length(gradient);
     float sin_alpha = slope * inversesqrt(1.0 + slope * slope);
     float capacity = coeff.x * max(0.05, sin_alpha) * length(water.ba) * min(1.0, water.r / 0.15);
+    // Concentrated flow carries loose overflow debris through the crest
+    // even where the local bed is nearly level. Compacted dikes resist scour.
+    float jet = smoothstep(0.25, 1.6, length(water.ba)) * smoothstep(0.005, 0.05, water.r);
+    float scour = jet * (1.0 - smoothstep(0.25, 0.8, g.b));
+    capacity = max(capacity, coeff.x * 0.6 * scour);
     if (capacity > suspended) {
         float demand = coeff.y * (1.0 - 0.85 * g.b) * (capacity - suspended) * dt;
-        float soil = min(g.g, demand);
-        float rock = min(g.r + 20.0, 0.006 * (demand - soil));
+        float soil = min(g.g, demand * (1.0 + 4.0 * scour));
+        float rock = min(g.r + 20.0, 0.006 * max(0.0, demand - soil));
         g.g -= soil;
         g.r -= rock;
         suspended += soil + rock;
@@ -140,6 +145,7 @@ void main() {
     }
 
     water.g = suspended;
+    env.gb *= exp(-0.028 * dt);
     env.a = max(0.0, env.a - 0.65 * dt);
     imageStore(out_geo, p, g);
     imageStore(out_water, p, water);

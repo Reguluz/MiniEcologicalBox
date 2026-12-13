@@ -3,6 +3,7 @@ render_mode blend_mix, depth_draw_always, cull_disabled;
 
 #include "field_sampling.gdshaderinc"
 
+uniform sampler2D state_climate_tex : filter_linear, repeat_disable;
 uniform sampler2D state_water_tex : filter_linear, repeat_disable;
 uniform float world_size = 64.0;
 
@@ -41,15 +42,22 @@ void fragment() {
     if (top) {
         float slope = degrees(atan(length(terrain_gradient(UV, world_size))));
         float min_d = mix(0.022, 0.14, smoothstep(18.0, 36.0, slope));
+        // Fast, concentrated rills are much shallower than quiet standing water.
+        // Keep the old cutoff for still films and diffuse hillside runoff.
+        float rapid = smoothstep(2.5, 5.3, length(water.ba));
+        min_d = mix(min_d, 0.013, rapid);
         float excess = water.r - min_d;
         // Limit filter expansion so a dry pixel never contributes water.
         float aa = min(min_d, 0.5 * fwidth(excess));
-        edge_fade = smoothstep(-aa, 0.065 + aa, excess);
+        edge_fade = smoothstep(-aa, mix(0.065, 0.012, rapid) + aa, excess);
         foam_mask = 1.0 - aa_ramp(0.03, 0.27, water.r);
     }
     float absorption = 1.0 - exp(-0.22 * water.r);
     // The top blends over warm sand, while the cut faces retain their original tint.
     vec3 shallow = top ? vec3(0.075, 0.49, 0.67) : vec3(0.27050, 0.66539, 0.63760);
+    // Fresh shallow water reflects the olive marsh floor, brine stays blue.
+    float fresh = 1.0 - smoothstep(0.15, 0.72, texture(state_climate_tex, UV).a);
+    if (top) shallow = mix(shallow, vec3(0.075, 0.42, 0.29), fresh);
     vec3 sediment = top ? vec3(0.59720, 0.33245, 0.13843) : vec3(0.49102, 0.38133, 0.21586);
     vec3 tint = mix(shallow, vec3(0.04971, 0.25016, 0.34191), absorption);
     tint = mix(tint, sediment, 0.65 * (1.0 - exp(-3.0 * water.g)));
@@ -81,8 +89,8 @@ void fragment() {
     }
     ALBEDO = mix(tint, vec3(0.77582, 0.97345, 0.89627), highlight);
     ALBEDO = mix(ALBEDO, brush_color.rgb, brush);
-    EMISSION = brush * (brush_color.rgb * 0.78 + vec3(0.11));
-    ALPHA = min(0.96, opacity + highlight * 0.36 + brush * 0.6) * (top ? edge_fade : 1.0);
+    EMISSION = brush * (brush_color.rgb * 0.48 + vec3(0.085));
+    ALPHA = min(0.96, opacity + highlight * 0.36 + brush * 0.32) * (top ? edge_fade : 1.0);
     ROUGHNESS = top ? 0.43 : 0.50;
     SPECULAR = 0.22;
 }

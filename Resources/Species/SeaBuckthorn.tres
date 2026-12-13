@@ -1,0 +1,23 @@
+[gd_resource type="Resource" script_class="SpeciesDefinition" load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://Scripts/Data/SpeciesDefinition.cs" id="1_species"]
+[ext_resource type="ArrayMesh" path="res://Resources/Biota/flora/sea_buckthorn.res" id="2_mesh"]
+
+[resource]
+script = ExtResource("1_species")
+Id = "core:sea_buckthorn"
+DisplayName = "沙棘灌丛"
+CategoryId = "plant"
+ProceduralModelId = "sea_buckthorn"
+CustomMesh = ExtResource("2_mesh")
+TemperatureRangeC = Vector4(0, 5, 24, 32)
+MoistureRange = Vector4(0.16, 0.28, 0.65, 0.82)
+WaterDepthRangeM = Vector4(-0.05, 0, 0.02, 0.05)
+SalinityRange = Vector4(-0.05, 0, 0.14, 0.18)
+SlopeRangeDeg = Vector4(0, 0, 32, 32)
+MinSedimentMeters = 0.10
+InstancesPerCell = 1
+PrimaryColor = Color(0.39, 0.60, 0.38, 1)
+SecondaryColor = Color(0.44, 0.30, 0.17, 1)
+AccentColor = Color(1, 0.46, 0.055, 1)
+SwayAmplitude = 0.038

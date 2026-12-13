@@ -1,0 +1,23 @@
+[gd_resource type="Resource" script_class="SpeciesDefinition" load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://Scripts/Data/SpeciesDefinition.cs" id="1_species"]
+[ext_resource type="ArrayMesh" path="res://Resources/Biota/fish/trout.res" id="2_mesh"]
+
+[resource]
+script = ExtResource("1_species")
+Id = "core:coastal_fish"
+DisplayName = "近海游鱼"
+CategoryId = "animal"
+ProceduralModelId = "coastal_fish"
+CustomMesh = ExtResource("2_mesh")
+LocomotionId = "swim"
+TemperatureRangeC = Vector4(4, 10, 30, 38)
+UseMoisture = false
+WaterDepthRangeM = Vector4(0.8, 1.8, 20, 30)
+SalinityRange = Vector4(0, 0, 1, 1)
+UseSlope = false
+MaxAgentCount = 64
+CellsPerAgent = 12
+PrimaryColor = Color(0.29, 0.53, 0.49, 1)
+SecondaryColor = Color(0.91, 0.73, 0.51, 1)
+BaseScale = 1.18

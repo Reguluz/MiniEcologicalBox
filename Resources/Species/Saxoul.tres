@@ -1,0 +1,24 @@
+[gd_resource type="Resource" script_class="SpeciesDefinition" load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://Scripts/Data/SpeciesDefinition.cs" id="1_species"]
+[ext_resource type="ArrayMesh" path="res://Resources/Biota/flora/saxoul.res" id="2_mesh"]
+
+[resource]
+script = ExtResource("1_species")
+Id = "core:saxoul"
+DisplayName = "梭梭"
+CategoryId = "plant"
+ProceduralModelId = "saxoul"
+CustomMesh = ExtResource("2_mesh")
+TemperatureRangeC = Vector4(8, 14, 35, 42)
+MoistureRange = Vector4(0.04, 0.08, 0.25, 0.38)
+WaterDepthRangeM = Vector4(-0.05, 0, 0, 0)
+SalinityRange = Vector4(-0.05, 0, 0.44, 0.55)
+SlopeRangeDeg = Vector4(0, 0, 26, 26)
+MinSedimentMeters = 0.28
+InstancesPerCell = 1
+PrimaryColor = Color(0.5373, 0.651, 0.3255, 1)
+SecondaryColor = Color(0.5137, 0.3843, 0.302, 1)
+AccentColor = Color(0.7216, 0.7804, 0.4, 1)
+BaseScale = 1.0
+SwayAmplitude = 0.034

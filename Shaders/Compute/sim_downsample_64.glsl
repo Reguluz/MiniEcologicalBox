@@ -18,6 +18,8 @@ layout(rgba32f, set = 0, binding = 2) uniform readonly image2D in_water;
 layout(rgba32f, set = 0, binding = 3) uniform readonly image2D in_climate;
 layout(rgba32f, set = 0, binding = 4) uniform writeonly image2D out_summary_a;
 layout(rgba32f, set = 0, binding = 5) uniform writeonly image2D out_summary_b;
+layout(rgba32f, set = 0, binding = 6) uniform readonly image2D in_weather;
+layout(rgba32f, set = 0, binding = 7) uniform writeonly image2D out_weather;
 
 float surface_height(vec4 geo) {
     return geo.r + geo.g + 0.35 * geo.a;
@@ -46,16 +48,19 @@ void main() {
     ivec2 end = (cell + 1) * grid / resolution;
     vec4 a = vec4(0.0);
     vec4 b = vec4(0.0);
+    vec4 weather = vec4(0.0);
     for (int y = start.y; y < end.y; ++y) {
         for (int x = start.x; x < end.x; ++x) {
             ivec2 p = ivec2(x, y);
             vec4 geo = imageLoad(in_geo, p);
             vec4 climate = imageLoad(in_climate, p);
             a += vec4(surface_height(geo), geo.g, imageLoad(in_water, p).r, slope_degrees(p));
+            weather += imageLoad(in_weather, p);
             b += vec4(climate.r, climate.g, climate.a, geo.a);
         }
     }
     float count = max(1.0, float((end.x - start.x) * (end.y - start.y)));
     imageStore(out_summary_a, cell, a / count);
     imageStore(out_summary_b, cell, b / count);
+    imageStore(out_weather, cell, weather / count);
 }

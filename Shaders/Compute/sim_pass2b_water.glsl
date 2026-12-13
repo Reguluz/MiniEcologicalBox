@@ -33,7 +33,9 @@ void main() {
     float cell = max(params.WaterParams.z, 1e-5);
     float dt_sub = 0.5 * params.TimeAndScale.x;
     float depth = max(0.0, water.r + dt_sub * dot(net, vec4(1.0)) / (cell * cell));
-    float avg = max(0.05, (water.r + depth) * 0.5);
+    // Resolve the velocity of shallow overtopping jets for erosion, but
+    // suppress velocity noise in sub-centimetre rain films.
+    float avg = max(0.012, (water.r + depth) * 0.5);
     water.ba = clamp((net.rb - net.ga) / (2.0 * cell * avg), vec2(-6.0), vec2(6.0));
 
     if (params.GridAndTick.z == 0 && (p.x == 0 || p.y == 0 || p.x == last || p.y == last)) {

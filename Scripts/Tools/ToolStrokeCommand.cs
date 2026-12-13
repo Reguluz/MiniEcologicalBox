@@ -24,10 +24,13 @@ public struct ToolUniformBlock
 
 public static class ToolStrokeCommand
 {
+    public const float WindDragMeters = 0.65f;
+
     // Workshop definitions can share a kernel. Codes are the shader ABI, independent of tool IDs.
     private static readonly Dictionary<string, int> Operations = new()
     {
-        ["tectonic"] = 0, ["seismic"] = 1, ["wind"] = 2, ["climate"] = 3, ["reclamation"] = 4
+        ["tectonic"] = 0, ["seismic"] = 1, ["wind"] = 2,
+        ["climate"] = 3, ["thermal_source"] = 3, ["reclamation"] = 4
     };
 
     public static bool TryPack(in ToolStrokeRequest request, int grid, float cellLength, float sea,

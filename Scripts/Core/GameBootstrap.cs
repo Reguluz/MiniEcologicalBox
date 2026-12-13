@@ -1,4 +1,6 @@
+using System.Linq;
 using Godot;
+using InModifiedYear.Ecology;
 using InModifiedYear.Camera;
 using InModifiedYear.Data;
 using InModifiedYear.Modding;
@@ -13,6 +15,7 @@ public partial class GameBootstrap : Node3D
     [Export] public DioramaConfig? ActiveConfig { get; set; }
     [Export] public SimulationClock? SimClock { get; set; }
     [Export] public SimulationPipeline? Pipeline { get; set; }
+    [Export] public EcologySimulationSystem? Ecology { get; set; }
     [Export] public DioramaCameraController? CameraController { get; set; }
     [Export] public Label? StatusLabel { get; set; }
     [Export] public Control? DebugPanel { get; set; }
@@ -25,9 +28,21 @@ public partial class GameBootstrap : Node3D
     public ModRegistry<DioramaConfig> Configs { get; } = new();
     public ModRegistry<SimulationParameters> SimulationConfigs { get; } = new();
 
+    private static readonly string[] WindDirections = ["东", "东南", "南", "西南", "西", "西北", "北", "东北"];
     private string _gpuStats = "GPU 初始化中";
+    private string _weather = "";
+    private Label? _weatherDetails;
+    private string _lifeSummary = "";
+    private string _lifeDetails = "";
     private double _resetFeedback;
     private CameraAttributesPractical? _focus;
+
+    public override void _EnterTree()
+    {
+        // Wind and temperature edits belong to this board, not the cached resource.
+        if (Pipeline?.Parameters is { } parameters)
+            Pipeline.Parameters = (SimulationParameters)parameters.Duplicate();
+    }
 
     public override void _Ready()
     {
@@ -53,8 +68,14 @@ public partial class GameBootstrap : Node3D
                 ToolController?.Initialize(Pipeline, Renderer, ToolDock);
         }
 
+        _weatherDetails = DebugPanel?.GetNodeOrNull<Label>("Grid/Weather");
         _focus = CameraController?.GetNodeOrNull<Camera3D>("Camera3D")?.Attributes as CameraAttributesPractical;
         ProcessPriority = 1; // Update the HUD after the clock and camera.
+        if (Ecology != null)
+        {
+            Ecology.EcologyUpdated += UpdateSpecies;
+            UpdateSpecies();
+        }
         UpdateHud();
     }
 
@@ -72,6 +93,7 @@ public partial class GameBootstrap : Node3D
 
     public override void _ExitTree()
     {
+        if (Ecology != null) Ecology.EcologyUpdated -= UpdateSpecies;
         if (Pipeline == null) return;
         Pipeline.SnapshotUpdated -= OnSnapshotUpdated;
         Pipeline.SimulationReset -= OnSimulationReset;
@@ -81,6 +103,8 @@ public partial class GameBootstrap : Node3D
     {
         SimClock?.Reset();
         _gpuStats = "GPU 重置中";
+        _weather = "";
+        if (_weatherDetails != null) _weatherDetails.Text = "";
         _resetFeedback = 1.5;
         UpdateHud();
     }
@@ -109,11 +133,49 @@ public partial class GameBootstrap : Node3D
         // Bind only after the persistent display textures have received their initial RIDs.
         if (GeoPreview is { Texture: null }) GeoPreview.Texture = Pipeline.GeoTexture;
         if (WaterPreview is { Texture: null }) WaterPreview.Texture = Pipeline.WaterTexture;
+        UpdateWeather(snapshot, Pipeline.Parameters!);
         _gpuStats =
             $"GPU 就绪    ·    快照 {tickIndex}\n" +
             $"海拔 {snapshot.MinElevation:F1} ~ {snapshot.MaxElevation:F1} m    ·    均温 {snapshot.MeanTemperatureC:F1} °C\n" +
             $"湿润 {snapshot.WetCellCount} 格    ·    积雪 {snapshot.SnowCellCount} 格";
         UpdateHud();
+    }
+
+    private void UpdateWeather(SimulationSnapshot snapshot, SimulationParameters parameters)
+    {
+        float rain = snapshot.RainRate.Average() * 1000;
+        float snow = snapshot.SnowRate.Average() * 1000;
+        float moisture = snapshot.SoilMoisture.Average();
+        var state = new Vector3(snapshot.MeanTemperatureC, rain + snow, moisture);
+        // Keep an equivalent weight for a thermal band, a rain regime and
+        // a moisture band. Clip extreme storm rates for climate matching only.
+        state.Y = Mathf.Min(state.Y, 2.4f);
+        var scale = new Vector3(6, 0.85f, 0.32f);
+        string zone = parameters.ClimateProfiles.Count == 0 ? "未分类" :
+            parameters.ClimateProfiles.MinBy(p => ((state - p.Value) / scale).LengthSquared()).Key;
+        int showers = snapshot.RainRate.Count(r => r > 0.00065f);
+        int flurries = snapshot.SnowRate.Count(r => r > 0.00012f);
+        int fog = snapshot.FogDensity.Count(f => f > 0.5f);
+        int area = snapshot.RainRate.Length;
+        var events = new System.Collections.Generic.List<string>();
+        if (showers > area / 100) events.Add(rain > 2 ? "大雨" : "阵雨");
+        if (flurries > area / 100) events.Add(snow > 1.5f ? "大雪" : "飘雪");
+        if (fog > area / 50) events.Add(fog > area / 3 ? "浓雾" : "薄雾");
+        string sky = events.Count == 0 ? "晴朗" : string.Join(" · ", events);
+        _weather = $"气候  {zone}    {state.X:F1} °C\n天气  {sky}\n";
+        if (_weatherDetails != null)
+            _weatherDetails.Text = $"全盘平均（水当量）\n雨 {rain:F2} mm/s\n雪 {snow:F2} mm/s\n土湿 {moisture:P0}  ·  雾区 {(float)fog / area:P0}";
+    }
+
+    private void UpdateSpecies()
+    {
+        var flora = Ecology!.ActiveFloraCells;
+        var fauna = Ecology.ActiveFaunaCounts;
+        _lifeSummary = $"植物 {flora.Count(p => p.Value > 0)} 种  ·  动物 {fauna.Values.Sum()} 只\n";
+        string NameOf(string id) => Ecology.Species.GetOrDefault(id)?.DisplayName ?? id;
+        var entries = flora.Select(p => $"{NameOf(p.Key)} {p.Value} 格")
+            .Concat(fauna.Select(p => $"{NameOf(p.Key)} {p.Value} 只"));
+        _lifeDetails = string.Join("\n", entries.Chunk(2).Select(row => string.Join("    ·    ", row)));
     }
 
     private void UpdateHud()
@@ -126,14 +188,22 @@ public partial class GameBootstrap : Node3D
             Pipeline?.IsInitializing == true ? "GPU 初始化中" : "GPU 不可用";
         string feedback = _resetFeedback > 0 ? "  · 已重置地形" : string.Empty;
         string view = Renderer?.CurrentOverlayName ?? "纯净视图";
+        var climate = Pipeline?.Parameters;
+        string wind = "";
+        if (climate != null)
+        {
+            int bearing = (Mathf.RoundToInt(climate.GetNormalizedWindDirection().Angle() * 4 / Mathf.Pi) + 8) % 8;
+            wind = $"风吹向{WindDirections[bearing]}    ·    {climate.WindSpeed:F1} m/s\n";
+        }
         StatusLabel.Text =
             $"{speed}  ·  Tick {SimClock.TotalTicks}  ·  {SimClock.TotalSimTime:F2} s{feedback}\n" +
             $"[Tab/F3] 视图: {view}\n" +
+            _weather + wind + _lifeSummary +
             "空格 暂停    1–3 变速    R 复位\n" +
             "右键 旋转    中键 平移    滚轮 缩放\n" +
-            "F2 详情    Backspace 重置地形";
+            "F2 详情    Backspace 重置地形与气温";
         if (DebugPanel?.Visible == true)
-            StatusLabel.Text += $"\n距离 {CameraController.Distance:F1} m  ·  俯角 {CameraController.PitchDeg:F1}°\n{gpu}";
+            StatusLabel.Text += $"\n距离 {CameraController.Distance:F1} m  ·  俯角 {CameraController.PitchDeg:F1}°\n{gpu}\n{_lifeDetails}";
         else if (Pipeline?.IsInitialized != true)
             StatusLabel.Text += $"\n{gpu}";
     }

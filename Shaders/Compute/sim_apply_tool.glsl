@@ -16,6 +16,12 @@ layout(rgba32f, set = 0, binding = 3) uniform readonly image2D in_water;
 layout(rgba32f, set = 0, binding = 4) uniform writeonly image2D out_geo;
 layout(rgba32f, set = 0, binding = 5) uniform writeonly image2D out_env_mod;
 
+// Evaluate from the outside in to avoid cancellation at the footprint edge.
+float feather(float t) {
+    t = clamp(t, 0.0, 1.0);
+    return t * t * t * (10.0 + t * (-15.0 + 6.0 * t));
+}
+
 void main() {
     ivec2 p = ivec2(gl_GlobalInvocationID.xy);
     int grid = params.OpAndGrid.y;
@@ -32,7 +38,8 @@ void main() {
         vec2 dir = params.DragAndStrength.xy;
         float strength = params.DragAndStrength.z;
         vec3 limits = params.ExtraToolParams.xyz;
-        float weight = pow(1.0 - r * r, brush.w);
+        float skirt = feather((1.0 - r) / 0.55);
+        float weight = pow(1.0 - r * r, brush.w) * skirt;
         float amount = strength * weight;
         if (op == 0) {
             // Fold across the stroke, keeping the ridge long along its axis.
@@ -45,23 +52,34 @@ void main() {
             geo.r -= debris;
             geo.g += debris;
             geo.b = mix(geo.b, 0.18, 1.0 - exp(-amount));
-            env.a = 1.0;
+            env.a = max(env.a, skirt);
         } else if (op == 2) {
-            env.gb = clamp(env.gb + amount * dir, vec2(-2.5), vec2(2.5));
+            env.gb = mix(env.gb, reverse ? vec2(0.0) : 4.0 * dir, 1.0 - exp(-2.2 * amount));
         } else if (op == 3) {
-            env.r = clamp(env.r + (reverse ? amount : -amount), -22.0, 18.0);
+            env.r = reverse ? max(0.0, env.r - amount) : clamp(env.r + amount, 0.0, 20.0);
         } else if (op == 4) {
             if (reverse) {
-                geo.g = max(0.0, geo.g - amount);
-                geo.b = mix(geo.b, 0.15, 1.0 - exp(-amount));
+                // Spend the stroke on soil first. Never lift an already deeper seabed.
+                float strip = min(geo.g, amount);
+                geo.g -= strip;
+                float floor_h = max(limits.y, limits.x - 2.5);
+                geo.r -= min(max(0.0, geo.r - floor_h), 0.12 * (amount - strip));
+                geo.b = mix(geo.b, 0.15, 1.0 - exp(-strip));
             } else {
                 float h = geo.r + geo.g + 0.35 * geo.a;
                 float depth = imageLoad(in_water, p).r;
                 // Bound freeboard even if water has not yet drained during paused edits.
                 // A gently crowned top sheds rain instead of retaining a saline film.
-                float crest = limits.x + 1.6 + clamp(h + depth - limits.x, 0.0, 2.6) - 0.6 * r * r;
+                // Inland dikes need a local datum above sea level. Anchor it to
+                // rock so repeated stamps cannot ratchet their own height cap.
+                float datum = max(limits.x, geo.r - 1.5);
+                float crest = datum + 1.6 + clamp(h + depth - datum, 0.0, 2.6) - 0.6 * r * r;
+                // Overlapping stamps must also lower the target on the flanks. A rate
+                // falloff alone eventually brings every point up to the full crest.
+                crest = mix(datum - depth, crest, feather((1.0 - r) / 0.85));
                 if (h < crest && depth < 8.0) {
-                    float fill = min(crest - h, strength * smoothstep(0.0, 0.55, weight));
+                    // Feather the height cap too, so a strong stamp cannot flatten the bank.
+                    float fill = min(crest - h, strength) * skirt * feather((8.0 - depth) / 2.0);
                     geo.g += fill;
                     geo.b = mix(geo.b, params.DragAndStrength.w, min(1.0, 4.0 * fill));
                 }

@@ -1,0 +1,27 @@
+[gd_resource type="Resource" script_class="SpeciesDefinition" load_steps=3 format=3]
+
+[ext_resource type="Script" path="res://Scripts/Data/SpeciesDefinition.cs" id="1_species"]
+[ext_resource type="ArrayMesh" path="res://Resources/Biota/mammals/sika_deer.res" id="2_mesh"]
+
+[resource]
+script = ExtResource("1_species")
+Id = "core:sika_deer"
+DisplayName = "梅花鹿"
+CategoryId = "animal"
+ProceduralModelId = "sika_deer"
+CustomMesh = ExtResource("2_mesh")
+TemperatureRangeC = Vector4(-2, 4, 22, 28)
+UseMoisture = false
+WaterDepthRangeM = Vector4(-0.05, 0, 0.04, 0.05)
+SalinityRange = Vector4(-0.05, 0, 0.04, 0.05)
+SlopeRangeDeg = Vector4(0, 0, 24, 24)
+RequiredFloraIds = PackedStringArray("core:beech", "core:kobresia", "core:meadow_grass", "core:sea_buckthorn")
+DependencyRadiusMeters = 8.0
+MinFloraCoverage = 0.28
+MaxAgentCount = 18
+CellsPerAgent = 38.0
+PrimaryColor = Color(0.7412, 0.3961, 0.2118, 1)
+SecondaryColor = Color(1, 0.9451, 0.8078, 1)
+AccentColor = Color(0.4118, 0.2392, 0.1608, 1)
+BaseScale = 1.0
+SwayAmplitude = 0.02

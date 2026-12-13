@@ -17,6 +17,14 @@ public partial class SimulationParameters : IdentifiableResource
     [Export] public float SnowMeltTempC { get; set; } = 2.0f;
     [Export] public float SnowMeltCoeff { get; set; } = 0.075f;
 
+    [Export] public float AlpineFrostRate { get; set; } = 0.105f;
+    [Export] public float AlpineRunoffRate { get; set; } = 0.00045f;
+    [Export] public float FoehnWarmingC { get; set; } = 7;
+
+    // Climate reference points: mean ?C, simulated precipitation mm/s,
+    // and soil saturation. Names and profiles are editable by a scenario.
+    [Export] public Godot.Collections.Dictionary<string, Vector3> ClimateProfiles { get; set; } = new();
+
     [ExportGroup("Water")]
     [Export] public float Gravity { get; set; } = 9.81f;
     [Export] public float PipeArea { get; set; } = 0.30f;
@@ -64,7 +72,8 @@ public partial class SimulationParameters : IdentifiableResource
             error = "Gravity must be finite and positive.";
         else if (!WindDirection.IsFinite() || !float.IsFinite(BaseTemperatureC) || !Nonnegative(LapseRatePerMeter) ||
                  !Nonnegative(WindSpeed) || !Nonnegative(OrographicRainCoeff) || !Nonnegative(BasePrecipitation) ||
-                 !Nonnegative(SnowMeltCoeff))
+                 !Nonnegative(SnowMeltCoeff) || !Nonnegative(AlpineFrostRate) || !Nonnegative(AlpineRunoffRate)
+                 || !Nonnegative(FoehnWarmingC) || !float.IsFinite(SnowFreezeTempC))
             error = "Climate inputs must be finite and rates must be nonnegative.";
         else if (!Nonnegative(FluxDamping) || !Nonnegative(SedimentCapacityCoeff) || !Nonnegative(ErosionCoeff) ||
                  !Nonnegative(DepositionCoeff) || !Nonnegative(TalusAngleSediment) || !Nonnegative(TalusAngleBedrock) ||
