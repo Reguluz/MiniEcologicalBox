@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Text.Json;
 using Godot;
+using InModifiedYear.Audio;
 using InModifiedYear.Core;
 using InModifiedYear.Data;
 using InModifiedYear.Ecology;
@@ -94,7 +95,7 @@ public partial class CozyScenarioHud : Control
         return label;
     }
 
-    private static Button Chip(Node parent, string text, Action? pressed, Color? color = null)
+    private Button Chip(Node parent, string text, Action? pressed, Color? color = null)
     {
         var b = Put(parent, new Button
         {
@@ -105,6 +106,7 @@ public partial class CozyScenarioHud : Control
         b.AddThemeStyleboxOverride("hover", Box(new Color("c6e5d5"), 16, 13));
         b.AddThemeStyleboxOverride("pressed", Box(new Color("acd5be"), 16, 13));
         b.AddThemeStyleboxOverride("hover_pressed", Box(new Color("acd5be"), 16, 13));
+        b.Pressed += () => _game.Audio.Touch();
         if (pressed != null) b.Pressed += pressed;
         return b;
     }
@@ -145,6 +147,7 @@ public partial class CozyScenarioHud : Control
         _progress = Meter(_metrics, new Color("69ad87"));
         _hold = Meter(_metrics, new Color("e3a75b"));
         Chip(header, "?  玩法与地形指引", () => ShowGuide(!_guide.Visible), Honey).Name = "GuideButton";
+        BuildMixer(header);
 
         var column = Column(Card("Recipe", 1, -22, 22), 10);
         var title = Row(column);
@@ -185,6 +188,74 @@ public partial class CozyScenarioHud : Control
         Pipeline.SimulationReset += Rebuild;
         Pipeline.SnapshotUpdated += Snapshot;
         Rebuild();
+    }
+
+    private PanelContainer _mixer = null!;
+
+    private void BuildMixer(Node header)
+    {
+        var mix = _game.Audio.Mix;
+        _mixer = Card("AudioMixer", 1, -408, 184, 22);
+        _mixer.Hide();
+        var toggle = Chip(header, "", () =>
+        {
+            if (_guide.Visible) ShowGuide(false);
+            _mixer.Visible = !_mixer.Visible;
+        }, Sage);
+        toggle.Name = "Volume";
+        toggle.TooltipText = "声音设置";
+        toggle.CustomMinimumSize = new(44, 34);
+        toggle.Draw += () =>
+        {
+            Vector2 c = toggle.Size / 2;
+            toggle.DrawColoredPolygon([c + new Vector2(-10,-3), c + new Vector2(-6,-3),
+                c + new Vector2(-1,-8), c + new Vector2(-1,8), c + new Vector2(-6,3), c + new Vector2(-10,3)], Ink);
+            if (mix.Muted(0) || mix.Level(0) == 0)
+            {
+                toggle.DrawLine(c + new Vector2(3,-3), c + new Vector2(9,3), Ink, 2, true);
+                toggle.DrawLine(c + new Vector2(3,3), c + new Vector2(9,-3), Ink, 2, true);
+            }
+            else for (int r = 5; r <= 10; r += 5)
+                toggle.DrawArc(c, r, -.85f, .85f, 20, Ink, 2, true);
+        };
+        var content = Column(_mixer, 11);
+        var heading = Row(content);
+        Text(heading, "声音设置", 19, true);
+        Chip(heading, "收起", _mixer.Hide);
+        string[] labels = ["总音量", "天气音量", "动植物音量", "工具与界面"];
+        string[] colors = ["ca9251", "639eae", "6aa276", "b28b73"];
+        for (int index = 0; index < labels.Length; ++index)
+        {
+            int i = index;
+            var row = Row(content);
+            row.AddThemeConstantOverride("separation", 9);
+            Text(row, labels[i]).CustomMinimumSize = new(84, 0);
+            var slider = Put(row, new HSlider
+            {
+                Name = AudioMix.Buses[i] + "Level", Value = Math.Round(100 * mix.Level(i)),
+                Step = 1, Scrollable = false, CustomMinimumSize = new(146, 32),
+                FocusMode = FocusModeEnum.None, TooltipText = labels[i]
+            });
+            slider.AddThemeStyleboxOverride("slider", Box(new Color("e1dfd3"), 4, 0, 4));
+            slider.AddThemeStyleboxOverride("grabber_area", Box(new Color(colors[i]), 4, 0, 4));
+            slider.AddThemeStyleboxOverride("grabber_area_highlight", Box(new Color(colors[i]).Darkened(.12f), 4, 0, 4));
+            var value = Text(row, "", 15);
+            value.CustomMinimumSize = new(43, 0);
+            value.HorizontalAlignment = HorizontalAlignment.Right;
+            var mute = Chip(row, "", null, Sage);
+            mute.Name = AudioMix.Buses[i] + "Mute";
+            void Refresh()
+            {
+                mute.Text = mix.Muted(i) ? "恢复" : "静音";
+                mute.TooltipText = mute.Text + labels[i];
+                slider.Modulate = mix.Muted(i) ? new Color(1,1,1,.45f) : Colors.White;
+                value.Text = $"{slider.Value:0}%";
+                if (i == 0) toggle.QueueRedraw();
+            }
+            slider.ValueChanged += v => { mix.Set(i, (float)v / 100, mix.Muted(i)); Refresh(); };
+            mute.Pressed += () => { mix.Set(i, mix.Level(i), !mix.Muted(i)); Refresh(); };
+            Refresh();
+        }
     }
 
     private PanelContainer _tutorial = null!;
@@ -283,6 +354,7 @@ public partial class CozyScenarioHud : Control
         if (duration < 1 || uv.DistanceTo(step.EndUv) > step.RadiusUv) return;
         _cause.Text = "✓  " + step.Explanation;
         _stepIndex++;
+        _game.Audio.Touch("step");
         UpdateStep();
     }
 
@@ -440,6 +512,7 @@ public partial class CozyScenarioHud : Control
 
     private void Celebrate(string id)
     {
+        _game.Audio.Touch("complete");
         _restoreBanner = true;
         _banner.Visible = !_guide.Visible;
         _banner.Modulate = new Color(1, 1, 1, 0);
@@ -859,6 +932,7 @@ public partial class CozyScenarioHud : Control
     {
         if (show)
         {
+            _mixer.Hide();
             _restoreBanner = _banner.Visible;
             _banner.Hide();
             _toast.Hide();
@@ -869,6 +943,11 @@ public partial class CozyScenarioHud : Control
 
     public override void _Input(InputEvent e)
     {
+        if (_mixer is { Visible: true } && e is InputEventKey { Keycode: Key.Escape, Pressed: true })
+        {
+            _mixer.Hide();
+            GetViewport().SetInputAsHandled();
+        }
         if (_guide is { Visible: true } && e is InputEventKey { Keycode: Key.Escape, Pressed: true })
         {
             ShowGuide(false);

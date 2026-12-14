@@ -7,6 +7,7 @@ namespace InModifiedYear.Rendering;
 // threshold. Climate changes vary visibility without re-seeding particles.
 public partial class WeatherRenderer : Node3D
 {
+    internal event System.Action<Vector3, bool>? Flash;
     [Export] public SimulationPipeline? Pipeline { get; set; }
     [Export] public TimeOfDay? Lighting { get; set; }
     [Export] public DioramaRenderer? Board { get; set; }
@@ -200,7 +201,9 @@ public partial class WeatherRenderer : Node3D
                 float relief = Pipeline.DisplayHeightScale * Mathf.Pow(factor, 0.56f);
                 var ground = new Vector3(_strike.X, (y + water) * relief - 0.32f, _strike.Y);
                 _bolt.Mesh = LightningBolt.Build(origin, ground, _random);
+                Flash?.Invoke(ToGlobal(ground), true);
             }
+            else Flash?.Invoke(ToGlobal(origin), false);
         }
         // The in-cloud leader precedes the return stroke and a weaker echo.
         float pulse = Mathf.SmoothStep(0, 0.07f, _age) * Mathf.Exp(-9 * Mathf.Max(0, _age - 0.12f))

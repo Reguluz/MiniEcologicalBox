@@ -1,5 +1,6 @@
 using System.Linq;
 using Godot;
+using InModifiedYear.Audio;
 using InModifiedYear.Ecology;
 using InModifiedYear.Goals;
 using InModifiedYear.UI;
@@ -33,6 +34,7 @@ public partial class GameBootstrap : Node3D
     public GoalEvaluator Goals { get; private set; } = null!;
     public LatitudeCompass Compass { get; private set; } = null!;
     public TimeOfDay Lighting { get; private set; } = null!;
+    internal Soundscape Audio { get; private set; } = null!;
     public ModRegistry<DioramaConfig> Configs { get; } = new();
     public ModRegistry<SimulationParameters> SimulationConfigs { get; } = new();
 
@@ -220,7 +222,12 @@ public partial class GameBootstrap : Node3D
                 if (Renderer?.ContainerStyle?.Id != Scenario.DefaultContainerStyleId)
                     Renderer?.ApplyContainerStyle(Scenario.DefaultContainerStyleId);
             }
+            Audio = new Soundscape { Name = "Soundscape" };
+            AddChild(Audio);
             if (Scenario != null) GetNode<CozyScenarioHud>("CozyHud/ScenarioHud").Initialize(this);
+            if (ToolDock?.GetParent() is Control dock)
+                foreach (Button button in dock.FindChildren("*", "Button", true, false))
+                    button.Pressed += () => Audio.Touch();
             Ecology.EcologyUpdated += UpdateSpecies;
             UpdateSpecies();
         }

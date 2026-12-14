@@ -25,6 +25,7 @@ public partial class EcologySimulationSystem : Node
     internal float PopulationFactor => MathF.Pow(Pipeline!.DomainMeters / SimulationPipeline.BasinMeters, 0.75f);
     internal int AgentLimit(SpeciesDefinition d) => Mathf.RoundToInt(d.MaxAgentCount * PopulationFactor);
     private int[] _standAt = [];
+    internal int StandAtCell(int cell) => _standAt[cell];
     private Vector2[] _sample = [];
     private Site[] _sites = [];
     private readonly record struct Site(float Height, float Sediment, float Depth, float Slope,
