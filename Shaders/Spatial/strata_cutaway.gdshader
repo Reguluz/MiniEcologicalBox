@@ -13,7 +13,7 @@ void vertex() {
 
 void fragment() {
     vec4 geo = sample_field(state_geo_tex, UV);
-    float h_phys = v_local_pos.y / height_scale;
+    float h_phys = v_local_pos.y / relief(UV);
     float across = (v_local_pos.x + v_local_pos.z) / height_scale;
     float fold = 0.44 * sin(across * 0.056) + 0.18 * sin(across * 0.17 + 0.2 * h_phys);
     float level = h_phys + fold;

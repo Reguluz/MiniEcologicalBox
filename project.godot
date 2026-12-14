@@ -45,3 +45,27 @@ tod_mist={
 "type": "vec4",
 "value": Vector4(0.45, 0.82, 1, 0)
 }
+swell_phase={
+"type": "vec4",
+"value": Vector4(0, 0, 0, 0)
+}
+wave_phase={
+"type": "vec4",
+"value": Vector4(0, 0, 0, 0)
+}
+shore_phase={
+"type": "vec4",
+"value": Vector4(0, 0, 0, 0)
+}
+air_phase={
+"type": "vec4",
+"value": Vector4(0, 0, 0, 0)
+}
+light_phase={
+"type": "vec4",
+"value": Vector4(0, 0, 0, 0)
+}
+guide_phase={
+"type": "vec4",
+"value": Vector4(0, 0, 0, 0)
+}

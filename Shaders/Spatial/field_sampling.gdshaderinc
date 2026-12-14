@@ -29,7 +29,7 @@ float brush_mask(vec2 uv) {
 
 // Pair adjacent cubic B-spline weights on each axis. The four linear fetches
 // reconstruct the separable 4x4 kernel, with texel centers at integer p.
-vec4 sample_field(sampler2D field, vec2 uv) {
+vec4 cubic_tile(sampler2D field, vec2 uv, vec2 bounds_y) {
     vec2 size = vec2(textureSize(field, 0));
     vec2 p = uv * size - 0.5;
     vec2 t = fract(p);
@@ -42,27 +42,89 @@ vec4 sample_field(sampler2D field, vec2 uv) {
     vec2 center = floor(p) + 0.5;
     vec2 lo = (center - w0 / a) / size;
     vec2 hi = (center + 1.0 + w3 / b) / size;
+    // Clamp the paired taps, not just the query, to the current tile.
+    lo.y = max(lo.y, bounds_y.x);
+    hi.y = min(hi.y, bounds_y.y);
     return mix(mix(textureLod(field, lo, 0.0), textureLod(field, vec2(hi.x, lo.y), 0.0), b.x),
                mix(textureLod(field, vec2(lo.x, hi.y), 0.0), textureLod(field, hi, 0.0), b.x), b.y);
+}
+
+vec4 sample_field(sampler2D field, vec2 uv) {
+    return cubic_tile(field, uv, vec2(0.0, 1.0));
 }
 
 float elevation(vec4 geo) {
     return geo.r + geo.g + 0.35 * geo.a;
 }
 
+uniform sampler2D master_height : filter_linear, repeat_disable;
+uniform sampler2D terrain_changes : filter_linear, repeat_disable;
+uniform sampler2D water_changes : filter_linear, repeat_disable;
+uniform float domain_m = 256.0;
+uniform float water_datum = 0.0;
+
+vec2 tile_value(sampler2D atlas, vec2 local, float layer, float layers) {
+    float half_texel = 0.5 / float(textureSize(atlas, 0).x);
+    vec2 uv = vec2(local.x, (layer + local.y) / layers);
+    vec2 bounds = (layer + vec2(half_texel, 1.0 - half_texel)) / layers;
+    return cubic_tile(atlas, uv, bounds).rg;
+}
+
+// All windows share metre coordinates. Cross-fade in the overlap before
+// the fine tile ends so neither the value nor the slope jumps at a seam.
+vec2 atlas_pair(sampler2D atlas, vec2 meters) {
+    vec2 size = vec2(textureSize(atlas, 0));
+    float layers = size.y / size.x;
+    float radius = max(abs(meters.x), abs(meters.y));
+    float layer = min(layers - 1.0, ceil(log2(max(1.0, radius / 128.0))));
+    vec2 local = meters / exp2(8.0 + layer);
+    vec2 value = tile_value(atlas, local + 0.5, layer, layers);
+    float blend = smoothstep(0.445, 0.5, max(abs(local.x), abs(local.y)));
+    if (blend > 0.0 && layer + 1.0 < layers) {
+        vec2 coarse = tile_value(atlas, local * 0.5 + 0.5, layer + 1.0, layers);
+        value = mix(value, coarse, blend);
+    }
+    return value;
+}
+
+float atlas_value(sampler2D atlas, vec2 meters) {
+    return atlas_pair(atlas, meters).r;
+}
+
+float terrain_m(vec2 uv) {
+    vec2 m = (uv-0.5)*domain_m;
+    vec2 base_uv = m/16384.0+0.5;
+    // Keep the same reconstruction kernel through the full drag.
+    float h = sample_field(master_height,base_uv).r;
+    return h + atlas_value(terrain_changes, m);
+}
+
+float water_depth_at(vec2 uv,float h) {
+    float extra = atlas_value(water_changes, (uv-0.5)*domain_m);
+    return max(0.0,max(0.0,water_datum-h)+extra);
+}
+
+float water_depth(vec2 uv) {
+    return water_depth_at(uv,terrain_m(uv));
+}
+
+// Compress local relief more strongly than the long mountain ranges.
+// The datum, water columns, shoreline skirts and roots all use this scale.
+float relief(vec2 uv) {
+    float extent = 256.0/domain_m;
+    float factor = min(1.0,sqrt(extent*extent + 3.0*dot(uv-0.5,uv-0.5)));
+    return height_scale*pow(factor,0.56);
+}
+
 float surface_y(vec2 uv) {
-    return max(elevation(sample_field(state_geo_tex, uv)) * height_scale, -base_thickness + 0.25);
+    return max(terrain_m(uv)*relief(uv),-base_thickness+0.25);
 }
 
 vec2 terrain_gradient(vec2 uv, float world_size) {
-    vec2 size = vec2(textureSize(state_geo_tex, 0));
-    vec2 texel = 1.0 / size;
-    // Shorten the difference interval continuously at the four outer cell centers.
-    vec2 lo = max(uv - texel, 0.5 * texel);
-    vec2 hi = min(uv + texel, 1.0 - 0.5 * texel);
-    vec2 delta = vec2(surface_y(vec2(hi.x, uv.y)) - surface_y(vec2(lo.x, uv.y)),
-                      surface_y(vec2(uv.x, hi.y)) - surface_y(vec2(uv.x, lo.y)));
-    return delta * (size - 1.0) / ((hi - lo) * size * world_size);
+    float step_uv = max(1.0/1024.0,0.92/domain_m);
+    vec2 dx = vec2(step_uv,0.0);
+    vec2 delta = vec2(surface_y(uv+dx)-surface_y(uv-dx),surface_y(uv+dx.yx)-surface_y(uv-dx.yx));
+    return delta/(2.0*step_uv*world_size);
 }
 
 float aa_ramp(float low, float high, float value) {
@@ -76,10 +138,19 @@ float grain(vec2 p) {
     return fract((q.x + q.y) * q.z);
 }
 
+// Integer hashing gives a shared lattice corner exactly the same value
+// from either side, including at large or negative metre coordinates.
+float corner_noise(ivec2 cell) {
+    uint h = uint(cell.x) * 0x9e3779b9u ^ uint(cell.y) * 0x85ebca6bu;
+    h = (h ^ (h >> 16u)) * 0x7feb352du;
+    h = (h ^ (h >> 15u)) * 0x846ca68bu;
+    return float(h ^ (h >> 16u)) / 4294967296.0;
+}
+
 float smooth_grain(vec2 p) {
-    vec2 cell = floor(p);
+    ivec2 cell = ivec2(floor(p));
     vec2 f = smoothstep(vec2(0.0), vec2(1.0), fract(p));
-    float value = mix(mix(grain(cell), grain(cell + vec2(1.0, 0.0)), f.x),
-                      mix(grain(cell + vec2(0.0, 1.0)), grain(cell + vec2(1.0)), f.x), f.y);
+    float value = mix(mix(corner_noise(cell), corner_noise(cell + ivec2(1, 0)), f.x),
+                      mix(corner_noise(cell + ivec2(0, 1)), corner_noise(cell + ivec2(1)), f.x), f.y);
     return mix(value, 0.5, smoothstep(0.6, 1.5, length(fwidth(p))));
 }

@@ -62,9 +62,9 @@ resource_local_to_scene = true
 shader = ExtResource("19_backdrop")
 
 [sub_resource type="PlaneMesh" id="Plane_tabletop"]
-size = Vector2(440, 440)
-subdivide_width = 9
-subdivide_depth = 9
+size = Vector2(528, 528)
+subdivide_width = 11
+subdivide_depth = 11
 
 [sub_resource type="StyleBoxFlat" id="Style_hud"]
 content_margin_left = 18.0
@@ -145,13 +145,6 @@ corner_radius_top_right = 20
 corner_radius_bottom_left = 20
 corner_radius_bottom_right = 20
 
-[sub_resource type="StyleBoxFlat" id="Style_temperature"]
-bg_color = Color(0.98, 0.872, 0.737, 0.85)
-corner_radius_top_left = 20
-corner_radius_top_right = 20
-corner_radius_bottom_left = 20
-corner_radius_bottom_right = 20
-
 [sub_resource type="Theme" id="Theme_dock"]
 default_font = SubResource("Font_hud")
 default_font_size = 15
@@ -214,10 +207,8 @@ light_energy = 1.62
 light_angular_distance = 5.0
 shadow_enabled = true
 shadow_opacity = 0.76
-directional_shadow_mode = 1
-directional_shadow_split_1 = 0.35
-directional_shadow_blend_splits = true
-directional_shadow_max_distance = 180.0
+directional_shadow_mode = 0
+directional_shadow_max_distance = 200.0
 
 [node name="TimeOfDay" type="Node" parent="." node_paths=PackedStringArray("Clock", "Key", "World")]
 script = ExtResource("17_tod")
@@ -253,9 +244,11 @@ Ecology = NodePath("../EcologySimulationSystem")
 script = ExtResource("12_fauna")
 Ecology = NodePath("../EcologySimulationSystem")
 
-[node name="WeatherRenderer" type="Node3D" parent="." node_paths=PackedStringArray("Pipeline")]
+[node name="WeatherRenderer" type="Node3D" parent="." node_paths=PackedStringArray("Pipeline", "Lighting", "Board")]
 script = ExtResource("14_weather")
 Pipeline = NodePath("../SimulationPipeline")
+Lighting = NodePath("../TimeOfDay")
+Board = NodePath("../DioramaRenderer")
 
 [node name="WindStreamRenderer" type="MeshInstance3D" parent="." node_paths=PackedStringArray("Pipeline", "Tools")]
 script = ExtResource("13_wind")
@@ -355,48 +348,6 @@ custom_minimum_size = Vector2(108, 40)
 layout_mode = 2
 focus_mode = 0
 mouse_filter = 0
-
-[node name="GlobalLabel" type="Label" parent="CozyHud/ToolDock/Row"]
-layout_mode = 2
-mouse_filter = 2
-text = "全局气温"
-
-[node name="Temperature" type="PanelContainer" parent="CozyHud/ToolDock/Row"]
-layout_mode = 2
-mouse_filter = 0
-theme_override_styles/panel = SubResource("Style_temperature")
-
-[node name="Controls" type="HBoxContainer" parent="CozyHud/ToolDock/Row/Temperature"]
-layout_mode = 2
-mouse_filter = 0
-theme_override_constants/separation = 0
-
-[node name="Decrease" type="Button" parent="CozyHud/ToolDock/Row/Temperature/Controls"]
-custom_minimum_size = Vector2(40, 40)
-layout_mode = 2
-focus_mode = 0
-mouse_filter = 0
-tooltip_text = "全局降温（-）  降低雪线，扩大高寒草甸"
-theme_override_font_sizes/font_size = 20
-text = "−"
-
-[node name="Reading" type="Label" parent="CozyHud/ToolDock/Row/Temperature/Controls"]
-custom_minimum_size = Vector2(58, 40)
-layout_mode = 2
-mouse_filter = 0
-tooltip_text = "全局基准气温  -8°C 至 34°C，Backspace 重置沙盘和气温"
-text = "18°C"
-horizontal_alignment = 1
-vertical_alignment = 1
-
-[node name="Increase" type="Button" parent="CozyHud/ToolDock/Row/Temperature/Controls"]
-custom_minimum_size = Vector2(40, 40)
-layout_mode = 2
-focus_mode = 0
-mouse_filter = 0
-tooltip_text = "全局升温（=）  抬高雪线，释放融水"
-theme_override_font_sizes/font_size = 20
-text = "+"
 
 [node name="ScenarioHud" type="Control" parent="CozyHud"]
 anchor_right = 1.0

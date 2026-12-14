@@ -17,6 +17,11 @@ public static class LowPolyBiotaMeshFactory
             case "mangrove": model.Mangrove(); break;
             case "sea_buckthorn": model.SeaBuckthorn(); break;
             case "beech": model.Broadleaf(false); break;
+            case "emergent": model.Umbrella(false); break;
+            case "acacia": model.Umbrella(true); break;
+            case "palm": model.Palm(false); break;
+            case "date_palm": model.Palm(true); break;
+            case "saguaro": model.Cactus(); break;
             case "spruce": model.Spruce(); break;
             case "seagull": model.Soar(false); break;
             case "sky_eagle": model.Soar(true); break;
@@ -26,7 +31,7 @@ public static class LowPolyBiotaMeshFactory
             case "meadow_grass":
             case "moss":
             case "kobresia":
-            case "edelweiss": model.GroundCover(); break;
+            case "edelweiss": model.GroundCover(species); break;
             case "saxoul": model.Saxoul(); break;
             case "populus": model.Broadleaf(true); break;
             case "egret": model.Egret(); break;
@@ -42,12 +47,35 @@ public static class LowPolyBiotaMeshFactory
         return model.Build();
     }
 
-    // Local +X is forward. UV carries the neck and alternating leg weights for the animal poses.
-    private sealed class Model(SpeciesDefinition species)
+    internal static Mesh CreateDistantPlant(SpeciesDefinition species, Aabb bounds, bool far = false)
     {
-        private readonly Color _main = species.PrimaryColor.SrgbToLinear();
-        private readonly Color _second = species.SecondaryColor.SrgbToLinear();
-        private readonly Color _accent = species.AccentColor.SrgbToLinear();
+        var model = new Model(species);
+        model.DistantPlant(species, bounds, far);
+        return model.Build();
+    }
+
+    // Decorative submerged meshes, independent of the monitored populations.
+    internal enum ReefKind { Eelgrass, Coral, Turtle }
+
+    internal static Mesh ReefMesh(ReefKind kind)
+    {
+        var model = new Model();
+        switch (kind)
+        {
+            case ReefKind.Eelgrass: model.Eelgrass(); break;
+            case ReefKind.Coral: model.Coral(); break;
+            case ReefKind.Turtle: model.Turtle(); break;
+            default: throw new ArgumentOutOfRangeException(nameof(kind));
+        }
+        return model.Build();
+    }
+
+    // Local +X is forward. UV carries the neck and alternating leg weights for the animal poses.
+    private sealed class Model(SpeciesDefinition? species = null)
+    {
+        private readonly Color _main = species?.PrimaryColor.SrgbToLinear() ?? Colors.White;
+        private readonly Color _second = species?.SecondaryColor.SrgbToLinear() ?? Colors.White;
+        private readonly Color _accent = species?.AccentColor.SrgbToLinear() ?? Colors.White;
         private static readonly Color Ink = new Color("201916").SrgbToLinear();
         private readonly List<Vector3> _points = [];
         private readonly List<Vector3> _normals = [];
@@ -146,6 +174,151 @@ public static class LowPolyBiotaMeshFactory
             }
         }
 
+        // Outer stands need a silhouette and canopy facets at a few pixels
+        // wide. Keep the source mesh's height and footprint in physical units.
+        public void DistantPlant(SpeciesDefinition species, Aabb bounds, bool far = false)
+        {
+            float h = bounds.End.Y;
+            float radius = (bounds.Size.X + bounds.Size.Z) * 0.22f;
+            if (species.InstancesPerCell > 1)
+            {
+                for (int i = 0; i < 3; i++)
+                {
+                    var tip = Radial(2.1f * i);
+                    var side = tip.Cross(Vector3.Up) * radius * 0.58f;
+                    Face(-side, side, tip * radius + Vector3.Up * (h * (1 - 0.14f * i)),
+                        Vector3.Down, i == 0 ? _second : _main);
+                }
+                return;
+            }
+
+            string id = species.ProceduralModelId;
+            bool spire = id == "spruce";
+            bool flat = id is "acacia" or "palm" or "date_palm";
+            float waist = h * (spire ? 0.32f : flat ? 0.85f : id == "emergent" ? 0.74f : 0.64f);
+            if (!far)
+            {
+                if (id == "saguaro")
+                {
+                    Stem(Vector3.Down * 0.06f, Vector3.Up*h, 0.13f, 0.1f, _main, 5);
+                    for (int i = 0; i < 3; i++)
+                    {
+                        var joint = Vector3.Up * (0.35f + 0.17f*i);
+                        var arm = joint + Radial(2.65f*i) * (0.31f+0.04f*i) + Vector3.Up*0.12f;
+                        Stem(joint, arm, 0.09f, 0.078f, _main, 3);
+                        Stem(arm, arm + Vector3.Up*(0.49f-i*0.073f), 0.08f, 0.067f, _main, 3);
+                    }
+                    return;
+                }
+                Stem(Vector3.Down * 0.06f, Vector3.Up * waist, radius * 0.14f, 0.026f, _second, 4);
+                if (id is "palm" or "date_palm")
+                {
+                    for (int j = 0; j < 8; j++)
+                    {
+                        var dir = Radial(j*2.4f);
+                        var arch = dir * (radius * 0.48f) + Vector3.Up * (h * (0.92f+j%3*0.04f));
+                        var side = dir.Cross(Vector3.Up) * (radius * 0.22f);
+                        var bud = Vector3.Up * waist;
+                        var tip = dir * radius + Vector3.Up * (h * (0.64f+j%4*0.08f));
+                        var color = _main.Lerp(_accent, j*0.075f);
+                        foreach (var inside in new[] { Vector3.Zero, Vector3.Up * (h*2) })
+                        {
+                            Face(bud, arch-side, arch+side, inside, color);
+                            Face(tip, arch-side, arch+side, inside, color);
+                        }
+                    }
+                }
+                else if (spire)
+                {
+                    for (int j = 0; j < 3; j++)
+                        Stem(Vector3.Up * (h * (0.17f+j*0.26f)), Vector3.Up * (h * (0.61f+j*0.195f)),
+                            radius * (1-j*0.26f), 0, _main.Lerp(_accent, j*0.16f), 5);
+                }
+                else
+                {
+                    for (int j = 0; j < 3; j++)
+                    {
+                        var center = Vector3.Up * (waist + (j-1)*0.055f*h) + Radial(j*2.1f)*radius*0.44f;
+                        Lobe(center, new(radius*0.69f, h*(flat ? 0.095f : id == "emergent" ? 0.20f : 0.29f), radius*0.68f),
+                            _main.Lerp(_accent, j*0.21f), 4);
+                    }
+                }
+                return;
+            }
+            // At silhouette distance the UV channel carries each crown's
+            // own root offset. Never scale an individual tree sideways.
+            for (int j = 0; j < 3; j++)
+            {
+                var offset = j == 0 ? Vector3.Zero : Radial(j*2.45f) * (0.52f + 0.94f*radius);
+                _weights = new(offset.X, offset.Z);
+                float size = 1 - j * 0.13f;
+                var center = Vector3.Up * (waist*size);
+                if (flat)
+                    Stem(Vector3.Down * 0.05f, center, radius*0.11f, 0, _second, 3);
+                for (int i = 0; i < 4; i++)
+                {
+                    var a = center + radius*size*Radial(i*Mathf.Pi*0.5f);
+                    var b = center + radius*size*Radial((i+1)*Mathf.Pi*0.5f);
+                    Face(a,b,Vector3.Up*(h*size),center,_main.Lerp(_accent, j*0.16f));
+                    Face(a,b,Vector3.Up*(h*size*(flat ? 0.62f : 0.0f)),center,_main.Darkened(0.24f));
+                }
+            }
+        }
+
+        public void Eelgrass()
+        {
+            var dark = new Color("157450").SrgbToLinear();
+            var light = new Color("a2d756").SrgbToLinear();
+            for (int i = 0; i < 15; i++)
+            {
+                var d = Radial(i * 2.4f);
+                var root = d * (0.018f * i) + Vector3.Down * 0.045f;
+                var tip = d * (0.08f + i * 0.012f) + Vector3.Up * (0.61f - i * 0.025f);
+                Blade(root, tip, 0.036f, dark.Lerp(light, (i * 7 % 15) * 0.054f));
+            }
+        }
+
+        public void Coral()
+        {
+            var baseColor = new Color("dc4965").SrgbToLinear();
+            var tips = new Color("ffbd67").SrgbToLinear();
+            for (int i = 0; i < 7; i++)
+            {
+                var d = Radial(i * 2.4f);
+                var fork = d * (0.045f * i) + Vector3.Up * (0.29f - i * 0.018f);
+                Stem(Vector3.Down * 0.05f, fork, 0.065f, 0.035f, baseColor, 4);
+                foreach (int side in new[] { -1, 1 })
+                {
+                    var end = fork + Vector3.Up * (0.2f - 0.012f * i + side * 0.023f)
+                        + d.Rotated(Vector3.Up, side) * 0.16f;
+                    Stem(fork, end, 0.042f, 0.023f, baseColor.Lerp(tips, 0.38f), 4);
+                    Stem(end, end + Vector3.Up * 0.075f, 0.024f, 0.013f, tips, 4);
+                }
+            }
+        }
+
+        public void Turtle()
+        {
+            var skin = new Color("82ae71").SrgbToLinear();
+            var shell = new Color("57482c").SrgbToLinear();
+            var amber = new Color("ca913c").SrgbToLinear();
+            Lobe(Vector3.Zero, new(0.47f, 0.14f, 0.345f), shell, 10);
+            Lobe(Vector3.Down * 0.04f, new(0.46f, 0.08f, 0.35f), new Color("ffdb97").SrgbToLinear(), 10);
+            Lobe(Vector3.Up * 0.117f, new(0.23f, 0.062f, 0.17f), amber);
+            for (int i = 0; i < 8; i++)
+                Lobe(Radial(i * Mathf.Pi / 4) * new Vector3(0.295f, 0, 0.205f) + Vector3.Up * 0.079f,
+                    new(0.135f, 0.043f, 0.102f), amber.Darkened(0.12f * (i % 3)), 6);
+            Lobe(new(0.46f, 0.02f, 0), new(0.18f, 0.102f, 0.12f), skin);
+            foreach (int side in new[] { -1, 1 })
+            {
+                Lobe(new(0.54f, 0.055f, side * 0.084f), Vector3.One * 0.027f, Ink);
+                Lobe(new(-0.34f, -0.045f, side * 0.21f), new(0.17f, 0.039f, 0.096f), skin);
+                _weights = Vector2.Right;
+                Lobe(new(0.205f, -0.042f, side * 0.413f), new(0.12f, 0.044f, 0.305f), skin, 8);
+                _weights = Vector2.Zero;
+            }
+        }
+
         public void Reed()
         {
             for (int i = 0; i < 3; i++)
@@ -179,6 +352,83 @@ public static class LowPolyBiotaMeshFactory
             Lobe(new(0, 1.1f, 0), new(0.41f, 0.27f, 0.4f), _main.Lerp(_accent, 0.65f));
         }
 
+        public void Umbrella(bool dry)
+        {
+            var knee = new Vector3(dry ? -0.17f : 0.07f, dry ? 0.46f : 0.88f, 0.04f);
+            var fork = new Vector3(0.08f, dry ? 0.86f : 1.81f, -0.06f);
+            float girth = dry ? 0.065f : 0.15f;
+            Stem(Vector3.Down * 0.11f, knee, girth, girth * 0.78f, _second, 6);
+            Stem(knee, fork, girth * 0.83f, girth * 0.49f, _second);
+            for (int i = 0; i < 6; i++)
+            {
+                var axis = Radial(i * 2.4f);
+                if (!dry)
+                {
+                    var foot = axis * (0.43f + 0.06f * (i % 3)) - Vector3.Up * 0.08f;
+                    var side = axis.Cross(Vector3.Up) * 0.11f;
+                    var center = foot * 0.4f + knee * 0.25f;
+                    Face(side, foot, knee, center, _second);
+                    Face(-side, foot, knee, center, _second.Darkened(0.19f));
+                }
+                var elbow = knee.Lerp(fork, 0.78f) + axis * (0.30f + 0.05f * (i % 2));
+                var crown = fork + axis * (0.64f + 0.12f * (i % 2))
+                    + Vector3.Up * (dry ? 0.42f + 0.026f * i : 0.22f + 0.11f * i);
+                Stem(knee.Lerp(fork, 0.42f), elbow, girth * 0.61f, girth * 0.39f, _second, 4);
+                Stem(elbow, crown, girth * 0.42f, 0.02f, _second, 4);
+                Lobe(crown, dry ? new(0.56f, 0.135f, 0.52f) : new(0.68f, 0.37f, 0.6f),
+                    _main.Lerp(_accent, i * 0.085f), 6, 0.085f * (i % 3 - 1));
+            }
+            Lobe(fork + Vector3.Up * (dry ? 0.57f : 0.87f),
+                dry ? new(0.72f, 0.15f, 0.7f) : new(0.89f, 0.48f, 0.79f), _main.Lerp(_accent, 0.33f));
+        }
+
+        public void Palm(bool date)
+        {
+            var knee = new Vector3(0.2f, 0.81f, 0);
+            var bud = new Vector3(0.24f, date ? 1.47f : 1.97f, 0.06f);
+            Stem(Vector3.Down * 0.08f, knee, 0.1f, 0.062f, _second, 6);
+            Stem(knee, bud, 0.065f, 0.082f, _second, 6);
+            for (int i = 0; i < 11; i++)
+            {
+                var d = Radial(i * 2.4f);
+                var side = d.Cross(Vector3.Up);
+                var arch = bud + d * 0.39f + Vector3.Up * (0.13f + 0.043f * i);
+                var end = bud + d * (0.96f - i * 0.024f) + Vector3.Up * (0.105f * i - 0.41f);
+                var color = _main.Lerp(_accent, i * 0.067f);
+                Blade(bud, arch-bud, 0.075f, color);
+                Blade(arch, end-arch, 0.065f, color);
+                for (int j = 0; j < 4; j++)
+                {
+                    var rib = arch.Lerp(end, j * 0.22f);
+                    for (int sign = -1; sign <= 1; sign += 2)
+                        Blade(rib, (0.19f*d + 0.18f*side*sign - Vector3.Up*0.13f) * (1-j*0.12f),
+                            0.048f, color.Darkened(j * 0.055f));
+                }
+                if (date && i % 3 == 0)
+                    Lobe(bud + d * 0.13f - Vector3.Up * 0.1f, new(0.068f,0.14f,0.065f),
+                        _second.Lerp(_accent, 0.4f), 4);
+            }
+        }
+
+        public void Cactus()
+        {
+            void Column(Vector3 root, float length, float width)
+            {
+                var tip = root + Vector3.Up * length;
+                Stem(root, tip, width, width * 0.93f, _main, 8);
+                Lobe(tip, Vector3.One * width, _main, 7);
+            }
+            Column(Vector3.Down * 0.09f, 1.55f, 0.13f);
+            for (int i = 0; i < 3; i++)
+            {
+                var joint = Vector3.Up * (0.35f + i * 0.17f);
+                var elbow = joint + Radial(2.65f*i) * (0.31f+0.04f*i) + Vector3.Up * 0.12f;
+                Stem(joint, elbow, 0.09f, 0.085f, _main, 6);
+                Column(elbow - Vector3.Up * 0.04f, 0.49f - i*0.073f, 0.082f);
+            }
+            Lobe(new(0.04f, 1.59f, 0), new(0.07f,0.049f,0.06f), _accent, 5);
+        }
+
         public void Broadleaf(bool poplar)
         {
             float bend = poplar ? 0.16f : 0.052f;
@@ -189,11 +439,11 @@ public static class LowPolyBiotaMeshFactory
             {
                 var dir = Radial(i * 2.4f);
                 var fork = elbow + dir * 0.24f + Vector3.Up * (0.21f + i * 0.08f);
-                var top = dir * (poplar ? 0.30f : 0.23f) + Vector3.Up * (0.95f + i * 0.095f);
+                var top = dir * (poplar ? 0.30f : 0.39f) + Vector3.Up * (0.95f + i * 0.095f);
                 Stem(elbow, fork, 0.052f, 0.039f, _second);
                 Stem(fork, top, 0.042f, 0.021f, _second);
-                var color = _main.Lerp(_accent, poplar ? (i == 1 || i == 3 ? 0.9f : 0.04f) : i * 0.115f);
-                Lobe(top, poplar ? new(0.26f, 0.32f, 0.26f) : new(0.34f, 0.36f, 0.32f), color);
+                var color = _main.Lerp(_accent, poplar ? (i == 1 || i == 3 ? 0.9f : 0.04f) : i == 1 ? 0.8f : i * 0.078f);
+                Lobe(top, poplar ? new(0.26f, 0.32f, 0.26f) : new(0.39f, 0.38f, 0.36f), color);
             }
             Lobe(new(bend, 1.41f, 0), new(0.35f, 0.38f, 0.36f), _main.Lightened(0.08f), 8);
         }
@@ -201,15 +451,24 @@ public static class LowPolyBiotaMeshFactory
         public void Spruce()
         {
             Stem(new(0, -0.08f, 0), new(0, 1.63f, 0), 0.085f, 0.026f, _second);
-            for (int i = 0; i < 4; i++)
+            for (int i = 0; i < 6; i++)
             {
-                float y = 0.34f + i * 0.318f;
-                Stem(new(0, y, 0), new(0, y + 0.83f - i * 0.077f, 0), 0.51f - i * 0.085f,
-                    0, _main.Lerp(_accent, i * 0.24f), 9);
+                float y = 0.29f + i * 0.32f;
+                float radius = 0.52f - i * 0.068f;
+                var top = Vector3.Up * (y + 0.82f - i * 0.035f);
+                var hub = Vector3.Up * (y + 0.11f);
+                Vector3 Skirt(int j) => Radial(i + j * Mathf.Tau / 12) * radius * (1 - j%2 * 0.33f)
+                    + Vector3.Up * (y + j%2 * 0.13f);
+                for (int j = 0; j < 12; j++)
+                {
+                    var green = _main.Lerp(_accent, i * 0.115f + j%2 * 0.11f);
+                    Face(Skirt(j), Skirt(j+1), top, hub, green);
+                    Face(Skirt(j), Skirt(j+1), Vector3.Up*y, hub, _main.Darkened(0.24f));
+                }
             }
         }
 
-        public void GroundCover()
+        public void GroundCover(SpeciesDefinition species)
         {
             bool cushion = species.ProceduralModelId is "kobresia" or "moss";
             bool daisy = species.ProceduralModelId == "edelweiss";
@@ -225,11 +484,12 @@ public static class LowPolyBiotaMeshFactory
                 {
                     var dir = Radial(i * 1.79f + j * 2.4f);
                     float f = (i * 7 + j * 3) % 11 / 10f;
-                    float height = cushion ? 0.034f + 0.046f * f : daisy ? 0.05f : 0.07f + 0.09f * f;
+                    float height = cushion ? 0.034f + 0.046f * f : daisy ? 0.05f :
+                        dry ? 0.13f + 0.28f * f : 0.07f + 0.09f * f;
                     float span = (cushion ? 0.081f : 0.128f) * (1 - 0.65f * f);
                     var color = daisy ? _second : _second.Lerp(_main, f);
                     if (dry && j == 3) color = _accent;
-                    Blade(root, dir * span + Vector3.Up * height, daisy ? 0.021f : dry ? 0.008f : 0.012f, color);
+                    Blade(root, dir * span + Vector3.Up * height, daisy ? 0.021f : dry ? 0.015f : 0.012f, color);
                 }
             }
             if (cushion || dry) return;

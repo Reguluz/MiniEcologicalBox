@@ -12,8 +12,6 @@ public partial class TimeOfDayPhase : IdentifiableResource
     [Export] public Color Horizon { get; set; }
     [Export] public Color KeyColor { get; set; }
     [Export] public float Energy { get; set; }
-    [Export] public float Elevation { get; set; }
-    [Export] public float Azimuth { get; set; }
     [Export] public float Softness { get; set; } = 2;
     [Export] public Color Skylight { get; set; }
     [Export] public float Fill { get; set; }
@@ -25,8 +23,7 @@ public partial class TimeOfDayPhase : IdentifiableResource
     {
         static bool Valid(Color c) => c.R is >= 0 and <= 1 && c.G is >= 0 and <= 1 && c.B is >= 0 and <= 1;
         if (!base.Validate(out error)) return false;
-        if (Hour is not (>= 0 and < 24) || Elevation is not (> 0 and <= 90) ||
-            !float.IsFinite(Azimuth) || Energy is not (> 0 and <= 8) || Softness is not (>= 0 and <= 10) ||
+        if (Hour is not (>= 0 and < 24) || Energy is not (> 0 and <= 8) || Softness is not (>= 0 and <= 10) ||
             Fill is not (> 0 and <= 3) || Moonlight is not (>= 0 and <= 1) ||
             !Valid(Zenith) || !Valid(Horizon) || !Valid(KeyColor) ||
             !Valid(Skylight) || !Valid(Bounce) || !Valid(Mist))

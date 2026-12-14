@@ -1,7 +1,22 @@
-[gd_resource type="Resource" script_class="SpeciesDefinition" load_steps=3 format=3]
+[gd_resource type="Resource" script_class="SpeciesDefinition" load_steps=4 format=3]
 
 [ext_resource type="Script" path="res://Scripts/Data/SpeciesDefinition.cs" id="1_species"]
 [ext_resource type="ArrayMesh" path="res://Resources/Biota/flora/saxoul.res" id="2_mesh"]
+
+[sub_resource type="Resource" id="saguaro"]
+script = ExtResource("1_species")
+Id = "visual:saguaro"
+DisplayName = "saguaro"
+ProceduralModelId = "saguaro"
+TemperatureRangeC = Vector4(16, 22, 38, 44)
+MoistureRange = Vector4(0, 0, 0.21, 0.32)
+WaterDepthRangeM = Vector4(-0.05, 0, 0.04, 0.16)
+Stocking = 0.115
+BaseScale = 0.96
+PrimaryColor = Color(0.17, 0.53, 0.37, 1)
+SecondaryColor = Color(0.42, 0.28, 0.18, 1)
+AccentColor = Color(0.98, 0.33, 0.13, 1)
+SwayAmplitude = 0.009
 
 [resource]
 script = ExtResource("1_species")
@@ -22,3 +37,5 @@ SecondaryColor = Color(0.5137, 0.3843, 0.302, 1)
 AccentColor = Color(0.7216, 0.7804, 0.4, 1)
 BaseScale = 1.0
 SwayAmplitude = 0.034
+CompanionForms = Array[ExtResource("1_species")]([SubResource("saguaro")])
+Stocking = 0.47

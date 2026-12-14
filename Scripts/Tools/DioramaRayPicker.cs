@@ -7,13 +7,13 @@ namespace InModifiedYear.Tools;
 public static class DioramaRayPicker
 {
     public static bool TryPick(Camera3D camera, Vector2 screenPos, DioramaConfig config,
-        SimulationSnapshot? snapshot, bool includeWaterSurface, out Vector3 hitLocalPos, out Vector2 hitUv)
+        SimulationSnapshot? snapshot, bool includeWaterSurface, out Vector3 hitLocalPos, out Vector2 hitUv, float? displayHeightScale = null, float domain = SimulationPipeline.BasinMeters)
     {
         hitLocalPos = default;
         hitUv = default;
         Vector3 origin = camera.ProjectRayOrigin(screenPos);
         Vector3 ray = camera.ProjectRayNormal(screenPos);
-        float size = config.WorldSize, half = size * 0.5f, scale = config.HeightScale;
+        float size = config.WorldSize, half = size * 0.5f, scale = displayHeightScale ?? config.HeightScale;
         float floor = -config.BaseThickness;
         // Bilinear interpolation cannot exceed the highest sample. Allow extra
         // headroom for water, which is stored separately from MaxElevation.
@@ -40,7 +40,10 @@ public static class DioramaRayPicker
                 Vector3 p = origin + ray * t;
                 snapshot.SampleWorld(p.X, p.Z, size, out float ground, out _, out float depth,
                     out _, out _, out _, out _, out _);
-                return p.Y - Mathf.Max(floor + 0.25f, ground * scale) - (includeWaterSurface ? depth * scale : 0);
+                float extent = SimulationPipeline.BasinMeters / domain;
+                float radius2 = (p.X*p.X + p.Z*p.Z) / (size*size);
+                float local = scale * Mathf.Pow(Mathf.Min(1, extent*extent + 3*radius2), 0.28f);
+                return p.Y - Mathf.Max(floor + 0.25f, ground * local) - (includeWaterSurface ? depth * local : 0);
             }
 
             // Entering below the surface hits the cutaway wall, which cannot be painted.

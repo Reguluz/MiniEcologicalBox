@@ -42,7 +42,12 @@ public partial class SpeciesDefinition : IdentifiableResource
     [Export] public float SwimDraft { get; set; } // World units below the surface, zero for mid-water.
     [Export] public float MinElevationMeters { get; set; } = -100;
 
+    // Optional visual companions share the host biomass. Never register
+    // them as populations or include them in food, goals or monitoring.
     [ExportGroup("Appearance")]
+    [Export] public SpeciesDefinition[] CompanionForms { get; set; } = [];
+    [Export(PropertyHint.Range, "0,1")] public float Stocking { get; set; } = 1;
+    [Export] public Vector4 DisplayTemperatureC { get; set; } = new(-100, -100, 100, 100);
     [Export] public Color PrimaryColor { get; set; } = Colors.White;
     [Export] public Color SecondaryColor { get; set; } = Colors.White;
     [Export] public Color AccentColor { get; set; } = Colors.White;
@@ -74,6 +79,8 @@ public partial class SpeciesDefinition : IdentifiableResource
         else if (InvalidId(LocomotionId) || !FlightHeight.IsFinite() || FlightHeight.X < 0
                  || FlightHeight.Y < FlightHeight.X || !Nonnegative(SwimDraft) || !float.IsFinite(MinElevationMeters))
             error = "Invalid locomotion, elevation, flight height or swim draft.";
+        else if (CompanionForms == null || !ValidRange(DisplayTemperatureC) || !(Stocking >= 0 && Stocking <= 1))
+            error = "Invalid display temperature or stocking.";
         else if (!Positive(BaseScale) || !Nonnegative(SwayAmplitude) || !Finite(PrimaryColor)
                  || !Finite(SecondaryColor) || !Finite(AccentColor))
             error = "Invalid model scale, movement amplitude or palette.";

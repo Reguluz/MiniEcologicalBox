@@ -14,7 +14,10 @@ public partial class FaunaRoamController : Node3D
     {
         public readonly MeshInstance3D Node = node;
         public Vector2 Point, Destination;
-        public float Size, Wait, Travel, TripDistance, WalkBlend, Phase = phase;
+        public float Size, Wait, TripDistance, WalkBlend;
+        public double Seconds = phase;
+        public float Phase => (float)Seconds;
+        public float Travel;
         public float Orbit, Radius;
         public bool Leaving;
     }
@@ -29,6 +32,7 @@ public partial class FaunaRoamController : Node3D
     private readonly Dictionary<string, Group> _groups = new();
     private readonly Random _random = new(674);
     private DioramaConfig _config = null!;
+    private float Miniature => SimulationPipeline.BasinMeters / Ecology!.Pipeline!.DomainMeters;
     private static readonly StringName FootLift = "foot_lift";
     private static readonly StringName Pose = "pose";
 
@@ -61,10 +65,27 @@ public partial class FaunaRoamController : Node3D
             _groups[id] = new Group(mesh, material);
         }
         Ecology.EcologyUpdated += Reconcile;
+        pipeline.DomainChanged += Project;
+    }
+
+    private void Project(float previous)
+    {
+        float ratio = previous / Ecology!.Pipeline!.DomainMeters;
+        foreach (var group in _groups.Values)
+        foreach (var a in group.Pool)
+        {
+            a.Point *= ratio;
+            a.Destination *= ratio;
+            a.Radius *= ratio;
+            a.TripDistance *= ratio;
+            a.Node.Scale *= ratio;
+            a.Node.Position *= new Vector3(ratio, 1, ratio);
+        }
     }
 
     public override void _ExitTree()
     {
+        if (Ecology?.Pipeline != null) Ecology.Pipeline.DomainChanged -= Project;
         if (Ecology != null) Ecology.EcologyUpdated -= Reconcile;
     }
 
@@ -75,8 +96,9 @@ public partial class FaunaRoamController : Node3D
     {
         snapshot.SampleWorld(point.X, point.Y, _config.WorldSize, out float h, out _, out float depth,
             out float slope, out _, out _, out _, out _);
-        ground = Math.Max(-_config.BaseThickness + 0.25f, h * _config.HeightScale);
-        if (d.LocomotionId is "fly" or "swim") ground += depth * _config.HeightScale;
+        ground = Math.Max(-_config.BaseThickness + 0.25f, h * Ecology!.Pipeline!.DisplayHeightScale);
+        if (d.LocomotionId is "fly" or "swim") ground += depth * Ecology!.Pipeline!.DisplayHeightScale;
+        if (Math.Max(Math.Abs(point.X), Math.Abs(point.Y)) > _config.WorldSize/2) return false;
         if (d.LocomotionId == "fly") return true;
         return (!d.UseWaterDepth || EcologySimulationSystem.Trap(depth, d.WaterDepthRangeM) > 0)
             && (!d.UseSlope || EcologySimulationSystem.Trap(slope, d.SlopeRangeDeg) > 0);
@@ -108,7 +130,8 @@ public partial class FaunaRoamController : Node3D
                 if (!a.Leaving) remaining--;
             }
 
-            for (int i = 0; remaining > 0 && i < habitat.Species.MaxAgentCount; i++)
+            int limit = Ecology.AgentLimit(habitat.Species);
+            for (int i = 0; remaining > 0 && i < limit; i++)
             {
                 if (i == group.Pool.Count)
                 {
@@ -153,7 +176,7 @@ public partial class FaunaRoamController : Node3D
                 if (habitat.Species.LocomotionId == "fly")
                 {
                     a.Orbit = a.Phase % Mathf.Tau;
-                    a.Radius = Math.Min(_config.WorldSize * 0.32f, 1.8f + _random.NextSingle() * 2.3f);
+                    a.Radius = Math.Min(_config.WorldSize * 0.32f, Miniature * (1.8f + _random.NextSingle() * 2.3f));
                     float edge = Math.Max(0, _config.WorldSize * 0.5f - a.Radius - 0.45f);
                     a.Destination = a.Point.Clamp(-Vector2.One * edge, Vector2.One * edge);
                     a.Point = a.Destination + Vector2.FromAngle(a.Orbit) * a.Radius;
@@ -218,6 +241,7 @@ public partial class FaunaRoamController : Node3D
     public override void _Process(double delta)
     {
         if (Ecology?.Pipeline?.LatestSnapshot is not { } s) return;
+        float miniature = Miniature;
         float dt = Math.Min(0.1f, (float)delta * Ecology.Pipeline.Clock!.SpeedMultiplier);
         foreach (var (id, group) in _groups)
         {
@@ -233,19 +257,20 @@ public partial class FaunaRoamController : Node3D
                     continue;
                 }
 
-                a.Phase += dt;
+                // All pose rates are multiples of 0.01 rad/s.
+                a.Seconds = (a.Seconds + dt) % (100 * Math.Tau);
                 if (d.LocomotionId == "fly")
                 {
                     bool eagle = d.ProceduralModelId == "sky_eagle";
-                    float turn = (eagle ? 1.65f : 2.05f) / a.Radius;
-                    a.Orbit += dt * turn;
+                    float turn = Math.Min(2.5f, miniature * (eagle ? 1.65f : 2.05f) / a.Radius);
+                    a.Orbit = (a.Orbit + dt * turn) % Mathf.Tau;
                     a.Point = a.Destination + Vector2.FromAngle(a.Orbit) * a.Radius;
                     a.Node.Rotation = Vector3.Up * (-a.Orbit - Mathf.Pi * 0.5f);
                     Passable(d, s, a.Point, out float surface);
                     float lift = 0.5f + 0.5f * MathF.Sin(a.Phase * (eagle ? 0.73f : 1.15f));
-                    float height = Mathf.Lerp(d.FlightHeight.X, d.FlightHeight.Y, lift);
+                    float height = miniature * Mathf.Lerp(d.FlightHeight.X, d.FlightHeight.Y, lift);
                     a.Node.Position = new(a.Point.X, surface + height, a.Point.Y);
-                    a.Node.Scale = Vector3.One * (d.BaseScale * Math.Max(0.001f, a.Size));
+                    a.Node.Scale = Vector3.One * (d.BaseScale * miniature * Math.Max(0.001f, a.Size));
                     float flap = MathF.Sin(a.Phase * (eagle ? 5.8f : 9.8f)) * (0.18f + 0.46f * lift);
                     float bank = 0.29f + 0.14f * turn + 0.12f * MathF.Sin(a.Orbit * 2);
                     a.Node.SetInstanceShaderParameter(Pose, new Vector4(surface, flap, bank, height));
@@ -263,10 +288,10 @@ public partial class FaunaRoamController : Node3D
                 bool moving = !a.Leaving && direction.LengthSquared() > 0;
                 if (moving)
                 {
-                    var next = a.Point.MoveToward(a.Destination, speed * dt);
+                    var next = a.Point.MoveToward(a.Destination, speed * miniature * dt);
                     if (Passable(d, s, next, out _))
                     {
-                        a.Travel += a.Point.DistanceTo(next);
+                        a.Travel = (a.Travel + a.Point.DistanceTo(next) / miniature) % Mathf.Tau;
                         a.Point = next;
                         a.Node.Rotation = Vector3.Up * Mathf.LerpAngle(a.Node.Rotation.Y, -direction.Angle(), 1 - MathF.Exp(-dt * 7));
                     }
@@ -287,14 +312,14 @@ public partial class FaunaRoamController : Node3D
                 if (d.ProceduralModelId == "blue_sheep")
                 {
                     // A short move still starts and ends on the ground.
-                    float span = Math.Min(0.55f, a.TripDistance);
+                    float span = Math.Min(0.55f * miniature, a.TripDistance);
                     float remaining = a.Point.DistanceTo(a.Destination);
                     bounce *= 0.2f;
                     if (moving && remaining < span)
-                        bounce = Math.Max(bounce, MathF.Sin(remaining / span * Mathf.Pi) * (span / 0.55f));
+                        bounce = Math.Max(bounce, MathF.Sin(remaining / span * Mathf.Pi) * (span / (0.55f * miniature)));
                 }
-                a.Node.Position = new(a.Point.X, ground + d.SwayAmplitude * bounce, a.Point.Y);
-                a.Node.Scale = Vector3.One * (d.BaseScale * Math.Max(0.001f, a.Size));
+                a.Node.Position = new(a.Point.X, ground + miniature * d.SwayAmplitude * bounce, a.Point.Y);
+                a.Node.Scale = Vector3.One * (d.BaseScale * miniature * Math.Max(0.001f, a.Size));
                 if (d.LocomotionId == "swim")
                 {
                     s.SampleWorld(a.Point.X, a.Point.Y, _config.WorldSize, out _, out _, out float depth,
@@ -302,8 +327,8 @@ public partial class FaunaRoamController : Node3D
                     float wave = a.Phase * 4 + a.Travel * 5;
                     // Mirror the shader's clearance on a draining tidal flat.
                     float draft = d.SwimDraft > 0
-                        ? Math.Min(depth * _config.HeightScale * 0.94f, d.SwimDraft + 0.018f * MathF.Sin(a.Phase * 3))
-                        : depth * _config.HeightScale * 0.48f + group.Mesh.GetAabb().Size.Y * a.Node.Scale.Y * 0.5f;
+                        ? Math.Min(depth * Ecology!.Pipeline!.DisplayHeightScale * 0.94f, miniature * (d.SwimDraft + 0.018f * MathF.Sin(a.Phase * 3)))
+                        : depth * Ecology!.Pipeline!.DisplayHeightScale * 0.48f + group.Mesh.GetAabb().Size.Y * a.Node.Scale.Y * 0.5f;
                     a.Node.Position = new(a.Point.X, ground - draft, a.Point.Y);
                     a.Node.SetInstanceShaderParameter(Pose, new Vector4(ground, wave, 0.22f * MathF.Sin(wave), draft));
                 }

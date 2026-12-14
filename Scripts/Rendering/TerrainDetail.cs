@@ -85,28 +85,26 @@ internal static class TerrainDetail
                 float.Lerp(_noise[At(u, v + span)], _noise[At(u + span, v + span)], a), b);
         }
 
-        private (float Edge, float Radius, float Grade) Cells(float x, float y, int nx, int ny)
+        private (float Radius, float Grade) Cells(float x, float y)
         {
-            x *= nx / (float)Size;
-            y *= ny / (float)Size;
+            const int count = 16; // Half-metre tuft and soil spacing.
+            x *= count / (float)Size;
+            y *= count / (float)Size;
             int ix = (int)MathF.Floor(x), iy = (int)MathF.Floor(y);
-            float first = 10, second = 10, grade = 0;
+            float first = 10, grade = 0;
             for (int j = iy - 1; j <= iy + 1; j++)
                 for (int i = ix - 1; i <= ix + 1; i++)
                 {
-                    int k = At(i & (nx - 1), j & (ny - 1));
+                    int k = At(i & (count - 1), j & (count - 1));
                     float dx = x - i - .5f + .84f * _noise[k], dy = y - j - .5f + .84f * _noise[k + 128];
                     float d = dx * dx + dy * dy;
                     if (d < first)
                     {
-                        second = first;
                         first = d;
                         grade = _noise[k + 256];
                     }
-                    else second = Math.Min(second, d);
                 }
-            float radius = MathF.Sqrt(first);
-            return (MathF.Sqrt(second) - radius, radius, grade);
+            return (MathF.Sqrt(first), grade);
         }
 
         public void Sculpt()
@@ -125,36 +123,40 @@ internal static class TerrainDetail
                     {
                         case Surface.Sand:
                             float wave = turn * (2 * x + 12 * v) + 4 * broad;
-                            h += (.15f + .10f * fold) * (MathF.Sin(wave) - .31f * MathF.Sin(2 * wave)) + .035f * grit;
+                            h += (.085f + .13f * fold) * (MathF.Sin(wave) - .31f * MathF.Sin(2 * wave))
+                               + .082f * grit + .07f * chip;
                             break;
                         case Surface.Snow:
                             float drift = turn * (y * 7 - x) + 4 * broad + 1.8f * fold;
                             float lip = .5f + .5f * MathF.Sin(drift + .74f * MathF.Sin(drift));
-                            h += .30f * (lip - .5f) + .15f * Bevel((lip - .76f) * 5) * (.6f + fold)
-                               + .04f * MathF.Sin(3 * drift + 1.2f * chip) + .023f * grit;
+                            h += (.14f + .18f * fold) * (lip - .5f) + .09f * Bevel((lip - .76f) * 5) * (.6f + fold)
+                               + .08f * fold + .035f * grit;
                             break;
                         case Surface.Rock:
-                            var plate = Cells(u, v, 4, 8);
-                            float strata = turn * (24 * v + 6 * x) + 2 * broad + 2.8f * plate.Grade;
-                            h += .31f * plate.Grade - .35f * (1 - Bevel(plate.Edge * 6)) + .075f
-                               + .065f * MathF.Sin(strata) - .085f * Bevel((MathF.Sin(2 * strata) - .68f) * 3)
-                               + .036f * grit;
+                            // Three inclined beds per 8 m. Broken seams follow
+                            // the depositional grain, never closed Voronoi outlines.
+                            float bed = turn * (3 * v + x) + 1.2f * fold;
+                            float lamina = 5 * bed + .75f * chip;
+                            float joint = MathF.Abs(MathF.Sin(turn * (u - y) + 2 * broad + .65f * chip));
+                            float vein = 1 - Bevel(8 * joint);
+                            float step = MathF.Sin(bed + .65f * MathF.Sin(bed));
+                            h += .17f * step + .14f * fold + .11f * chip
+                               + .046f * MathF.Sin(lamina) + .024f * MathF.Sin(lamina * 3)
+                               - .18f * vein * Bevel(.6f + 2 * fold) + .063f * grit;
                             break;
                         case Surface.Scree:
-                            var block = Cells(x + 3 * chip + grit, y + 5 * chip + grit, 16, 16);
-                            var shard = Cells(u, v, 32, 32);
-                            float face = Bevel(block.Edge * 3.2f) * (.53f + .27f * block.Grade - .22f * block.Radius);
-                            h += Math.Max(face, .26f * Bevel(shard.Edge * 3) * (.85f + shard.Grade)) - .22f + .05f * grit;
+                            // A friable base with separate embedded stones added in Scatter.
+                            h += .15f * fold + .16f * chip + .14f * grit - .08f;
                             break;
                         case Surface.Turf:
-                            var tuft = Cells(u, v, 16, 16);
+                            var tuft = Cells(u, v);
                             h += .28f * (.38f - tuft.Radius) + .10f * tuft.Grade + .10f * grit - .085f;
                             break;
                         default:
-                            var clod = Cells(u, v, 32, 32);
+                            var clod = Cells(u, v);
                             h += .22f * (.4f - clod.Radius) + .10f * clod.Grade + .15f * fold + .14f * grit;
                             if (surface == Surface.Mud)
-                                h = Math.Max(.38f, h + .12f * MathF.Sin(turn * 10 * v) - .065f);
+                                h = Math.Max(.38f, h + .12f * fold + .08f * chip - .045f);
                             break;
                     }
                     _height[At(x, y)] = h;
@@ -167,9 +169,9 @@ internal static class TerrainDetail
         {
             int count = surface switch
             {
-                Surface.Turf => 1130,
+                Surface.Turf => 840,
                 Surface.Loam => 278,
-                Surface.Scree => 870,
+                Surface.Scree => 685,
                 Surface.Mud => 90,
                 Surface.Sand => 65,
                 _ => 0
@@ -187,10 +189,11 @@ internal static class TerrainDetail
                 {
                     float a = angle + (b - 2) * .38f + Rand() * .25f;
                     float c = MathF.Cos(a), s = MathF.Sin(a);
-                    float length = grass ? 10 + Rand() * 17 : twig ? 16 + Rand() * 27 : 2 + Rand() * 6;
+                    // 64 texels per metre. Stones use half-lengths, blades start at the root.
+                    float length = grass ? 13 + Rand() * 19 : twig ? 16 + Rand() * 19 : 4.8f + Rand() * 9.6f;
                     float width = grass ? 1.6f + 1.55f * Rand() : twig ? 1.55f : length * (.43f + .48f * Rand());
-                    float rise = grass ? .11f + .16f * Rand() : twig ? .14f : .24f + .12f * Rand();
-                    float top = grass ? Math.Min(.53f, baseHeight) : .47f + .11f * Rand();
+                    float rise = grass ? .10f + .13f * Rand() : twig ? .14f : .13f + .16f * Rand();
+                    float top = grass ? Math.Min(.53f, baseHeight) : .40f + .12f * Rand();
                     // Inverse mapping leaves no holes in oblique blades.
                     float bend = grass ? (b - 2) * 1.7f : twig ? 1.25f : 0;
                     float pad = width + MathF.Abs(bend);
@@ -204,6 +207,8 @@ internal static class TerrainDetail
                             float offset = bend * (twig ? MathF.Sin(t * 6) : t * t);
                             float r = (j * c - i * s - offset) / width;
                             float profile = twig ? 1 - r * r : 1 - r * r - t * t;
+                            if (surface == Surface.Scree)
+                                profile -= .22f * MathF.Abs(r + .6f * t) + .08f * Noise(x+i, y+j, 4);
                             if (profile <= 0) continue;
                             int k = At(x + i, y + j);
                             float h = top + rise * MathF.Sqrt(profile) + (grass ? .12f * t : 0);
@@ -240,23 +245,29 @@ internal static class TerrainDetail
                 {
                     int k = At(x, y);
                     float h = _height[k];
-                    float cavity = Saturate(1.7f * (Neighbors(x, y, 3) - h) + .85f * (Neighbors(x, y, 11) - h));
+                    float cavity = Saturate(1.25f * (Neighbors(x, y, 2) - h) + 1.12f * (Neighbors(x, y, 6) - h)
+                        + .72f * (Neighbors(x, y, 17) - h));
                     float dx = _height[At(x - 1, y)] - _height[At(x + 1, y)];
                     float dy = _height[At(x, y - 1)] - _height[At(x, y + 1)];
+                    dx += .46f * (_height[At(x - 3, y)] - _height[At(x + 3, y)])
+                        + .16f * (_height[At(x - 8, y)] - _height[At(x + 8, y)]);
+                    dy += .46f * (_height[At(x, y - 3)] - _height[At(x, y + 3)])
+                        + .16f * (_height[At(x, y - 8)] - _height[At(x, y + 8)]);
                     shape[4 * k] = Pack(.5f + .5f * finish.Relief * dx);
                     shape[4 * k + 1] = Pack(.5f + .5f * finish.Relief * dy);
                     shape[4 * k + 2] = Pack(h);
                     shape[4 * k + 3] = Pack(1 - .75f * cavity);
 
-                    float tone = Saturate(h + .095f * _noise[k] - .17f * cavity);
+                    float mineral = Noise(x + 95, y, 8) + .48f * _noise[k];
+                    float tone = Saturate(.5f + 1.19f * (h - .5f) + .14f * mineral - .22f * cavity);
                     var rgb = tone < .5f ? Rgb.Lerp(finish.Low, finish.Mid, 2 * tone)
                                          : Rgb.Lerp(finish.Mid, finish.High, 2 * tone - 1);
                     if (_inlay[k] < 0) rgb *= new Rgb(.53f, .42f, .32f);
-                    if (_inlay[k] > 0) rgb = Rgb.Lerp(rgb, new Rgb(.43f, .375f, .30f), .67f * _inlay[k]);
+                    if (_inlay[k] > 0) rgb = Rgb.Lerp(rgb, new Rgb(.41f + .23f * mineral, .37f + .16f * mineral, .325f + .09f * mineral), .58f * _inlay[k]);
                     color[4 * k] = Pack(rgb.X);
                     color[4 * k + 1] = Pack(rgb.Y);
                     color[4 * k + 2] = Pack(rgb.Z);
-                    color[4 * k + 3] = Pack(finish.Roughness + .13f * cavity + .1f * _noise[k]
+                    color[4 * k + 3] = Pack(finish.Roughness + .22f * cavity + .18f * mineral
                         + (surface == Surface.Mud ? .9f : -.16f) * (h - .5f));
                 }
         }

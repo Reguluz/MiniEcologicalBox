@@ -2,12 +2,38 @@
 
 [ext_resource type="Script" path="res://Scripts/Data/ScenarioDefinition.cs" id="1"]
 
+[ext_resource type="Script" path="res://Scripts/Data/TutorialStep.cs" id="2_step"]
+
+[sub_resource type="Resource" id="step0"]
+script = ExtResource("2_step")
+ToolId = "core:terrace"
+Instruction = "在中坡按住，修出梯田"
+Explanation = "梯田减缓地表径流，让更多水渗入土壤。"
+StartUv = Vector2(0.5, 0.5)
+EndUv = Vector2(0.5, 0.5)
+RadiusUv = 0.06
+Seconds = 1
+Reverse = false
+
+[sub_resource type="Resource" id="step1"]
+script = ExtResource("2_step")
+ToolId = "core:prevailing_wind"
+Instruction = "从东侧海面向西拖到中坡"
+Explanation = "湿润海风沿山坡抬升，冷却后形成降雨。"
+StartUv = Vector2(0.93, 0.5)
+EndUv = Vector2(0.5, 0.5)
+RadiusUv = 0.07
+Seconds = 0
+Reverse = false
+
 [resource]
 script = ExtResource("1")
 Id = "core:hillside"
 DisplayName = "坡地涵水"
 TerrainPresetCode = 6
-BaseTemperatureC = 28
+LatitudeDegrees = 37
+CurrentDirection = Vector2(-1, 0)
+CurrentStrength = 0.5
 BasePrecipitation = 9e-05
 WindDirection = Vector2(1, 0)
 WindSpeed = 1.1
@@ -16,4 +42,4 @@ TargetClimateId = "core:oceanic"
 FocusUv = Rect2(0.38, 0.36, 0.24, 0.28)
 RequiredStabilitySeconds = 10
 RecommendedToolIds = PackedStringArray("core:terrace", "core:prevailing_wind")
-Lessons = PackedStringArray("T 在中坡按住 1 秒，修梯田拦水保土", "C 从海面拖向中坡，迎风抬升降雨", "− 降到 18°C，缓和坡地蒸发")
+Tutorial = [SubResource("step0"), SubResource("step1")]

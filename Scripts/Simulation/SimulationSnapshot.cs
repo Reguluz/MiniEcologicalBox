@@ -26,16 +26,19 @@ public sealed class SimulationSnapshot
     public float MinElevation { get; } = float.PositiveInfinity;
     public float MaxElevation { get; } = float.NegativeInfinity;
     public float MeanTemperatureC { get; }
+    // Wind, relief, water current and weather/geothermal contributions in °C.
+    public Vector4[] ThermalOffsets { get; }
     public int WetCellCount { get; }
     public int SnowCellCount { get; }
 
     public SimulationSnapshot(long tickIndex, double simTime, int resolution,
-        ReadOnlySpan<byte> summaryPhysA, ReadOnlySpan<byte> summaryPhysB, ReadOnlySpan<byte> weather = default)
+        ReadOnlySpan<byte> summaryPhysA, ReadOnlySpan<byte> summaryPhysB, ReadOnlySpan<byte> weather = default,
+        ReadOnlySpan<byte> offsets = default)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(resolution);
         int count = checked(resolution * resolution);
         if (summaryPhysA.Length != checked(count * 4 * sizeof(float)) || summaryPhysB.Length != summaryPhysA.Length ||
-            (!weather.IsEmpty && weather.Length != summaryPhysA.Length))
+            (!weather.IsEmpty && weather.Length != summaryPhysA.Length) || (!offsets.IsEmpty && offsets.Length != summaryPhysA.Length))
             throw new ArgumentException("Expected complete RGBA32F summary textures.");
 
         TickIndex = tickIndex;
@@ -52,6 +55,7 @@ public sealed class SimulationSnapshot
         RainRate = new float[count];
         SnowRate = new float[count];
         FogDensity = new float[count];
+        ThermalOffsets = offsets.IsEmpty ? new Vector4[count] : MemoryMarshal.Cast<byte, Vector4>(offsets).ToArray();
         var conditions = MemoryMarshal.Cast<byte, float>(weather);
 
         var a = MemoryMarshal.Cast<byte, float>(summaryPhysA);

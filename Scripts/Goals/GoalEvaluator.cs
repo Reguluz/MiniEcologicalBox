@@ -16,6 +16,8 @@ public partial class GoalEvaluator : Node
     public ScenarioDefinition? Scenario { get; private set; }
     public ModRegistry<GoalConditionDefinition> Conditions { get; } = new();
     public IReadOnlyDictionary<string, int> Counts => _counts;
+    private readonly Dictionary<string, float> _means = new();
+    public IReadOnlyDictionary<string, float> Means => _means;
     public float StabilityElapsedSeconds { get; private set; }
     public float Progress { get; private set; }
     public bool Completed { get; private set; }
@@ -60,6 +62,7 @@ public partial class GoalEvaluator : Node
         Scenario = scenario;
         Conditions.Clear();
         _counts.Clear();
+        _means.Clear();
         Target = _climates.GetOrDefault(scenario.TargetClimateId);
         Coverage = RegionCells = 0;
         CurrentClimateName = "观测中";
@@ -125,6 +128,8 @@ public partial class GoalEvaluator : Node
         int ruleCount = Target!.Conditions.Length;
         Span<int> counts = ruleCount <= 64 ? stackalloc int[ruleCount] : new int[ruleCount];
         counts.Clear();
+        Span<float> sums = ruleCount <= 64 ? stackalloc float[ruleCount] : new float[ruleCount];
+        sums.Clear();
         foreach (var profile in _climates.All)
         {
             int joint = 0;
@@ -134,6 +139,8 @@ public partial class GoalEvaluator : Node
                 bool match = true;
                 for (int j = 0; j < profile.Conditions.Length; j++)
                 {
+                    if (profile == Target && Metrics.TryGetValue(profile.Conditions[j].MetricTypeId, out var read))
+                        sums[j] += read(s, i);
                     if (!Matches(profile.Conditions[j], s, i)) match = false;
                     else if (profile == Target) counts[j]++;
                 }
@@ -146,7 +153,11 @@ public partial class GoalEvaluator : Node
             CurrentClimateId = profile.Id;
             CurrentClimateName = profile.DisplayName;
         }
-        for (int j = 0; j < counts.Length; j++) UpdateCount(Target.Conditions[j], counts[j]);
+        for (int j = 0; j < counts.Length; j++)
+        {
+            _means[Target.Conditions[j].Id] = sums[j] / area;
+            UpdateCount(Target.Conditions[j], counts[j]);
+        }
         Progress = Math.Min(1, Coverage / Target.RequiredCoverage);
         return CurrentClimateId == Target.Id;
     }
@@ -160,7 +171,7 @@ public partial class GoalEvaluator : Node
 
     private void Evaluate(long _)
     {
-        if (Scenario is not { IsCreative: false } scenario) return;
+        if (Scenario is not { HasGoals: true } scenario) return;
         if (_ecology.Pipeline?.LatestSnapshot is not { } snapshot)
         {
             Begin(scenario);

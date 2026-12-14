@@ -7,7 +7,6 @@ namespace InModifiedYear.Data;
 public partial class SimulationParameters : IdentifiableResource
 {
     [ExportGroup("Climate")]
-    [Export] public float BaseTemperatureC { get; set; } = 18.0f;
     [Export] public float LapseRatePerMeter { get; set; } = 0.65f;
     [Export] public Vector2 WindDirection { get; set; } = new(-1.0f, 0.22f);
     [Export] public float WindSpeed { get; set; } = 1.25f;
@@ -21,7 +20,7 @@ public partial class SimulationParameters : IdentifiableResource
     [Export] public float AlpineRunoffRate { get; set; } = 0.00045f;
     [Export] public float FoehnWarmingC { get; set; } = 7;
 
-    // Climate reference points: mean ?C, simulated precipitation mm/s,
+    // Climate reference points: mean °C, simulated precipitation mm/s,
     // and soil saturation. Names and profiles are editable by a scenario.
     [Export] public Godot.Collections.Dictionary<string, Vector3> ClimateProfiles { get; set; } = new();
 
@@ -70,7 +69,7 @@ public partial class SimulationParameters : IdentifiableResource
             error = "PipeArea must be finite and positive.";
         else if (!float.IsFinite(Gravity) || Gravity <= 0)
             error = "Gravity must be finite and positive.";
-        else if (!WindDirection.IsFinite() || !float.IsFinite(BaseTemperatureC) || !Nonnegative(LapseRatePerMeter) ||
+        else if (!WindDirection.IsFinite() || !Nonnegative(LapseRatePerMeter) ||
                  !Nonnegative(WindSpeed) || !Nonnegative(OrographicRainCoeff) || !Nonnegative(BasePrecipitation) ||
                  !Nonnegative(SnowMeltCoeff) || !Nonnegative(AlpineFrostRate) || !Nonnegative(AlpineRunoffRate)
                  || !Nonnegative(FoehnWarmingC) || !float.IsFinite(SnowFreezeTempC))

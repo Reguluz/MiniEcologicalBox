@@ -10,7 +10,7 @@ public partial class WindStreamRenderer : MeshInstance3D
     [Export] public DioramaToolController? Tools { get; set; }
 
     private ShaderMaterial? _material;
-    private Vector2 _offset;
+    private double _u, _v;
     private float _focus;
 
     public override void _Ready()
@@ -49,7 +49,7 @@ public partial class WindStreamRenderer : MeshInstance3D
         _material = new ShaderMaterial { Shader = GD.Load<Shader>("res://Shaders/Spatial/wind_stream.gdshader") };
         _material.SetShaderParameter("state_geo_tex", Pipeline.GeoTexture);
         _material.SetShaderParameter("state_water_tex", Pipeline.WaterTexture);
-        _material.SetShaderParameter("height_scale", config.HeightScale);
+        Pipeline.BindSurface(_material);
         _material.SetShaderParameter("base_thickness", config.BaseThickness);
         _material.SetShaderParameter("world_size", size);
         MaterialOverride = _material;
@@ -63,9 +63,10 @@ public partial class WindStreamRenderer : MeshInstance3D
         float dt = (float)delta;
         _focus = Mathf.MoveToward(_focus, active ? Tools!.IsPainting ? 1 : 0.72f : 0, dt * 4);
         var dir = p.GetNormalizedWindDirection();
-        _offset += dir * (dt * p.WindSpeed * (0.85f + 1.25f * _focus) / Pipeline.Config!.WorldSize);
-        _offset = _offset.PosMod(1);
-        _material.SetShaderParameter("offset_uv", _offset);
+        double step = delta * p.WindSpeed * (0.85 + 1.25 * _focus) / Pipeline.Config!.WorldSize;
+        _u = (_u + dir.X * step) % 1;
+        _v = (_v + dir.Y * step) % 1;
+        _material.SetShaderParameter("offset_uv", new Vector2((float)_u, (float)_v).PosMod(1));
         _material.SetShaderParameter("direction", dir);
         _material.SetShaderParameter("intensity", _focus);
         _material.SetShaderParameter("strength", Mathf.Clamp(p.WindSpeed / 2, 0, 1));

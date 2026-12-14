@@ -36,7 +36,7 @@ public partial class DioramaCameraController : Node3D
     private float _targetYaw;
     private float _targetPitchDeg;
     private float _targetDistance;
-    private float _yaw;
+    private float _yaw, _baseFov;
 
     public override void _Ready()
     {
@@ -45,6 +45,7 @@ public partial class DioramaCameraController : Node3D
         if (_camera.GetParent() == null)
             AddChild(_camera);
         _camera.Current = true;
+        _baseFov = _camera.Fov;
 
         ResetView();
         Position = _targetPosition;
@@ -90,7 +91,12 @@ public partial class DioramaCameraController : Node3D
         // Frame the near corner of the tray at the overview distance. Recenter for close inspection.
         float overview = Mathf.SmoothStep(MinDistance, InitialDistance, Distance);
         float offset = 0.3f * InitialDistance * Mathf.Min(1, InitialDistance / Distance);
-        _camera.VOffset = -offset * Mathf.Sin(2 * pitch) * overview;
+        // At a steep overview angle the far rim would disappear behind
+        // the chapter bar. Keep zoomed inspection at the authored lens.
+        float overhead = Mathf.SmoothStep(39, 72, PitchDeg) * overview;
+        _camera.Fov = Mathf.Min(120, _baseFov + 12 * overhead);
+        _camera.VOffset = -offset * Mathf.Sin(2 * pitch) * overview
+            * (1 - 0.23f * Mathf.SmoothStep(37, 53, PitchDeg) * overview);
     }
 
     private void Pan(Vector2 movement)
