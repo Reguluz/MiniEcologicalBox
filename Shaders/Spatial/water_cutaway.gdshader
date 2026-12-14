@@ -8,7 +8,7 @@ global uniform vec4 light_phase;
 #include "field_sampling.gdshaderinc"
 #include "toy_light.gdshaderinc"
 
-uniform sampler2D current_tex : filter_nearest, repeat_disable;
+uniform sampler2D current_tex : filter_linear, repeat_disable;
 uniform sampler2D state_climate_tex : filter_linear, repeat_disable;
 uniform sampler2D state_water_tex : filter_linear, repeat_disable;
 uniform sampler2D state_env_tex : filter_linear, repeat_disable;
@@ -228,14 +228,19 @@ void fragment() {
     // transmitted bed, polished cross section and coverage unchanged.
     if (top) {
         vec3 flow = texture(current_tex, UV).rgb;
-        vec2 axis = flow.xy;
+        vec2 axis = flow.xy / max(length(flow.xy),0.001);
         float lane = dot(v_xz, vec2(-axis.y, axis.x)) * 0.28;
-        float along = dot(v_xz, axis) * 0.17 - shore_phase.w + sin(floor(lane) * 43.0);
+        // Break the regular rows without stepping the vector field. Each
+        // streak stays inside its lane and wraps at the same phase as before.
+        float track = floor(lane);
+        float seed = corner_noise(ivec2(int(track),17));
+        float center = 0.2 + 0.6*corner_noise(ivec2(int(track),31));
+        float along = dot(v_xz, axis) * mix(0.098,0.184,seed) - shore_phase.w + seed;
         float tail = fract(along);
-        float glint = smoothstep(0.60, 0.95, tail) * (1.0 - smoothstep(0.95, 1.0, tail))
-                    * (1.0 - smoothstep(0.01, 0.055, abs(fract(lane) - 0.5)));
+        float glint = smoothstep(0.74, 0.94, tail) * (1.0 - smoothstep(0.94, 1.0, tail))
+                    * (1.0 - smoothstep(0.004, 0.044, abs(fract(lane) - center)));
         vec3 hue = mix(vec3(0.08,0.66,1.0), vec3(1.0,0.43,0.095), step(0.0,flow.z));
-        EMISSION += hue * glint * abs(flow.z) * (1.0-foam) * (1.0-brush) * smoothstep(0.08,0.35,depth);
+        EMISSION += hue * (0.65*glint) * abs(flow.z) * (1.0-foam) * (1.0-brush) * smoothstep(0.08,0.35,depth);
     }
     ALPHA = edge_fade;
     ROUGHNESS = mix(0.16,0.56,foam);

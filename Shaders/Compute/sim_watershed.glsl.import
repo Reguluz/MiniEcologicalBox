@@ -1,0 +1,14 @@
+[remap]
+
+importer="glsl"
+type="RDShaderFile"
+uid="uid://b86x8mfgc8h3c"
+path="res://.godot/imported/sim_watershed.glsl-3e13f45738e0d92d63db8e88773fb3a2.res"
+
+[deps]
+
+source_file="res://Shaders/Compute/sim_watershed.glsl"
+dest_files=["res://.godot/imported/sim_watershed.glsl-3e13f45738e0d92d63db8e88773fb3a2.res"]
+
+[params]
+

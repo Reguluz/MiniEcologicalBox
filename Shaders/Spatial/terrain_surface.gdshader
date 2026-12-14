@@ -114,6 +114,25 @@ SamplePair terrain_layers(Lattice grid, float coverage[7]) {
 uniform sampler2D niche_highlight_tex : filter_linear, repeat_disable;
 uniform bool niche_active = false;
 
+// Compact gradient kernels on a triangular lattice. Both the value and
+// slope vanish at the support radius, including across triangle edges.
+float sand_kernel(ivec2 cell, vec2 d) {
+    float r = max(0.5 - dot(d,d), 0.0);
+    float a = TAU * corner_noise(cell);
+    r *= r;
+    return r*r*dot(d,vec2(cos(a),sin(a)));
+}
+
+float sand_noise(vec2 p) {
+    vec2 cell = floor(p + dot(p,vec2(0.366025404)));
+    vec2 d = p - cell + dot(cell,vec2(0.211324865));
+    ivec2 step_dir = d.x > d.y ? ivec2(1,0) : ivec2(0,1);
+    ivec2 i = ivec2(cell);
+    float n = sand_kernel(i,d) + sand_kernel(i+step_dir,d-vec2(step_dir)+0.211324865)
+            + sand_kernel(i+ivec2(1),d-0.577350269);
+    return 48.0*n*(1.0-smoothstep(0.28,0.89,length(fwidth(p))));
+}
+
 void vertex() {
     VERTEX.y = surface_y(UV);
     v_world_pos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
@@ -136,7 +155,14 @@ void fragment() {
     // Rotate the metric noise bands independently of both simulation grids.
     // Warp only the cover lookup, leaving terrain, water and roots registered.
     vec2 q = mat2(vec2(0.8,0.6), vec2(-0.6,0.8)) * meters;
-    float patch = smooth_grain(q * 0.23);
+    // In water a single square value-noise field used to control gravel,
+    // tint AND slope classification. Its 4.35 m cells survived refraction.
+    float submerged = smoothstep(0.0,0.32,water.r);
+    vec2 bar = vec2(sand_noise(q*0.031+4.7),sand_noise(meters*0.043-8.2));
+    vec2 bed_uv = meters + 4.2*bar;
+    float shoal = sand_noise(bed_uv*vec2(0.049,0.088));
+    float wash = sand_noise((q+bar.yx*1.6)*0.176);
+    float patch = mix(smooth_grain(q * 0.23),0.5+0.29*wash+0.21*shoal,submerged);
     float broad_patch = smooth_grain(q * 0.037 + 0.52 * patch);
     float fleck = smooth_grain(meters * 0.87);
     float organic = 0.54 * patch + 0.30 * broad_patch + 0.16 * fleck - 0.5;
@@ -194,10 +220,18 @@ void fragment() {
     float dry = earth * (1.0 - mud);
     float coverage[7] = {dry*(1.0-loam), dry*loam, soil*turf, earth*mud,
                          loose*scree, (1.0-snow)*rock, snow};
-    // Distribute submerged gravel through the same metric material stack.
-    float stones = smoothstep(0.04,0.36,water.r) * smoothstep(0.25,0.74,patch) * 0.72;
-    for (int i = 0; i < 7; i++) coverage[i] *= 1.0 - stones;
-    coverage[4] += stones;
+    // Fine sand settles in hollows. Exposed flanks retain gravel. Keep
+    // these weights independent of the coarse land cover and colour masks.
+    float scour = smoothstep(4.0,31.0,incline);
+    float stones = 0.13 + 0.28*scour + 0.23*smoothstep(-0.55,0.61,bar.x-0.44*shoal);
+    float silt = (0.15+0.22*smoothstep(0.26,1.55,sediment))*(1.0-scour);
+    float sand = 1.0-stones-silt;
+    float exposed_bed = smoothstep(24.0,49.0,incline);
+    for (int i = 0; i < 7; i++) coverage[i] *= 1.0 - submerged;
+    coverage[0] += submerged*sand*(1.0-exposed_bed);
+    coverage[1] += submerged*silt;
+    coverage[4] += submerged*stones;
+    coverage[5] += submerged*sand*exposed_bed;
 
     // One eight-metre tile at every domain size. The vertical coordinate
     // includes the tray's display relief, keeping grains round on a cliff.
@@ -255,7 +289,9 @@ void fragment() {
     palette = mix(palette,lightness*frost,cold*0.91);
     tint = mix(tint,palette,exposed);
     // Refracted sun patterns on the bed, attenuated in deep water.
-    float web = abs(sin(2.7*p.x+sin(p.y*2.3+light_phase.x))+sin(3.1*p.y+0.8*sin(p.x+light_phase.y)));
+    vec2 caustic = p + 0.64*bar + vec2(0.42,-0.34)*wash;
+    float web = abs(sin(2.7*caustic.x+sin(caustic.y*2.3+light_phase.x))
+                  + sin(3.1*caustic.y+0.8*sin(caustic.x+light_phase.y)));
     tint *= 1.0 + 0.36*(1.0-aa_ramp(0.0,0.18,web))*smoothstep(0.1,1.0,water.r)
                   * exp(-water.r*0.24)*(1.0-smoothstep(0.55,1.95,footprint));
     tint *= 1.0 + 0.18 * coverage[5] * organic;
