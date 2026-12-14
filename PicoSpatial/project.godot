@@ -8,6 +8,10 @@ run/main_scene="res://Generated/Diorama.scn"
 config/features=PackedStringArray("4.7", "Forward Plus")
 run/max_fps=60
 
+[audio]
+
+buses/default_bus_layout="res://Generated/default_bus_layout.tres"
+
 [display]
 
 window/size/viewport_width=1200
@@ -20,5 +24,5 @@ enabled=PackedStringArray("res://addons/pico_spatial/plugin.cfg")
 [rendering]
 
 renderer/rendering_method="forward_plus"
-renderer/rendering_method.mobile="gl_compatibility"
+renderer/rendering_method.mobile="mobile"
 anti_aliasing/quality/msaa_3d=2

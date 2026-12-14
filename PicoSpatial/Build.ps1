@@ -61,9 +61,19 @@ try {
             throw 'Species bake did not finish.'
         }
     }
+    # This is a standalone Godot project, so res:// cannot resolve the PC
+    # project's audio bank. Import from the same sources with no second copy in Git.
+    $generated = Join-Path $PSScriptRoot 'Generated'
+    $audio = New-Item -ItemType Directory -Path "$generated\Audio" -Force
+    Copy-Item -LiteralPath "$project\default_bus_layout.tres" -Destination $generated
+    Copy-Item -LiteralPath "$project\Resources\Audio\foley.cfg" -Destination $audio.FullName
+    Get-ChildItem -LiteralPath "$project\Resources\Audio" -Filter '*.wav' -File | Copy-Item -Destination $audio.FullName
     & "$PSScriptRoot\tools\DrawLabels.ps1"
     $cli = @('--headless', '--path', '.')
-    Invoke-SpatialGodot 'compose' $PSScriptRoot ($cli + @('--script', 'res://tools/Compose.gd'))
+    $compute = @('--display-driver', 'windows', '--rendering-driver', 'vulkan', '--rendering-method', 'mobile',
+        '--disable-render-loop', '--audio-driver', 'Dummy')
+    Invoke-SpatialGodot 'watershed' $PSScriptRoot ($compute + @('--path', '.', '--script', 'res://tools/BakeWatershed.gd'))
+    Invoke-SpatialGodot 'compose' $PSScriptRoot ($compute + @('--path', '.', '--script', 'res://tools/Compose.gd'))
     Invoke-SpatialGodot 'import' $PSScriptRoot ($cli + @('--editor', '--import'))
     Invoke-SpatialGodot 'export' $PSScriptRoot ($cli + @('--export-pack', 'PICO Spatial Runtime', $pack, '--', '--pico-main-scene', 'res://Generated/Runtime.tscn'))
     & .\native\gradlew.bat -p native :app:testDebugUnitTest :app:assembleDebug --console=plain "-PspatialSceneDir=$scene" "-PspatialRuntimePack=$pack"
@@ -94,7 +104,7 @@ try {
     }
     finally { $archive.Dispose() }
     $env:APPDATA = (New-Item -ItemType Directory -Path "$build\test-profile" -Force).FullName
-    Invoke-SpatialGodot 'test' $logs @('--headless', '--main-pack', "$logs\spatial_runtime.pck", '--script', "$PSScriptRoot\tools\TestRuntime.gd", '--max-fps', '120', '--quit-after', '7200', '--', "$logs\scene.json", "$logs\initial.glb")
+    Invoke-SpatialGodot 'test' $logs ($compute + @('--main-pack', "$logs\spatial_runtime.pck", '--script', "$PSScriptRoot\tools\TestRuntime.gd", '--max-fps', '120', '--quit-after', '7200', '--', "$logs\scene.json", "$logs\initial.glb"))
     $env:APPDATA = $oldAppData
     if (!(Select-String -LiteralPath "$logs\test.log" -Pattern 'PICO_RUNTIME_PASS' -Quiet)) {
         throw 'Runtime test did not finish.'

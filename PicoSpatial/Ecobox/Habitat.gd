@@ -17,6 +17,7 @@ var _normals := PackedVector3Array()
 var _colors := PackedColorArray()
 var _indices := PackedInt32Array()
 var _occupied := {}
+var _species := {}
 var _shadow := PackedFloat32Array()
 var _grid: int
 var _land
@@ -40,8 +41,9 @@ static func bird_mesh(eagle: bool) -> ArrayMesh:
 	return mesh
 
 
-static func populate(land, terrain: Array, seed_value: int, meters: int, age: int) -> Array:
+static func populate(land, terrain: Array, seed_value: int, meters: int, age: int, species: Dictionary) -> Array:
 	var habitat = new()
+	habitat._species = species
 	return habitat._build(land, terrain, seed_value, meters, clampi(age, 0, 2))
 
 
@@ -142,6 +144,9 @@ func _place(key: String, uv: Vector2, y: float, size: float, turn: Basis, tint :
 		for i in colors.size():
 			colors[i] = (colors[i] * tint).clamp()
 	_colors.append_array(colors)
+	if not _species.has(key):
+		_species[key] = PackedVector3Array()
+	_species[key].append(pose.origin)
 	return true
 
 

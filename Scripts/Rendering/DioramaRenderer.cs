@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using Godot;
 using InModifiedYear.Data;
 using InModifiedYear.Ecology;
@@ -27,6 +28,25 @@ public partial class DioramaRenderer : Node3D
     private MeshInstance3D? _tray;
     private ShaderMaterial? _terrain, _contour, _water;
     private ShaderMaterial? _reef;
+    private readonly List<(MeshInstance3D Node, Mesh Full, Mesh Overview)> _fields = [];
+    private readonly List<MultiMeshInstance3D> _reefNodes = [];
+    private bool _overview;
+
+    private void SelectGeometry()
+    {
+        if (_fields.Count == 0 || Pipeline == null) return;
+        var camera = GetViewport().GetCamera3D();
+        float distance = camera?.Position.Length() ?? 62;
+        bool overview = Pipeline.DomainMeters >= 1000 && distance > (_overview ? 48 : 55);
+        if (overview != _overview)
+        {
+            // Swap top, water and skirt together to preserve shared edge vertices.
+            _overview = overview;
+            foreach (var field in _fields) field.Node.Mesh = overview ? field.Overview : field.Full;
+        }
+        foreach (var reef in _reefNodes)
+            reef.Visible = Pipeline.DomainMeters * distance < 125000;
+    }
 
     private MeshInstance3D? _guide;
     private ShaderMaterial? _guideMaterial;
@@ -219,13 +239,15 @@ public partial class DioramaRenderer : Node3D
         StrataShader ??= GD.Load<Shader>("res://Shaders/Spatial/strata_cutaway.gdshader");
         WaterShader ??= GD.Load<Shader>("res://Shaders/Spatial/water_cutaway.gdshader");
 
-        ShaderMaterial Field(string name, ArrayMesh mesh, Shader shader, bool water = false)
+        ShaderMaterial Field(string name, System.Func<int, ArrayMesh> build, Shader shader, bool water = false)
         {
             var material = new ShaderMaterial { Shader = shader };
             material.SetShaderParameter("state_geo_tex", Pipeline.GeoTexture);
             Pipeline.BindSurface(material);
             material.SetShaderParameter("base_thickness", thickness);
-            var instance = new MeshInstance3D { Name = name, Mesh = mesh, MaterialOverride = material };
+            var full = build(n);
+            var instance = new MeshInstance3D { Name = name, Mesh = full, MaterialOverride = material };
+            _fields.Add((instance, full, build((n+1)/2)));
             if (water)
             {
                 instance.SortingOffset = 0.1f;
@@ -235,7 +257,7 @@ public partial class DioramaRenderer : Node3D
             return material;
         }
 
-        _terrain = Field("TerrainSurface", DioramaMeshBuilder.BuildTerrainSurfaceMesh(n, size), TerrainShader);
+        _terrain = Field("TerrainSurface", resolution => DioramaMeshBuilder.BuildTerrainSurfaceMesh(resolution, size), TerrainShader);
         _terrain.SetShaderParameter("state_water_tex", Pipeline.WaterTexture);
         _terrain.SetShaderParameter("state_env_tex", Pipeline.EnvTexture);
         _terrain.SetShaderParameter("state_climate_tex", Pipeline.ClimateTexture);
@@ -273,8 +295,8 @@ public partial class DioramaRenderer : Node3D
         _contour.SetShaderParameter("state_water_tex", Pipeline.WaterTexture);
         Pipeline.BindSurface(_contour);
         _contour.SetShaderParameter("base_thickness", thickness);
-        Field("StrataSkirt", DioramaMeshBuilder.BuildStrataSkirtMesh(n, size, thickness), StrataShader);
-        var water = _water = Field("WaterVolume", DioramaMeshBuilder.BuildWaterVolumeMesh(n, size), WaterShader, true);
+        Field("StrataSkirt", resolution => DioramaMeshBuilder.BuildStrataSkirtMesh(resolution, size, thickness), StrataShader);
+        var water = _water = Field("WaterVolume", resolution => DioramaMeshBuilder.BuildWaterVolumeMesh(resolution, size), WaterShader, true);
         water.SetShaderParameter("state_water_tex", Pipeline.WaterTexture);
         water.SetShaderParameter("current_tex", Pipeline.CurrentTexture);
         water.SetShaderParameter("state_env_tex", Pipeline.EnvTexture);
@@ -320,13 +342,23 @@ public partial class DioramaRenderer : Node3D
             mesh.SetInstanceTransform(i, Transform3D.Identity);
             mesh.SetInstanceCustomData(i, new Color(p.X, p.Y, random.NextSingle(), (int)kind));
         }
-        AddChild(new MultiMeshInstance3D { Name = kind.ToString(), Multimesh = mesh, MaterialOverride = _reef });
+        var node = new MultiMeshInstance3D { Name = kind.ToString(), Multimesh = mesh, MaterialOverride = _reef,
+            CastShadow = GeometryInstance3D.ShadowCastingSetting.Off };
+        AddChild(node);
+        _reefNodes.Add(node);
     }
+
+    private double _reefSeconds;
 
     public override void _Process(double delta)
     {
+        SelectGeometry();
         if (_reef != null && Pipeline?.Clock is { } clock)
-            _reef.SetShaderParameter("sim_time", (float)clock.TotalSimTime);
+        {
+            _reefSeconds += delta * clock.SpeedMultiplier;
+            float Angle(double rate) => (float)((_reefSeconds * rate) % System.Math.Tau);
+            _reef.SetShaderParameter("reef_phase", new Vector3(Angle(.01), Angle(2.7), Angle(1.3)));
+        }
     }
 
     public override void _ExitTree()

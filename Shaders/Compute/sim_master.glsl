@@ -62,8 +62,6 @@ float ranges(vec2 m, uint seed) {
     return mix(h, mix(4.0 + 23.0*spine + 10.0*rough, -7.0, smoothstep(-0.22,0.48,bay)), inlet);
 }
 
-// A continuous drainage network at stand, grove and watershed scales.
-// Apply the same spectrum on both sides of every atlas boundary.
 float foothills(vec2 m, uint seed) {
     vec2 p = m / 185.0;
     p += 0.64 * (vec2(noise2d(p*1.4,seed+37u),noise2d(p*1.4,seed+43u))-0.5);
@@ -78,48 +76,83 @@ float foothills(vec2 m, uint seed) {
     return h;
 }
 
-// One continuous landmark on the regional watershed. Distances are in
-// metres, independent of the solver window, atlas levels and UI scale.
-float landmark(vec2 q, uint seed, float region, float detail) {
-    float distance_m = length(q);
-    if (distance_m >= 410.0) return region;
-    vec2 warp = vec2(noise2d(q/49.0,seed+101u),noise2d(q/57.0,seed+102u))-0.5;
-    vec2 p = q + 23.0*warp + 4.0*vec2(sin(q.y/11.0),cos(q.x/13.0));
-    float r = length(p);
-    float ridge = 1.0-abs(2.0*noise2d(p/32.0,seed+103u)-1.0);
-    float grit = noise2d(p/11.0,seed+104u)-0.5;
-    float fold = 1.6*detail + 3.8*(ridge*ridge-0.32) + 2.1*grit;
-    float stream = p.y - 18.0*sin(p.x/39.0) - 6.0*sin(p.x/16.0);
+// Random worlds only. The datum cuts a tilted platform, drowned trough,
+// volcanic chain or group of uplifts. All distances are absolute metres.
+// Keep the same strata and wavelengths right through the solver boundaries.
+float strata(vec2 p, uint seed) {
+    return noise2d(p + vec2(6.39, 1.74), seed) - 0.5;
+}
+
+float geology(vec2 m, uint seed) {
+    float angle = 6.2831853 * lattice(ivec2(7),seed);
+    vec2 q = mat2(cos(angle),sin(angle),-sin(angle),cos(angle))*m;
+    float strike = lattice(ivec2(3,8),seed);
+    float age = lattice(ivec2(4,2),seed);
+    float stretch = mix(0.68,1.45,strike);
+    int province = int(uint(params.ScenarioParams.y) % 8u);
+
+    // The outcrop grades into a broader formation. Change spectral
+    // amplitudes continuously in metre space, independent of zoom or tile.
+    vec2 bend = vec2(strata(q/154.0,seed+1u),strata(q/195.0,seed+2u));
+    vec2 p = q + 51.0*bend;
+    float local = 1.0/(1.0+dot(p,p)/(415.0*415.0));
+    vec2 shear = vec2(strata(q/470.0,seed+31u),strata(q/530.0,seed+32u));
+    p += 265.0*(1.0-local)*shear;
+    float continental = strata(p/1300.0,seed+3u) - strata(vec2(0),seed+3u);
+    float shelf = strata(p/395.0,seed+4u) - strata(vec2(0),seed+4u);
+    float coast = 38.0*continental + 21.0*shelf;
+    float upland = mix(strata(p/vec2(542.0,351.0*stretch),seed+21u),
+                       strata(p/vec2(143.0,98.0*stretch),seed+5u),local);
+    float axis = (p.y + 88.0*strata(p/333.0,seed+6u)
+                      + 64.0*strata(vec2(p.x/89.0,0.0),seed+24u))*mix(0.38,1.0,local);
     float h;
-    int shape = int(uint(params.ScenarioParams.y)%6u);
-    if (shape == 0) {
-        float a = length((p-vec2(36,68))*vec2(0.8,1.1));
-        float b = length((p+vec2(52,62))*vec2(0.92,1.0));
-        float peak = max(47.0-0.61*a,39.0-0.50*b);
-        h = mix(-4.0+0.18*fold, 7.0+max(0.0,peak)+fold, smoothstep(5.0,33.0,abs(stream)));
-    } else if (shape == 1) {
-        float spur = sin(p.y/10.0 + 0.8*sin(p.x/32.0) + 0.006*p.x);
-        h = 5.0 - 0.112*p.x + 12.5*spur + 1.3*fold;
-        h -= 20.0*(1.0-smoothstep(4.0,23.0,abs(stream+34.0)));
-    } else if (shape == 2) {
-        float bench = (19.0 - 0.18*p.x + 0.84*fold + 3.0*sin(p.y/24.0))/7.0;
-        float step_h = 7.0*(floor(bench)+smoothstep(0.28,0.76,fract(bench)));
-        h = step_h + 0.32*fold - 6.0 - 10.0*(1.0-smoothstep(3.0,16.0,abs(stream)));
-    } else if (shape == 3) {
-        float shelf = abs(r-84.0+6.0*sin(p.x/17.0));
-        h = -8.0 + 19.0*(1.0-smoothstep(4.0,35.0,shelf)) + 0.92*fold;
-        h -= 14.0*smoothstep(0.1,0.8,p.x/90.0)*(1.0-smoothstep(4.0,24.0,abs(stream)));
-    } else if (shape == 4) {
-        float rim = 1.0-smoothstep(3.0,58.0,abs(r-68.0));
-        h = mix(-9.0,3.5,smoothstep(28.0,70.0,r)) + rim*(29.0+7.0*sin(p.y/14.0)) + fold;
+    if (province == 0) {
+        // A flooded valley crossing two uneven mountain shoulders.
+        float bank = 1.0-exp(-axis*axis/(4225.0*stretch*stretch));
+        h = -5.5 + 0.52*coast - 8.0*tanh(q.x/230.0) + bank*(31.0+38.0*upland);
+    } else if (province == 1) {
+        // A secondary fracture offsets part of the main fault block.
+        float slip = tanh((p.y+70.0*upland+65.0*(age-0.5))/32.0);
+        h = 5.0 + coast + 23.0*tanh((p.x+41.0*slip+32.0*upland)/54.0)
+          + 18.0*upland - 9.0*slip;
+    } else if (province == 2) {
+        // Separate uplift centres, with saddles between their catchments.
+        h = 0.86*coast + 27.0*upland - 4.0;
+        for (int i=0;i<4;i++) {
+            vec2 location = vec2(lattice(ivec2(i,11),seed),lattice(ivec2(i,12),seed));
+            vec2 d = (p-208.0*(location-0.5))/vec2(39.0+30.0*age,54.0*stretch);
+            h += (22.0+21.0*lattice(ivec2(i,13),seed))*exp(-dot(d,d));
+        }
+    } else if (province == 3) {
+        // Shoals separated by narrow, drowned straits.
+        float shoals = mix(strata(p/vec2(317.0,395.0),seed+22u),
+                           strata(p/vec2(76.0,105.0),seed+7u),local);
+        h = -4.5 + 0.58*coast + 34.0*shoals + 17.0*upland;
+    } else if (province == 4) {
+        // An asymmetric vent with a subsided interior and a breached rim.
+        float r = length((p+vec2(22,-15))*vec2(1.0,0.84+0.33*strike));
+        h = -7.0 + coast + 22.0*upland + (53.0+0.20*p.x)*exp(-r*r/8440.0)
+            - 58.0*exp(-r*r/1490.0);
+    } else if (province == 5) {
+        float spur = exp(-axis*axis/(3000.0*stretch) - p.x*p.x/79000.0);
+        h = -3.0 + coast + 18.0*upland - 19.0*tanh(p.x/98.0) + spur*(25.0+16.0*upland);
+    } else if (province == 6) {
+        // Resistant cap above a soft coastal plain.
+        float table = upland - 0.38*tanh(p.y/105.0) + 0.018*coast;
+        h = 0.32*coast + 12.0*table + 27.0*smoothstep(-0.09,0.23,table);
     } else {
-        float fan = smoothstep(-90.0,115.0,p.x);
-        float branch = min(abs(stream),min(abs(stream-88.0*fan),abs(stream+68.0*fan)));
-        h = 8.0 - 0.091*p.x + 0.82*fold - 16.0*(1.0-smoothstep(3.0,16.0,branch));
-        h += 6.0*fan*ridge;
+        float blocks = mix(strata(p/vec2(642.0,202.0*stretch),seed+23u),
+                           strata(p/vec2(231.0,56.0*stretch),seed+9u),local);
+        h = 6.0 + coast + 42.0*blocks + 18.0*upland - 11.0*tanh(q.x/92.0);
     }
-    float blend = smoothstep(126.0,342.0+64.0*warp.x,distance_m);
-    return mix(clamp(h,-17.0,65.0),region,blend);
+    // Differently oriented bedding, with progressively less relief on the shelf.
+    // No absolute-value folds or terracing. Channels form in sim_watershed.
+    vec2 v = mat2(0.76,0.65,-0.65,0.76)*p;
+    float strata_m = 13.0*strata(v/56.0,seed+11u) + 6.2*strata(q/29.0,seed+12u)
+                   + 2.9*strata(v/14.0,seed+13u) + 1.28*strata(q/6.5,seed+14u);
+    h += (0.28+0.72*smoothstep(-9.0,5.0,h))*(0.71+0.63*age)
+       * mix(6.0*strata(v/166.0,seed+15u)+0.18*strata_m,strata_m,local);
+    return h < 0.0 ? 15.0*tanh(h/15.0) : 65.0*tanh(h/65.0);
 }
 
 void main() {
@@ -131,13 +164,7 @@ void main() {
     // Random worlds have no authored square. The solver reads its initial
     // topography back from this same master, at the same absolute metres.
     if (params.ScenarioParams.x == 7) {
-        float angle = 6.2831853 * lattice(ivec2(7),seed);
-        vec2 q = mat2(cos(angle),sin(angle),-sin(angle),cos(angle))*m;
-        float shelf = ranges(q,seed);
-        float local = foothills(q,seed);
-        float coast = noise2d(q/460.0+2.5,seed+19u)-0.5;
-        h = shelf + local*(0.55+0.55*smoothstep(-4.0,8.0,shelf)) + 13.0*coast;
-        imageStore(master,id,vec4(params.TimeAndScale.w+landmark(q,seed,h,local)));
+        imageStore(master,id,vec4(params.TimeAndScale.w+geology(m,seed)));
         return;
     }
     // Preserve the full basin. Distance to its footprint rounds the

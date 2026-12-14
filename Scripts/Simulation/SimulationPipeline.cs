@@ -412,12 +412,12 @@ public partial class SimulationPipeline : Node
         private RenderingDevice _rd = null!;
         // Matches the push constant in sim_window.glsl.
         private enum WindowOp { Seed, Accumulate, Restore, Reference }
-        private enum Pass { Init, Climate, Flux, Water, Erosion, Moisture, Summary, Tool, Master, Window, Current }
+        private enum Pass { Init, Climate, Flux, Water, Erosion, Moisture, Summary, Tool, Master, Window, Current, Watershed }
         private static readonly string[] ShaderNames =
         [
             "sim_init_terrain", "sim_pass1_climate", "sim_pass2a_flux", "sim_pass2b_water",
             "sim_pass3_erosion_talus", "sim_pass4_moisture_salinity", "sim_downsample_64", "sim_apply_tool",
-            "sim_master", "sim_window", "sim_current"
+            "sim_master", "sim_window", "sim_current", "sim_watershed"
         ];
 
         private readonly Rid[] _shaders = new Rid[ShaderNames.Length];
@@ -604,12 +604,17 @@ public partial class SimulationPipeline : Node
             {
                 foreach (var pair in _fields) pair.ResetReadIndex();
                 Dispatch(Pass.Window, block.GridRes, op: WindowOp.Restore);
+                PublishWeather();
                 return;
             }
             if (reset)
             {
                 foreach (var pair in _fields) pair.ResetReadIndex();
-                if (block.TerrainPresetCode == 7) Dispatch(Pass.Master, MasterResolution);
+                if (block.TerrainPresetCode == 7)
+                {
+                    Dispatch(Pass.Master, MasterResolution);
+                    ErodeWatershed();
+                }
                 Dispatch(Pass.Init, block.GridRes);
                 // The forcing image is edited in place, never sampled across texels.
                 if (_rd.TextureClear(_forcing, default, 0, 1, 0, 1) != Error.Ok ||
@@ -663,6 +668,42 @@ public partial class SimulationPipeline : Node
             CaptureWindow(grid);
         }
 
+        // Bake once before Init, never on resize or on an authored scenario.
+        // The full 4 km window and its drainage halo share the master's 2 m cells.
+        private void ErodeWatershed()
+        {
+            const int size = 2304, steps = 48;
+            const int pass = (int)Pass.Watershed;
+            var scratch = new PingPongTexturePair(_rd, size);
+            Rid set = default;
+            try
+            {
+                set = CreateSet(_shaders[pass], _master, scratch.RidA, scratch.RidB);
+                long list = _rd.ComputeListBegin();
+                _rd.ComputeListBindComputePipeline(list, _pipelines[pass]);
+                _rd.ComputeListBindUniformSet(list, set, 0);
+                void Phase(int phase)
+                {
+                    if (phase != 0) _rd.ComputeListAddBarrier(list);
+                    _rd.ComputeListSetPushConstant(list, BitConverter.GetBytes(phase), 4);
+                    _rd.ComputeListDispatch(list, size / 16, size / 16, 1);
+                }
+                Phase(0); // Load continuous bedrock.
+                for (int i = 0; i < steps; i++)
+                {
+                    Phase(1); // Normalize outgoing fluxes.
+                    Phase(2); // Gather, erode, deposit and slump.
+                }
+                Phase(3); // Write back before solver and atlas seeding.
+                _rd.ComputeListEnd();
+            }
+            finally
+            {
+                if (set.IsValid) _rd.FreeRid(set);
+                scratch.FreeRids(_rd);
+            }
+        }
+
         private void CaptureWindow(int grid, bool initial = false)
         {
             Dispatch(Pass.Window, 128, op: initial ? WindowOp.Seed : WindowOp.Accumulate, rows: 128 * 7);
@@ -690,7 +731,7 @@ public partial class SimulationPipeline : Node
                 throw new InvalidOperationException("Cannot synchronize edited field.");
         }
 
-        public SimulationSnapshot ReadSnapshot(int resolution, long tickIndex, double simTime)
+        private void PublishWeather()
         {
             // Freeze the full-resolution precipitation map at the very tick
             // used by goals. Neither ping-pong parity nor extra simulation
@@ -698,6 +739,11 @@ public partial class SimulationPipeline : Node
             if (_rd.TextureCopy(Weather.ReadRid, _publishedWeather, Vector3.Zero, Vector3.Zero,
                 new Vector3(_grid, _grid, 1), 0, 0, 0, 0) != Error.Ok)
                 throw new InvalidOperationException("Cannot publish the weather field.");
+        }
+
+        public SimulationSnapshot ReadSnapshot(int resolution, long tickIndex, double simTime)
+        {
+            PublishWeather();
             Dispatch(Pass.Summary, resolution, 8);
             return new SimulationSnapshot(tickIndex, simTime, resolution,
                 _rd.TextureGetData(_summaryA, 0), _rd.TextureGetData(_summaryB, 0),

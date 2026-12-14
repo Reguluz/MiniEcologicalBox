@@ -3,6 +3,7 @@ extends RefCounted
 ## compresses the relief to fit the physical PICO display volume.
 
 const MasterHeight = preload("res://Ecobox/MasterHeight.gd")
+const Water = preload("res://Ecobox/Water.gd")
 const Climate = preload("res://Ecobox/Climate.gd")
 const CELLS := 192
 const SPANS := [250, 500, 1000]
@@ -10,7 +11,7 @@ const STRIDE := CELLS + 1
 const WIDTH := 0.64
 const SEA := 0.060
 const PITCH := WIDTH / CELLS
-const FORMS := ["canyon", "fjord", "terraces", "atoll", "caldera", "delta"]
+const FORMS := ["valley", "fault", "uplifts", "shoals", "caldera", "cape", "plateau", "blocks"]
 const SUN := Vector3(-0.51, 0.77, 0.38)
 
 var latitude: int
@@ -21,6 +22,7 @@ var salinity: float
 var biome: String
 var landform: String
 
+var _water: Water
 var _noise := FastNoiseLite.new()
 var _size: float
 var _relief: float
@@ -44,19 +46,19 @@ static func valid_span(meters: int) -> int:
 	return meters if meters in SPANS else SPANS[0]
 
 
-func generate(seed_value: int, meters: int) -> Array:
+func generate(seed_value: int, meters: int, field: MasterHeight) -> Array:
 	_size = valid_span(meters)
 	# Same 64-unit tray, 6-unit base and 0.25 vertical scale as the PC scene.
 	_extent = 256.0 / _size
 	_relief = 0.0025 * pow(_extent, 0.13)
 	_climate(seed_value)
+	_water = Water.new(_size, STRIDE, salinity)
 	_height.resize(STRIDE * STRIDE)
 	_top.resize(_height.size())
 	_samples.resize(_height.size())
 	_paint.resize(_height.size())
 	_normal.resize(_height.size())
 	_main_diagonal.resize(_height.size())
-	var field := MasterHeight.new(seed_value)
 	for z in STRIDE:
 		for x in STRIDE:
 			var i := z * STRIDE + x
@@ -213,7 +215,7 @@ func _shore(a: int, b: int) -> int:
 	_normal.append(Vector3.UP)
 	var beach := 1.0 - smoothstep(0.22, 0.60, _samples[dry].w)
 	_paint.append(_paint[dry].lerp(_linear(Color("deceb0")), beach * 0.69))
-	_paint.append(_linear(Color("6fbbc0").lerp(Color("d8e8df"), beach)))
+	_paint.append(_paint[k])
 	return k
 
 
@@ -243,39 +245,27 @@ func _shade(x: int, z: int, i: int) -> void:
 		var target := maxi(0, x - reach) + mini(CELLS, z + ((reach * 3) >> 2)) * STRIDE
 		occlusion = maxf(occlusion, (_top[target].y - y) / (reach * PITCH))
 	var shadow := smoothstep(0.78, 2.7, occlusion)
+	if h <= 0.0:
+		_paint[i] = _water.surface(_height, i, p, gradient, hollow, shadow)
+		_normal[i] = _water.normal
+		return
 	var tint: Color
 	var lighting: float
-	if h <= 0.0:
-		var waves := p * (0.13 * pow(256.0 / _size, 0.86))
-		var ripple := _noise.get_noise_2d(waves.x * 0.49, waves.y * 1.57 + 0.34 * patch)
-		var glitter := _noise.get_noise_2d(waves.x * 0.33 + 21.0, waves.y * 2.33 + 0.15 * ripple)
-		var shallow := Color("a9d5bb").lerp(Color("86cfc8"), salinity)
-		var blue := Color("33779d").lerp(Color("224e9b"), salinity)
-		var reef := _noise.get_noise_2dv(waves * 0.22)
-		tint = shallow.lerp(blue, 1.0 - exp(minf(0.0, h - reef * 2.2 - patch * 0.9) / 3.8))
-		var shoal := smoothstep(0.19, 0.85, reef + grain * 0.55) * (1.0 - smoothstep(2.0, 12.0, -h))
-		tint = tint.lerp(Color("57bbb1"), 0.38 * shoal)
-		var wash := maxf(0.0, 0.42 * gradient.length() + 0.43 * patch)
-		var foam := (1 - smoothstep(0.06, 0.63 + wash * 0.45, -h)) * (0.54 + 0.22 * grain)
-		tint = tint.lerp(Color("eaffef"), maxf(foam, smoothstep(0.60, 0.88, glitter) * 0.21))
-		n = Vector3(0.032 * grain, 1.0, 0.055 * ripple).normalized()
-		lighting = 1.0 + 0.11 * ripple + 0.16 * reef + 0.20 * grain - 0.12 * shadow
-	else:
-		var warmth := temperature - 0.65 * h
-		var turf := _dry.lerp(_meadow, smoothstep(0.045, 0.32, wet))
-		turf = turf.lerp(_canopy, smoothstep(0.32, 0.85, wet))
-		var stripe := sin(2.65 * h + 0.75 * patch) * 0.12
-		var rock := _stone.lerp(Color("d6ccb6"), clampf(0.27 + patch * 0.33 + stripe, 0.0, 0.77))
-		rock = rock.lerp(Color("909ea5"), smoothstep(0.35, 0.57, slope) * 0.61)
-		tint = turf.lerp(rock, smoothstep(0.205, 0.49, slope + 0.065 * grain))
-		var beach := (1 - smoothstep(0.08, 1.9 + patch, h)) * (1 - smoothstep(0.23, 0.55, slope))
-		tint = tint.lerp(Color("e4d5b3"), beach)
-		var frost := 1.0 - smoothstep(-5.5, 2.7, warmth + 2.0 * patch + 0.74 * grain)
-		frost *= 1.0 - smoothstep(0.36, 0.70, slope)
-		tint = tint.lerp(Color("dbeafa").lerp(Color("eef6f9"), smoothstep(-0.1, 0.7, n.dot(SUN))), frost)
-		lighting = 0.93 + 0.09 * n.dot(SUN) + 0.22 * grain - 0.105 * shadow
-		lighting += stripe * smoothstep(0.24, 0.46, slope)
-		lighting -= 0.085 * smoothstep(0.0, 0.5, hollow)
+	var warmth := temperature - 0.65 * h
+	var turf := _dry.lerp(_meadow, smoothstep(0.045, 0.32, wet))
+	turf = turf.lerp(_canopy, smoothstep(0.32, 0.85, wet))
+	var stripe := sin(2.65 * h + 0.75 * patch) * 0.12
+	var rock := _stone.lerp(Color("d6ccb6"), clampf(0.27 + patch * 0.33 + stripe, 0.0, 0.77))
+	rock = rock.lerp(Color("909ea5"), smoothstep(0.35, 0.57, slope) * 0.61)
+	tint = turf.lerp(rock, smoothstep(0.205, 0.49, slope + 0.065 * grain))
+	var beach := (1 - smoothstep(0.08, 1.9 + patch, h)) * (1 - smoothstep(0.23, 0.55, slope))
+	tint = tint.lerp(Color("e4d5b3"), beach)
+	var frost := 1.0 - smoothstep(-5.5, 2.7, warmth + 2.0 * patch + 0.74 * grain)
+	frost *= 1.0 - smoothstep(0.36, 0.70, slope)
+	tint = tint.lerp(Color("dbeafa").lerp(Color("eef6f9"), smoothstep(-0.1, 0.7, n.dot(SUN))), frost)
+	lighting = 0.93 + 0.09 * n.dot(SUN) + 0.22 * grain - 0.105 * shadow
+	lighting += stripe * smoothstep(0.24, 0.46, slope)
+	lighting -= 0.085 * smoothstep(0.0, 0.5, hollow)
 	_normal[i] = n
 	# glTF COLOR_0 is linear. Applying the shadow to sRGB first crushes midtones.
 	_paint[i] = (_linear(tint) * Color(lighting, lighting, lighting)).clamp()
@@ -351,10 +341,7 @@ func _walls(mesh: Array) -> void:
 			for t: float in [0.0, 0.35, 0.85, 0.972, 1.0]:
 				point.y = bed + water * t
 				points.append(point)
-				var shade := Color("235097").lerp(Color("66bbd3"), t)
-				if t == 1.0:
-					shade = Color("baf5e6")
-				paint.append(_linear(shade * (0.98 + 0.035 * grain)))
+				paint.append(_water.wall(-_height[i], t, Vector2(point.x, point.z) * (_size / WIDTH)))
 			for row in rows:
 				normals.append(normal)
 				if column == 0 or row == 0:

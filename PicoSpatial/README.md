@@ -10,9 +10,11 @@
 
 每经过 32 秒，生态由萌发进入生长，再进入繁盛。点「暂停」可同时暂停演替、飞鸟和云。生成期间可继续观察上一盒，新模型加载失败时会保留原来的画面。空间版只提供随机生态盒。五个演示关卡、教程、目标和操作道具均未打包。最初的场景和资源可以从 Git 历史恢复。
 
+点「声音」打开混音面板。可拖动滑块、点加减按钮或独立静音，分别调整总音量、天气、动植物和交互音。设置保存在设备上。点「收起」后可继续拖动托盘。暂停时环境声减弱，新鸟鸣和虫鸣暂缓触发。
+
 ## 构建与安装
 
-在工作树根目录使用 Windows PowerShell 5.1。需要 Godot 4.7.1 .NET、.NET 8 或更高版本 SDK、JDK 17、Android SDK Platform 36、Build-Tools 35.0.0、Platform-Tools 和中文字体。首次解析 Gradle 依赖需要联网。
+在工作树根目录使用 Windows PowerShell 5.1。需要 Godot 4.7.1 .NET、.NET 8 或更高版本 SDK、支持 Vulkan 计算的 GPU、JDK 17、Android SDK Platform 36、Build-Tools 35.0.0、Platform-Tools 和中文字体。首次解析 Gradle 依赖需要联网。
 
 ```powershell
 .\PicoSpatial\Build.ps1
@@ -30,13 +32,15 @@ adb shell am start -W -n com.inmodifiedyear.pico/dev.godot.picospatial.LaunchAct
 
 ## 画面和性能验证
 
-在 Godot 中打开本目录的 `project.godot` 可预览。N 换一盒，R 重置，S 或滚轮改变尺度，空格暂停，A 和 D 旋转。也可用鼠标拖动和点击。桌面预览使用 Forward+，匹配主工程的正午光色和色调映射。模型顶点颜色以线性 RGB 保存，使用兼容渲染器直接预览会使中间调偏暗。
+首次构建后，在 Godot 中打开本目录的 `project.godot` 可预览。N 换一盒，R 重置，S 或滚轮改变尺度，空格暂停，A 和 D 旋转，M 切换声音面板，Esc 收起面板。也可用鼠标拖动和点击。桌面预览使用 Forward+，匹配主工程的正午光色和色调映射。模型顶点颜色以线性 RGB 保存，使用兼容渲染器直接预览会使中间调偏暗。
 
-- `Ecobox/MasterHeight.gd` 移植了 PC 版 `sim_master.glsl` 中随机生态盒的地形公式。`Climate.gd` 按 `GameBootstrap.Roll` 的顺序复现种子的气候参数。同步修改这些算法时请更新 `tools/TestRuntime.gd` 中的对照点。
+- `tools/BakeWatershed.gd` 从主工程的 `sim_master.glsl` 和 `sim_watershed.glsl` 编译计算着色器。`Ecobox/MasterHeight.gd` 按种子选择 8 类地质基底之一，按 2 m 间距生成中心区域及边界，在 GPU 上运行 48 轮侵蚀。更换尺度复用同一份高度图。设备不支持 R16F 存储写入时，使用 R32F 并在写入时保留 PC 的量化精度。`Climate.gd` 按 `GameBootstrap.Roll` 的顺序复现气候参数。
+- `Ecobox/Water.gd` 使用连续水深、三角格噪声和分层海床材质，避免旧的水底方格采样。水下透射和焦散采用固定视角与相位的顶点色近似。
 - `../Scripts/PicoBake/` 从主工程烘焙物种和伴生植物的模型。头显运行时采样 193 × 193 的地形网格，额外细分海岸，按坡度、温度、水深和湿度布置动植物。每次演替复用已有地形，仅重算生态分布和接触阴影。
 - `tools/Compose.gd` 使用空间插件导出启动模型和操作面板。`Diorama.gd` 在后台生成新生态盒。`LandscapeGlb.gd` 将地表、剖面和生物写成一个 GLB。Android 端通过只读文件映射加载并替换模型。常规帧只检查旋转节点、鸟和云，面板按显隐变化同步。
-- 构建会运行 JVM 单测，校验 APK 签名、16 KiB 对齐和模型引用，再从成品中提取运行包和场景清单，在隔离目录下用模拟桥测试种子、尺度、演替、重置、交互和加载失败回退。
+- 构建时从主工程导入 34 个单声道 WAV、`foley.cfg` 和四路总线布局。`Ecobox/Soundscape.gd` 按水岸、植被和动物的位置放置声源。监听点固定在共享窗口前方，旋转托盘和飞鸟移动会改变声像，不跟踪头部姿态。仅在对应事件存在时播放声音，画笔和雷击音效在空间版中不触发。
+- 构建会运行 JVM 单测，校验 APK 签名、16 KiB 对齐和模型引用，再从成品中提取运行包和场景清单。在隔离目录下用 Vulkan 和模拟桥验证八类地貌参考点、尺度、演替、重置、面板边界、混音控制、资源完整性和加载失败回退。
 
-头显画面由 PICO 原生空间渲染器呈现。桌面预览不能验证头显光照、手势命中、实际帧率或内存峰值。当前用顶点颜色表现水深、水纹和岩层，用三个阶段表现生态演替。PC 的连续水文模拟、实时水面折射、体积天气、昼夜循环和完整生态求解尚未移植。
+头显画面由 PICO 原生空间渲染器呈现。Godot 只在更换种子时提交 Vulkan 地形计算，关闭常规画面渲染循环，保留交互和音频处理。桌面预览不能验证头显光照、手势命中、实际听感、帧率或内存峰值。当前用三个阶段表现生态演替。PC 的连续水文模拟、实时水面折射、体积天气、昼夜循环和完整生态求解尚未移植。
 
 基于 [Daachun/godot-spatial-plugin 37bf74c](https://github.com/Daachun/godot-spatial-plugin/tree/37bf74c17b311e3ba5210f2b7baf3aaa273c79ed)，使用 PICO Spatial SDK 6.3.4 和 Godot Android 4.7.1。本分支扩展了插件的场景同步和运行时模型替换。详见[上游兼容性说明](https://github.com/Daachun/godot-spatial-plugin/blob/37bf74c17b311e3ba5210f2b7baf3aaa273c79ed/docs/compatibility.md)。

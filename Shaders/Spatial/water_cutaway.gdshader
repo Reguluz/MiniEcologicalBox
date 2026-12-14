@@ -1,10 +1,14 @@
 shader_type spatial;
 render_mode blend_mix, depth_draw_always, cull_disabled, fog_disabled;
+global uniform vec4 swell_phase;
+global uniform vec4 wave_phase;
+global uniform vec4 shore_phase;
+global uniform vec4 light_phase;
 
 #include "field_sampling.gdshaderinc"
 #include "toy_light.gdshaderinc"
 
-uniform sampler2D current_tex : filter_nearest, repeat_disable;
+uniform sampler2D current_tex : filter_linear, repeat_disable;
 uniform sampler2D state_climate_tex : filter_linear, repeat_disable;
 uniform sampler2D state_water_tex : filter_linear, repeat_disable;
 uniform sampler2D state_env_tex : filter_linear, repeat_disable;
@@ -19,16 +23,16 @@ varying flat float v_top;
 #include "cloud_light.gdshaderinc"
 
 vec2 current(vec2 p) {
-    return p+vec2(0.62*sin(p.y*0.71+TIME*0.29)+0.42*sin(dot(p,vec2(0.51,0.37))),
-                  0.74*sin(p.x*0.62-TIME*0.32)+0.38*sin(dot(p,vec2(-0.37,0.58))));
+    return p+vec2(0.62*sin(p.y*0.71+shore_phase.x)+0.42*sin(dot(p,vec2(0.51,0.37))),
+                  0.74*sin(p.x*0.62-shore_phase.y)+0.38*sin(dot(p,vec2(-0.37,0.58))));
 }
 
 // A shared set of long swells drives displacement and analytic slopes.
 // Only the last two capillary waves are normal-only.
 float swell(vec2 p) {
-    return 0.041*sin(dot(p,vec2(0.78,1.28))-TIME*0.92)
-         + 0.023*sin(dot(p,vec2(-1.48,1.69))+TIME*1.16)
-         + 0.012*sin(dot(p,vec2(2.15,3.04))-TIME*1.44);
+    return 0.041*sin(dot(p,vec2(0.78,1.28))-swell_phase.x)
+         + 0.023*sin(dot(p,vec2(-1.48,1.69))+swell_phase.y)
+         + 0.012*sin(dot(p,vec2(2.15,3.04))-swell_phase.z);
 }
 
 vec2 slope_wave(vec2 p, vec2 k, float t, float a) {
@@ -115,21 +119,20 @@ void fragment() {
         float min_d = mix(mix(0.022,0.14,smoothstep(18.0,36.0,incline)),0.013,rapid);
         float aa = min(min_d,0.5*fwidth(depth));
         edge_fade = smoothstep(-aa,mix(0.065,0.012,rapid)+aa,depth-min_d);
-        float t = TIME;
         p = current(p);
         float surge = swell(p);
-        vec2 q = p + vec2(0.42,-0.31)*sin(dot(p,vec2(-0.64,0.53))+t*0.53);
-        vec2 slope = slope_wave(p,vec2(0.78,1.28),-t*0.92,0.041)
-                   + slope_wave(p,vec2(-1.48,1.69),t*1.16,0.023)
-                   + slope_wave(p,vec2(2.15,3.04),-t*1.44,0.012)
-                   + slope_wave(q,vec2(-2.71,5.11),t*1.81,0.005)
-                   + slope_wave(q,vec2(5.48,6.2),-t*2.13,0.002);
+        vec2 q = p + vec2(0.42,-0.31)*sin(dot(p,vec2(-0.64,0.53))+swell_phase.w);
+        vec2 slope = slope_wave(p,vec2(0.78,1.28),-swell_phase.x,0.041)
+                   + slope_wave(p,vec2(-1.48,1.69),swell_phase.y,0.023)
+                   + slope_wave(p,vec2(2.15,3.04),-swell_phase.z,0.012)
+                   + slope_wave(q,vec2(-2.71,5.11),wave_phase.x,0.005)
+                   + slope_wave(q,vec2(5.48,6.2),-wave_phase.y,0.002);
         slope *= 0.68+0.32*smoothstep(0.03,0.7,depth);
         // Uphill water follows the bed normal. Capillary glints use a
         // sub-metre wavelength and disappear below the pixel footprint.
         vec2 metres = (UV-0.5)*domain_m;
-        vec2 ripple = slope_wave(metres,vec2(10.7,6.3),-t*3.8,0.003)
-                    + slope_wave(metres,vec2(-8.2,16.5),t*4.9,0.0018);
+        vec2 ripple = slope_wave(metres,vec2(10.7,6.3),-wave_phase.z,0.003)
+                    + slope_wave(metres,vec2(-8.2,16.5),wave_phase.w,0.0018);
         float runoff = smoothstep(0.12,0.55,bed_m+depth-water_datum);
         slope = mix(slope, ripple+grad*(1.0-smoothstep(0.12,0.55,depth)),runoff);
         NORMAL = mat3(VIEW_MATRIX)*normalize(vec3(-slope.x,1.0,-slope.y));
@@ -137,10 +140,10 @@ void fragment() {
               * vec2(1.0,-1.0)*smoothstep(0.06,1.4,depth)*5.0/VIEWPORT_SIZE;
 
         // Narrow crest, trailing open cells and a separate broken second pour.
-        float drift = smooth_grain(q*0.92+vec2(0.0,t*0.09));
+        float drift = smooth_grain(q*0.92+vec2(0.0,sin(light_phase.z)));
         float d = depth - surge*1.26 - (drift-0.5)*0.21;
-        vec2 cells = p*vec2(4.7,5.6)+vec2(0.0,t*0.22)+drift;
-        cells += 0.24*sin(cells.yx*2.12+sin(cells*1.66+t*0.44));
+        vec2 cells = p*vec2(4.7,5.6)+vec2(0.0,sin(light_phase.w))+drift;
+        cells += 0.24*sin(cells.yx*2.12+sin(cells*1.66+shore_phase.z));
         float web = lace(cells);
         float crest = 1.0-aa_ramp(0.007,0.078,abs(d-0.16));
         float wash = aa_ramp(0.025,0.145,d)*(1.0-aa_ramp(0.26,0.53,d));
@@ -225,14 +228,19 @@ void fragment() {
     // transmitted bed, polished cross section and coverage unchanged.
     if (top) {
         vec3 flow = texture(current_tex, UV).rgb;
-        vec2 axis = flow.xy;
+        vec2 axis = flow.xy / max(length(flow.xy),0.001);
         float lane = dot(v_xz, vec2(-axis.y, axis.x)) * 0.28;
-        float along = dot(v_xz, axis) * 0.17 - TIME * 0.34 + sin(floor(lane) * 43.0);
+        // Break the regular rows without stepping the vector field. Each
+        // streak stays inside its lane and wraps at the same phase as before.
+        float track = floor(lane);
+        float seed = corner_noise(ivec2(int(track),17));
+        float center = 0.2 + 0.6*corner_noise(ivec2(int(track),31));
+        float along = dot(v_xz, axis) * mix(0.098,0.184,seed) - shore_phase.w + seed;
         float tail = fract(along);
-        float glint = smoothstep(0.60, 0.95, tail) * (1.0 - smoothstep(0.95, 1.0, tail))
-                    * (1.0 - smoothstep(0.01, 0.055, abs(fract(lane) - 0.5)));
+        float glint = smoothstep(0.74, 0.94, tail) * (1.0 - smoothstep(0.94, 1.0, tail))
+                    * (1.0 - smoothstep(0.004, 0.044, abs(fract(lane) - center)));
         vec3 hue = mix(vec3(0.08,0.66,1.0), vec3(1.0,0.43,0.095), step(0.0,flow.z));
-        EMISSION += hue * glint * abs(flow.z) * (1.0-foam) * (1.0-brush) * smoothstep(0.08,0.35,depth);
+        EMISSION += hue * (0.65*glint) * abs(flow.z) * (1.0-foam) * (1.0-brush) * smoothstep(0.08,0.35,depth);
     }
     ALPHA = edge_fade;
     ROUGHNESS = mix(0.16,0.56,foam);

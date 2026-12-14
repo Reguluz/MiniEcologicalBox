@@ -5,8 +5,9 @@ render_mode cull_back, diffuse_burley, specular_schlick_ggx;
 #include "toy_light.gdshaderinc"
 
 uniform float world_size = 64.0;
+uniform float sway_phase;
 uniform vec2 wind = vec2(-1.0, 0.22);
-uniform float growth_time = 0.0;
+instance uniform float growth_time = 0.0;
 uniform bool animal = false;
 uniform bool articulated = false;
 uniform vec2 neck_pivot;
@@ -17,6 +18,7 @@ uniform bool swimming;
 uniform bool floating;
 uniform bool flying;
 uniform float body_height;
+instance uniform bool clustered;
 instance uniform vec2 plant_span = vec2(0.0, 1.0);
 varying float crown;
 uniform float tail_end;
@@ -97,18 +99,33 @@ void vertex() {
         float error = COLOR.a - INSTANCE_CUSTOM.r;
         float growth = INSTANCE_CUSTOM.r + (error + (INSTANCE_CUSTOM.b + error) * growth_time) * exp(-growth_time);
         // Spread roots and ground cover follow the slope. Crowns retain one rigid anchor.
-        float root_weight = 1.0 - smoothstep(0.08, 0.42, VERTEX.y);
+        float root_weight = clustered ? 0.0 : 1.0 - smoothstep(0.08, 0.42, VERTEX.y);
         VERTEX *= growth;
-        vec2 offset = (mat3(MODEL_MATRIX) * VERTEX).xz * root_weight;
-        float ground = surface_y(uv + offset / world_size);
+        // Far meshes represent stands. Increase the footprint of the
+        // whole group in three dimensions as sampling thins radially.
+        // Individual near/middle trees always retain their authored size.
+        vec2 site = MODEL_MATRIX[3].xz * (domain_m / 256.0);
+        float stand_size = clustered ? 1.0 + 2.85 * smoothstep(28.0, 340.0, length(site)) : 1.0;
+        VERTEX *= stand_size;
+        vec2 root = clustered ? UV * stand_size : vec2(0.0);
+        vec2 anchor = root + VERTEX.xz * root_weight;
+        vec2 offset = MODEL_MATRIX[0].xz * anchor.x + MODEL_MATRIX[2].xz * anchor.y;
+        vec2 ground_uv = uv + offset / world_size;
+        float bed = terrain_m(ground_uv);
+        float ground = max(bed * relief(ground_uv), -base_thickness + 0.25);
         vec2 flow = wind + textureLod(state_env_tex, uv, 0.0).gb;
-        float speed = length(flow);
-        float wave = sin(TIME * (1.6 + 0.56 * speed) + grain(MODEL_MATRIX[3].xz) * 6.283
-                         - dot(MODEL_MATRIX[3].xz, flow) * 0.55);
+        // Local gusts change force, never the phase of elapsed history.
+        float wave = sin(sway_phase + grain(site) * TAU - dot(site, vec2(0.43, 0.21)));
         vec3 breeze = vec3(flow.x, 0.0, flow.y) * (0.84 + 0.43 * wave);
         vec3 local_wind = transpose(mat3(MODEL_MATRIX)) * breeze / scale_y;
         float bend = INSTANCE_CUSTOM.a * smoothstep(0.0, 0.18, VERTEX.y);
         VERTEX += local_wind * bend * max(VERTEX.y, 0.0);
+        VERTEX.xz += root;
+        if (clustered && (bed < water_datum - 0.25 ||
+                max(abs(ground_uv.x - 0.5), abs(ground_uv.y - 0.5)) > 0.5)) {
+            VERTEX = vec3(0.0);
+            ground = 0.0;
+        }
         VERTEX.y += ground / scale_y;
         vec3 straw = vec3(0.53, 0.31, 0.095) * (0.48 + dot(COLOR.rgb, vec3(0.34)));
         COLOR.rgb = mix(straw, COLOR.rgb, 0.48 + 0.52 * INSTANCE_CUSTOM.g);

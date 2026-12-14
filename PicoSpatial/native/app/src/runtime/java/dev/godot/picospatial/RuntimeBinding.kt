@@ -94,7 +94,7 @@ private class GodotConnection(
         try {
             remote?.send(Message.obtain(null, what).also { it.data = data; it.replyTo = replies })
         } catch (e: RemoteException) {
-            onError("Godot service connection failed: ${e.message}")
+            if (!closed) onError("Godot service connection failed: ${e.message}")
         }
     }
 
@@ -137,18 +137,23 @@ private class GodotConnection(
     }
 
     override fun tap(id: String) {
-        if (ready) send(BridgeMessage.TAP, Bundle().apply { putString("id", id) })
+        if (active && ready) send(BridgeMessage.TAP, Bundle().apply { putString("id", id) })
     }
 
     override fun drag(id: String, delta: Vector3) {
-        if (ready) send(BridgeMessage.DRAG, Bundle().apply {
+        if (active && ready) send(BridgeMessage.DRAG, Bundle().apply {
             putString("id", id)
             putFloatArray("delta", floatArrayOf(delta.x, delta.y, delta.z))
         })
     }
 
     override fun close() {
+        if (closed) return
         closed = true
+        // Compose can dispose the window before ON_PAUSE. Pause Godot audio
+        // explicitly instead of waiting for Android to destroy the service.
+        setActive(false)
+        ready = false
         scope.cancel()
         receiver = null
         if (bound) context.unbindService(this)

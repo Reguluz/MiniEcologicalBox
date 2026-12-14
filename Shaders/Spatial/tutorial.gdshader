@@ -1,5 +1,6 @@
 shader_type spatial;
 render_mode unshaded, depth_test_disabled, depth_draw_never, fog_disabled, cull_disabled;
+global uniform vec4 guide_phase;
 
 #include "field_sampling.gdshaderinc"
 
@@ -22,7 +23,7 @@ void fragment() {
     vec2 p = UV-guide_path.xy;
     vec2 delta = guide_path.zw-guide_path.xy;
     float span = length(delta);
-    float pulse = 0.5+0.5*sin(TIME*3.6);
+    float pulse = 0.5+0.5*sin(guide_phase.x);
     float radius = guide_style.x;
     float r = length(p);
     float ring = abs(r-radius);
@@ -33,11 +34,11 @@ void fragment() {
         vec2 axis = delta/span;
         vec2 q = vec2(dot(p,axis),abs(dot(p,vec2(-axis.y,axis.x))));
         trail = length(q-vec2(clamp(q.x,0.0,span),0.0));
-        flow = 0.56+0.44*fract(q.x/span*4.0-TIME*1.3);
+        flow = 0.56+0.44*fract(q.x/span*4.0-guide_phase.y);
         vec2 arm = vec2(-0.031,0.019);
         vec2 tip = q-vec2(span,0.0);
         float arrow = length(tip-arm*clamp(dot(tip,arm)/dot(arm,arm),0.0,1.0));
-        marker = min(marker,min(arrow-0.002,length(q-vec2(span*fract(TIME*0.58),0.0))-0.007));
+        marker = min(marker,min(arrow-0.002,length(q-vec2(span*fract(guide_phase.z),0.0))-0.007));
     }
     float line = min(ring,min(marker,trail));
     float border = 1.0-aa_ramp(0.003,0.006,line);

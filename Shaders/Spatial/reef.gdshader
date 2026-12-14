@@ -6,7 +6,7 @@ render_mode cull_back;
 
 uniform sampler2D state_climate_tex : filter_linear, repeat_disable;
 uniform float world_size = 64.0;
-uniform float sim_time;
+uniform vec3 reef_phase;
 
 mat2 rotation(float a) {
     return mat2(vec2(cos(a),sin(a)),vec2(-sin(a),cos(a)));
@@ -19,18 +19,18 @@ void vertex() {
     bool turtle = INSTANCE_CUSTOM.w > 1.5;
     float angle = seed*TAU;
     if (turtle) {
-        float phase = sim_time*(0.23+seed*0.12)+angle;
+        float phase = reef_phase.x*round(23.0+seed*12.0)+angle;
         meters += 5.0*vec2(sin(phase),-cos(phase));
         angle = phase;
         if (UV.x > 0.5) {
             float side = sign(VERTEX.z);
-            mat2 stroke = rotation(side*0.51*sin(sim_time*2.7+seed*TAU));
+            mat2 stroke = rotation(side*0.51*sin(reef_phase.y+seed*TAU));
             vec2 hinge = vec2(-0.04,side*0.195);
             VERTEX.yz = hinge + stroke*(VERTEX.yz-hinge);
             NORMAL.yz = stroke*NORMAL.yz;
         }
     } else if (grass) {
-        VERTEX.x += VERTEX.y*VERTEX.y*0.43*sin(sim_time*1.3+angle);
+        VERTEX.x += VERTEX.y*VERTEX.y*0.43*sin(reef_phase.z+angle);
     }
     vec2 uv = meters/domain_m+0.5;
     float inset = domain_m*0.5-max(abs(meters.x),abs(meters.y));

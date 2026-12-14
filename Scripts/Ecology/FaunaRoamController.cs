@@ -14,7 +14,10 @@ public partial class FaunaRoamController : Node3D
     {
         public readonly MeshInstance3D Node = node;
         public Vector2 Point, Destination;
-        public float Size, Wait, Travel, TripDistance, WalkBlend, Phase = phase;
+        public float Size, Wait, TripDistance, WalkBlend;
+        public double Seconds = phase;
+        public float Phase => (float)Seconds;
+        public float Travel;
         public float Orbit, Radius;
         public bool Leaving;
     }
@@ -254,12 +257,13 @@ public partial class FaunaRoamController : Node3D
                     continue;
                 }
 
-                a.Phase += dt;
+                // All pose rates are multiples of 0.01 rad/s.
+                a.Seconds = (a.Seconds + dt) % (100 * Math.Tau);
                 if (d.LocomotionId == "fly")
                 {
                     bool eagle = d.ProceduralModelId == "sky_eagle";
                     float turn = Math.Min(2.5f, miniature * (eagle ? 1.65f : 2.05f) / a.Radius);
-                    a.Orbit += dt * turn;
+                    a.Orbit = (a.Orbit + dt * turn) % Mathf.Tau;
                     a.Point = a.Destination + Vector2.FromAngle(a.Orbit) * a.Radius;
                     a.Node.Rotation = Vector3.Up * (-a.Orbit - Mathf.Pi * 0.5f);
                     Passable(d, s, a.Point, out float surface);
@@ -287,7 +291,7 @@ public partial class FaunaRoamController : Node3D
                     var next = a.Point.MoveToward(a.Destination, speed * miniature * dt);
                     if (Passable(d, s, next, out _))
                     {
-                        a.Travel += a.Point.DistanceTo(next) / miniature;
+                        a.Travel = (a.Travel + a.Point.DistanceTo(next) / miniature) % Mathf.Tau;
                         a.Point = next;
                         a.Node.Rotation = Vector3.Up * Mathf.LerpAngle(a.Node.Rotation.Y, -direction.Angle(), 1 - MathF.Exp(-dt * 7));
                     }

@@ -25,11 +25,22 @@ public partial class EcologySimulationSystem : Node
     internal float PopulationFactor => MathF.Pow(Pipeline!.DomainMeters / SimulationPipeline.BasinMeters, 0.75f);
     internal int AgentLimit(SpeciesDefinition d) => Mathf.RoundToInt(d.MaxAgentCount * PopulationFactor);
     private int[] _standAt = [];
+    internal int StandAtCell(int cell) => _standAt[cell];
     private Vector2[] _sample = [];
     private Site[] _sites = [];
     private readonly record struct Site(float Height, float Sediment, float Depth, float Slope,
         float Temperature, float Moisture, float Salinity);
     private byte[] _cover = [];
+
+    internal float DisplayFit(SpeciesDefinition form, int index, bool companion)
+    {
+        if (!_sample[index].IsFinite()) return 0;
+        var site = _sites[index];
+        if (!companion) return Trap(site.Temperature, form.DisplayTemperatureC);
+        return Trap(site.Temperature, form.TemperatureRangeC)
+            * Trap(site.Moisture, form.MoistureRange)
+            * Trap(site.Depth, form.WaterDepthRangeM);
+    }
 
     private void MapDomain(float previous)
     {
@@ -83,9 +94,13 @@ public partial class EcologySimulationSystem : Node
         {
             int src = (level-1)*n*n + 2*y*n + 2*x;
             int dst = level*n*n + (y+n/4)*n + x+n/4;
-            _cover[dst] = (byte)((_cover[src]+_cover[src+1]+_cover[src+n]+_cover[src+n+1]+2)/4);
+            for (int c = 0; c < 2; c++)
+            {
+                int k = src*2+c;
+                _cover[dst*2+c] = (byte)((_cover[k]+_cover[k+2]+_cover[k+2*n]+_cover[k+2*n+2]+2)/4);
+            }
         }
-        using var image = Image.CreateFromData(n, n*Levels, false, Image.Format.R8, _cover);
+        using var image = Image.CreateFromData(n, n*Levels, false, Image.Format.Rg8, _cover);
         if (Pipeline.PlantCover == null) Pipeline.PlantCover = ImageTexture.CreateFromImage(image);
         else Pipeline.PlantCover.Update(image);
     }
@@ -131,7 +146,7 @@ public partial class EcologySimulationSystem : Node
         _sample = new Vector2[n*n*Levels];
         _sites = new Site[_sample.Length];
         _standAt = new int[n*n];
-        _cover = new byte[_sample.Length];
+        _cover = new byte[_sample.Length * 2];
         UploadCover();
         foreach (var d in Species.All.Where(d => d.CategoryId == "plant"))
         {
@@ -239,7 +254,7 @@ public partial class EcologySimulationSystem : Node
             s.SampleWorld(point.X, point.Y, Pipeline.DomainMeters, out float height, out float sediment,
                 out float depth, out float slope, out float temperature, out float moisture, out float salinity, out _);
             _sites[i] = new Site(height, sediment, depth, slope, temperature, moisture, salinity);
-            _cover[i] = 0;
+            _cover[2*i] = _cover[2*i+1] = 0;
         }
         foreach (var (id, stand) in Plants)
         {
@@ -253,7 +268,16 @@ public partial class EcologySimulationSystem : Node
                 float rate = d.GrowthRate * fit * (1 - b) - d.DecayRate * (1 - fit) * (1 - fit) * b;
                 float next = Math.Clamp(b + rate * dt, 0, 1);
                 stand.Biomass[i] = next;
-                _cover[i] = Math.Max(_cover[i], (byte)(255 * next));
+                // Keep total cover and woody cover independent. The latter
+                // supplies sub-pixel crown shade between distant mesh groups.
+                _cover[2*i] = Math.Max(_cover[2*i], (byte)(255 * next));
+                if (next > d.VisibleThreshold)
+                {
+                    float wood = d.InstancesPerCell == 1 ? d.Stocking * Trap(_sites[i].Temperature, d.DisplayTemperatureC) : 0;
+                    foreach (var form in d.CompanionForms)
+                        if (form != null) wood = Math.Max(wood, form.Stocking * DisplayFit(form, i, true));
+                    _cover[2*i+1] = Math.Max(_cover[2*i+1], (byte)(255 * Math.Clamp(wood*next, 0, 1)));
+                }
                 // Partial suitability can still sustain a healthy stand at equilibrium.
                 float health = Mathf.SmoothStep(0, 0.48f, fit);
                 stand.Health[i] = b < d.VisibleThreshold ? health :

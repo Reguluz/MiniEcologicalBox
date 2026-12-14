@@ -63,28 +63,32 @@ uniform sampler2D water_changes : filter_linear, repeat_disable;
 uniform float domain_m = 256.0;
 uniform float water_datum = 0.0;
 
-float tile_value(sampler2D atlas, vec2 local, float layer, float layers) {
+vec2 tile_value(sampler2D atlas, vec2 local, float layer, float layers) {
     float half_texel = 0.5 / float(textureSize(atlas, 0).x);
     vec2 uv = vec2(local.x, (layer + local.y) / layers);
     vec2 bounds = (layer + vec2(half_texel, 1.0 - half_texel)) / layers;
-    return cubic_tile(atlas, uv, bounds).r;
+    return cubic_tile(atlas, uv, bounds).rg;
 }
 
 // All windows share metre coordinates. Cross-fade in the overlap before
 // the fine tile ends so neither the value nor the slope jumps at a seam.
-float atlas_value(sampler2D atlas, vec2 meters) {
+vec2 atlas_pair(sampler2D atlas, vec2 meters) {
     vec2 size = vec2(textureSize(atlas, 0));
     float layers = size.y / size.x;
     float radius = max(abs(meters.x), abs(meters.y));
     float layer = min(layers - 1.0, ceil(log2(max(1.0, radius / 128.0))));
     vec2 local = meters / exp2(8.0 + layer);
-    float value = tile_value(atlas, local + 0.5, layer, layers);
+    vec2 value = tile_value(atlas, local + 0.5, layer, layers);
     float blend = smoothstep(0.445, 0.5, max(abs(local.x), abs(local.y)));
     if (blend > 0.0 && layer + 1.0 < layers) {
-        float coarse = tile_value(atlas, local * 0.5 + 0.5, layer + 1.0, layers);
+        vec2 coarse = tile_value(atlas, local * 0.5 + 0.5, layer + 1.0, layers);
         value = mix(value, coarse, blend);
     }
     return value;
+}
+
+float atlas_value(sampler2D atlas, vec2 meters) {
+    return atlas_pair(atlas, meters).r;
 }
 
 float terrain_m(vec2 uv) {

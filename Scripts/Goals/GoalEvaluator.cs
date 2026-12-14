@@ -16,7 +16,8 @@ public partial class GoalEvaluator : Node
     public ScenarioDefinition? Scenario { get; private set; }
     public ModRegistry<GoalConditionDefinition> Conditions { get; } = new();
     public IReadOnlyDictionary<string, int> Counts => _counts;
-    public Dictionary<string, float> Means { get; } = new();
+    private readonly Dictionary<string, float> _means = new();
+    public IReadOnlyDictionary<string, float> Means => _means;
     public float StabilityElapsedSeconds { get; private set; }
     public float Progress { get; private set; }
     public bool Completed { get; private set; }
@@ -61,7 +62,7 @@ public partial class GoalEvaluator : Node
         Scenario = scenario;
         Conditions.Clear();
         _counts.Clear();
-        Means.Clear();
+        _means.Clear();
         Target = _climates.GetOrDefault(scenario.TargetClimateId);
         Coverage = RegionCells = 0;
         CurrentClimateName = "观测中";
@@ -154,7 +155,7 @@ public partial class GoalEvaluator : Node
         }
         for (int j = 0; j < counts.Length; j++)
         {
-            Means[Target.Conditions[j].Id] = sums[j] / area;
+            _means[Target.Conditions[j].Id] = sums[j] / area;
             UpdateCount(Target.Conditions[j], counts[j]);
         }
         Progress = Math.Min(1, Coverage / Target.RequiredCoverage);

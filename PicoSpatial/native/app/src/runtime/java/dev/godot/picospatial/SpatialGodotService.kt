@@ -21,7 +21,7 @@ import android.view.WindowManager
 import org.godotengine.godot.Godot
 import org.godotengine.godot.GodotHost
 
-/** Godot 4.7 requires an attached GLES surface, even for a logic-only project.
+/** Godot 4.7 requires an attached surface, even for a logic-only project.
  * A private presentation supplies it without attaching any view to the PICO window. */
 class SpatialGodotService : Service(), GodotHost {
     private val main = Handler(Looper.getMainLooper())
@@ -66,12 +66,14 @@ class SpatialGodotService : Service(), GodotHost {
     private fun startEngine(scene: String?) {
         try {
             // Release Android templates accept a main-pack override only inside the APK's assets.
-            val args = listOf("--main-pack", "res://spatial_runtime.pck", "--rendering-method", "gl_compatibility",
-                "--rendering-driver", "opengl3", "--disable-render-loop", "--disable_godot_splash")
+            // The shared window is drawn by PICO. Godot only submits Vulkan
+            // compute when rolling a seed, with its 3D render loop disabled.
+            val args = listOf("--main-pack", "res://spatial_runtime.pck", "--rendering-method", "mobile",
+                "--rendering-driver", "vulkan", "--disable-render-loop", "--disable_godot_splash")
             // Scene overrides are also disabled in the official AAR. The pack defines its main scene.
             if (scene != null) Log.i("GodotSpatial", "Starting PCK for exported scene $scene")
             check(engine.initEngine(this@SpatialGodotService, args, setOf(bridge))) { "Godot initialization failed" }
-            val view = checkNotNull(engine.onInitRenderView(this@SpatialGodotService)) { "No Godot GLES view" }
+            val view = checkNotNull(engine.onInitRenderView(this@SpatialGodotService)) { "No Godot render view" }
             val frames = ImageReader.newInstance(32, 32, PixelFormat.RGBA_8888, 2)
             reader = frames
             frames.setOnImageAvailableListener({ it.acquireLatestImage()?.close() }, main)

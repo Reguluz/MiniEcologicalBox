@@ -119,7 +119,7 @@ foreach ($d in 0..9) {
     Draw-Label "$d" 22 78 53 99 $ink
     Save-Panel "N$d"
 }
-$forms = @{canyon='双峰峡谷'; fjord='冰川峡湾'; terraces='层叠台地'; atoll='珊瑚环礁'; caldera='火山口湖'; delta='河口三角洲'}
+$forms = @{valley='河谷山地'; fault='断层山地'; uplifts='群峰盆地'; shoals='海峡浅滩'; caldera='火山口湖'; cape='滨海岬角'; plateau='侵蚀台地'; blocks='断块山脊'}
 $biomes = @{rainforest='热带雨林'; temperate='温带林地'; arid='干旱荒漠'; alpine='高山草甸'; tundra='寒带苔原'}
 foreach ($key in $forms.Keys) {
     New-Panel 486 124 $cream
@@ -181,6 +181,39 @@ New-Panel 750 290 '#ACD5BE'
 Draw-Shape $ink (166,64, 166,226, 286,145)
 Draw-Label '继续' 345 145 260 122 $ink
 Save-Panel 'Play'
+
+foreach ($item in @(@('Volume', '声音'), @('CloseMix', '收起'))) {
+    New-Panel 750 290 '#D6E7F0'
+    Draw-Shape $ink (95,120, 136,120, 193,74, 193,216, 136,170, 95,170)
+    $pen = [Pen]::new([ColorTranslator]::FromHtml($ink), 12)
+    $pen.StartCap = $pen.EndCap = 'Round'
+    foreach ($r in 53,91) { $canvas.DrawArc($pen, (170-$r), (145-$r), (2*$r), (2*$r), -41, 82) }
+    $pen.Dispose()
+    Draw-Label $item[1] 340 145 260 122 $ink
+    Save-Panel $item[0]
+}
+
+New-Panel 1680 1116 $cream
+Draw-Label '声音设置' 97 118 512 90 $ink
+Draw-Label '拖动滑块调整音量' 1004 122 575 53 $ink -regular
+Draw-Stroke '#DFD7C5' 4 97 202 1583 202
+$names = @('总音量', '天气', '动植物', '交互音')
+for ($i = 0; $i -lt 4; $i++) {
+    Draw-Label $names[$i] 97 (324+214*$i) 340 82 $ink
+}
+Save-Panel 'MixPanel'
+foreach ($key in 'Less','More') {
+    New-Panel 224 224 $mint
+    Draw-Stroke $ink 16 62 112 162 112
+    if ($key -eq 'More') { Draw-Stroke $ink 16 112 62 112 162 }
+    Save-Panel $key
+}
+New-Panel 360 224 $mint
+Draw-Label '静音' 66 112 236 110 $ink
+Save-Panel 'Mute'
+New-Panel 360 224 $gold
+Draw-Label '恢复' 66 112 236 110 $ink
+Save-Panel 'Unmute'
 $font.Dispose()
 $fonts.Dispose()
 Write-Output "PICO labels rendered with $family to $output"

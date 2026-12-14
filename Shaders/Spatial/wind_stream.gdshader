@@ -1,5 +1,6 @@
 shader_type spatial;
 render_mode unshaded, cull_disabled, depth_draw_never;
+global uniform vec4 air_phase;
 
 #include "field_sampling.gdshaderinc"
 #include "toy_light.gdshaderinc"
@@ -20,7 +21,7 @@ void vertex() {
     float seed = VERTEX.y;
     vec2 center = (fract(VERTEX.xz + offset_uv) - 0.5) * world_size;
     float t = UV.x;
-    float arc = sin(seed * 42.0 + TIME * 1.7 + 5.0 * t);
+    float arc = sin(seed * 42.0 + air_phase.x + 5.0 * t);
     vec2 lateral = vec2(-direction.y, direction.x);
     vec2 p = center + direction * ((t - 0.5) * (2.6 + seed * 3.4 + intensity * 3.0))
                     + lateral * arc * (0.14 + 0.28 * seed);

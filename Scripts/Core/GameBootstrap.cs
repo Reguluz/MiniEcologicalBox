@@ -1,5 +1,6 @@
 using System.Linq;
 using Godot;
+using InModifiedYear.Audio;
 using InModifiedYear.Ecology;
 using InModifiedYear.Goals;
 using InModifiedYear.UI;
@@ -33,6 +34,7 @@ public partial class GameBootstrap : Node3D
     public GoalEvaluator Goals { get; private set; } = null!;
     public LatitudeCompass Compass { get; private set; } = null!;
     public TimeOfDay Lighting { get; private set; } = null!;
+    internal Soundscape Audio { get; private set; } = null!;
     public ModRegistry<DioramaConfig> Configs { get; } = new();
     public ModRegistry<SimulationParameters> SimulationConfigs { get; } = new();
 
@@ -46,7 +48,50 @@ public partial class GameBootstrap : Node3D
     private string _lifeSummary = "";
     private string _lifeDetails = "";
     private double _resetFeedback;
+    private Camera3D? _lens;
     private CameraAttributesPractical? _focus;
+    internal float FocusDistance { get; private set; }
+    private double _seconds;
+
+    // Fold each oscillator separately before conversion to GPU floats. A single
+    // modulo on seconds would reset waves with incommensurate frequencies.
+    private void Animate(double delta)
+    {
+        _seconds += delta;
+        float Angle(double rate) => (float)((_seconds * rate) % System.Math.Tau);
+        float Cycle(double rate) => (float)((_seconds * rate) % 1);
+        RenderingServer.GlobalShaderParameterSet("swell_phase", new Vector4(Angle(.92), Angle(1.16), Angle(1.44), Angle(.53)));
+        RenderingServer.GlobalShaderParameterSet("wave_phase", new Vector4(Angle(1.81), Angle(2.13), Angle(3.8), Angle(4.9)));
+        RenderingServer.GlobalShaderParameterSet("shore_phase", new Vector4(Angle(.29), Angle(.32), Angle(.44), Cycle(.34)));
+        RenderingServer.GlobalShaderParameterSet("air_phase", new Vector4(Angle(1.7), Angle(1.75), Angle(1.225), Cycle(.01)));
+        RenderingServer.GlobalShaderParameterSet("light_phase", new Vector4(Angle(.65), Angle(.72), Angle(.09), Angle(.22)));
+        RenderingServer.GlobalShaderParameterSet("guide_phase", new Vector4(Angle(3.6), Cycle(1.3), Cycle(.58), 0));
+    }
+
+    private void TrackFocus(double delta)
+    {
+        if (_lens == null || _focus == null || CameraController == null ||
+            Pipeline is not { Config: { } config } pipe) return;
+        var center = _lens.GetViewport().GetVisibleRect().GetCenter();
+        // The overview lens is vertically shifted. Use the actual optical ray
+        // and the same water/bed and relief reconstruction as the brush.
+        float target = _lens.GlobalPosition.DistanceTo(CameraController.GlobalPosition);
+        if (pipe.LatestSnapshot is { } snapshot &&
+            DioramaRayPicker.TryPick(_lens, center, config, snapshot, true, out var hit, out _,
+                pipe.DisplayHeightScale, pipe.DomainMeters))
+            target = _lens.ProjectRayOrigin(center).DistanceTo(hit);
+        target = Mathf.Max(1, target);
+        FocusDistance = FocusDistance == 0 ? target :
+            Mathf.Lerp(FocusDistance, target, 1 - Mathf.Exp(-10 * (float)delta));
+        float edit = ToolController?.ActiveTool != null ? 1 : 0;
+        float band = Mathf.Max(2.4f, FocusDistance * Mathf.Lerp(0.115f, 0.32f, edit));
+        _focus.DofBlurNearDistance = Mathf.Max(0.1f, FocusDistance - band);
+        _focus.DofBlurFarDistance = FocusDistance + band;
+        _focus.DofBlurNearTransition = Mathf.Max(3, FocusDistance * 0.29f);
+        _focus.DofBlurFarTransition = Mathf.Max(4, FocusDistance * 0.32f);
+        _focus.DofBlurAmount = Mathf.Lerp(_focus.DofBlurAmount, Mathf.Lerp(0.032f, 0.009f, edit),
+            1 - Mathf.Exp(-12 * (float)delta));
+    }
 
     public override void _EnterTree()
     {
@@ -169,7 +214,8 @@ public partial class GameBootstrap : Node3D
         }
 
         _weatherDetails = DebugPanel?.GetNodeOrNull<Label>("Grid/Weather");
-        _focus = CameraController?.GetNodeOrNull<Camera3D>("Camera3D")?.Attributes as CameraAttributesPractical;
+        _lens = CameraController?.GetNodeOrNull<Camera3D>("Camera3D");
+        _focus = _lens?.Attributes as CameraAttributesPractical;
         ProcessPriority = 1; // Update the HUD after the clock and camera.
         if (Ecology != null)
         {
@@ -184,7 +230,12 @@ public partial class GameBootstrap : Node3D
                 if (Renderer?.ContainerStyle?.Id != Scenario.DefaultContainerStyleId)
                     Renderer?.ApplyContainerStyle(Scenario.DefaultContainerStyleId);
             }
+            Audio = new Soundscape { Name = "Soundscape" };
+            AddChild(Audio);
             if (Scenario != null) GetNode<CozyScenarioHud>("CozyHud/ScenarioHud").Initialize(this);
+            if (ToolDock?.GetParent() is Control dock)
+                foreach (Button button in dock.FindChildren("*", "Button", true, false))
+                    button.Pressed += () => Audio.Touch();
             Ecology.EcologyUpdated += UpdateSpecies;
             UpdateSpecies();
         }
@@ -194,14 +245,8 @@ public partial class GameBootstrap : Node3D
     public override void _Process(double delta)
     {
         if (_resetFeedback > 0) _resetFeedback -= delta;
-        if (_focus != null && CameraController != null)
-        {
-            // Keep the pivot in focus through the full orbit zoom range.
-            float distance = CameraController.Distance;
-            float overview = Mathf.SmoothStep(CameraController.MinDistance, CameraController.InitialDistance, distance);
-            _focus.DofBlurNearDistance = distance * Mathf.Lerp(0.57f, 0.41f, overview);
-            _focus.DofBlurFarDistance = distance * Mathf.Lerp(1.32f, 1.62f, overview);
-        }
+        Animate(delta);
+        TrackFocus(delta);
         UpdateHud();
     }
 

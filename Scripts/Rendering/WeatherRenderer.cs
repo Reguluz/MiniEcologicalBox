@@ -7,6 +7,7 @@ namespace InModifiedYear.Rendering;
 // threshold. Climate changes vary visibility without re-seeding particles.
 public partial class WeatherRenderer : Node3D
 {
+    internal event System.Action<Vector3, bool>? Flash;
     [Export] public SimulationPipeline? Pipeline { get; set; }
     [Export] public TimeOfDay? Lighting { get; set; }
     [Export] public DioramaRenderer? Board { get; set; }
@@ -70,8 +71,10 @@ public partial class WeatherRenderer : Node3D
     private readonly System.Random _random = new(927);
     private MeshInstance3D _bolt = null!;
     private ShaderMaterial _boltMaterial = null!;
-    private Vector2 _advection, _drift, _front, _targetFront, _strike;
+    private double _fogX, _fogZ, _cloudX, _cloudZ;
+    private Vector2 _front, _targetFront, _strike;
     private Vector3 _charge;
+    private float _frontCover;
     private float _targetCover, _targetSnow, _targetStorm, _cover, _snow, _storm;
     private float _delay, _age;
     private bool _groundStrike;
@@ -114,8 +117,10 @@ public partial class WeatherRenderer : Node3D
 
     private void ResetSky()
     {
-        _advection = _drift = _front = _targetFront = _strike = Vector2.Zero;
+        _fogX = _fogZ = _cloudX = _cloudZ = 0;
+        _front = _targetFront = _strike = Vector2.Zero;
         _cover = _snow = _storm = _targetCover = _targetSnow = _targetStorm = 0;
+        _frontCover = 0;
         _age = 10;
         _delay = 0.6f;
         _bolt.Hide();
@@ -143,12 +148,28 @@ public partial class WeatherRenderer : Node3D
         }
         float area = s.RainRate.Length;
         float wind = Mathf.SmoothStep(1.35f, 2.36f, p.WindSpeed);
-        _targetStorm = Mathf.SmoothStep(0.003f, 0.032f, core / area) * wind;
+        _frontCover = Mathf.SmoothStep(0.003f, 0.032f, core / area);
+        _targetStorm = _frontCover * wind;
         _targetSnow = Mathf.SmoothStep(0.025f, 0.55f, snow / area + 2 * snowCore / area);
         _targetCover = Mathf.Max(Mathf.SmoothStep(0.65f, 3.6f, (rain + snow) / area),
             Mathf.Max(Mathf.Min(_targetStorm, 3 * core / area), _targetSnow * (0.66f + 0.34f * wind)));
         if (core > 0)
-            _targetFront = ((center / core + Vector2.One * 0.5f) / s.Resolution - Vector2.One * 0.5f) * Pipeline.Config!.WorldSize;
+        {
+            // A centroid can lie over dry ground between separate rain bands.
+            // Anchor the rain cloud in the nearest active core instead.
+            center /= core;
+            float best = float.PositiveInfinity;
+            for (int i = 0; i < s.RainRate.Length; i++)
+            {
+                float mm = s.RainRate[i] * 1000;
+                if (mm <= 2) continue;
+                Vector2 cell = new(i % s.Resolution, i / s.Resolution);
+                float score = center.DistanceSquaredTo(cell) + 16 * (1 - Mathf.SmoothStep(2, 4.2f, mm));
+                if (score >= best) continue;
+                best = score;
+                _targetFront = ((cell + Vector2.One * 0.5f) / s.Resolution - Vector2.One * 0.5f) * Pipeline.Config!.WorldSize;
+            }
+        }
     }
 
     private float Lightning(float dt, Vector3 origin)
@@ -180,7 +201,9 @@ public partial class WeatherRenderer : Node3D
                 float relief = Pipeline.DisplayHeightScale * Mathf.Pow(factor, 0.56f);
                 var ground = new Vector3(_strike.X, (y + water) * relief - 0.32f, _strike.Y);
                 _bolt.Mesh = LightningBolt.Build(origin, ground, _random);
+                Flash?.Invoke(ToGlobal(ground), true);
             }
+            else Flash?.Invoke(ToGlobal(origin), false);
         }
         // The in-cloud leader precedes the return stroke and a weaker echo.
         float pulse = Mathf.SmoothStep(0, 0.07f, _age) * Mathf.Exp(-9 * Mathf.Max(0, _age - 0.12f))
@@ -201,15 +224,19 @@ public partial class WeatherRenderer : Node3D
         _snow = Mathf.Lerp(_snow, _targetSnow, blend);
         _storm = Mathf.Lerp(_storm, _targetStorm, blend);
         Vector2 wind = p.GetNormalizedWindDirection() * p.WindSpeed;
-        _drift = (_drift + wind * dt * 0.46f).PosMod(Pipeline.Config!.WorldSize);
+        float size = Pipeline.Config!.WorldSize;
+        _cloudX = (_cloudX + wind.X * delta * .46) % size;
+        _cloudZ = (_cloudZ + wind.Y * delta * .46) % size;
+        var drift = new Vector2((float)_cloudX, (float)_cloudZ);
         _front = _front.Lerp(_targetFront, 1 - Mathf.Exp(-dt * 3));
         float blizzard = _snow * Mathf.SmoothStep(0.85f, 2.35f, p.WindSpeed);
-        _advection += wind * dt * 1.6f;
+        // Each mist lattice repeats after 128 cells of 42 metres.
+        _fogX = (_fogX + wind.X * delta * 1.6) % (128 * 42);
+        _fogZ = (_fogZ + wind.Y * delta * 1.6) % (128 * 42);
         _materials[0].SetShaderParameter("wind", wind);
-        _materials[1].SetShaderParameter("advection", _advection);
+        _materials[1].SetShaderParameter("advection", new Vector2((float)_fogX, (float)_fogZ));
         foreach (var material in _materials) material.SetShaderParameter("blizzard", blizzard);
 
-        float size = Pipeline.Config!.WorldSize;
         var sun = Lighting.SunDirection.Y >= 0 ? Lighting.SunDirection : Lighting.MoonDirection;
         var camera = GetViewport().GetCamera3D();
         Vector3 eye = camera?.GlobalPosition ?? Vector3.Up * 64;
@@ -222,23 +249,24 @@ public partial class WeatherRenderer : Node3D
             // directly over the front, so the channel always starts inside it.
             var node = _clouds[i];
             float scale = 0.93f + 0.18f * Mathf.Sin(i * 17 + 1);
-            Vector2 pos = new Vector2(i * 0.382f + 0.18f, i * 0.237f + 0.27f) * size + _drift;
+            Vector2 pos = new Vector2(i * 0.382f + 0.18f, i * 0.237f + 0.27f) * size + drift;
             pos = pos.PosMod(size) - Vector2.One * (size / 2);
             float fade = 1 - Mathf.SmoothStep(0.36f, 0.5f, Mathf.Max(Mathf.Abs(pos.X), Mathf.Abs(pos.Y)) / size);
             node.Position = i == 0 ? origin : new(pos.X, 12 + 3.3f * (i % 3), pos.Y);
             node.Scale = new Vector3(20 + 13 * _cover, 8 + 6 * _cover, 13 + 11 * _cover) * (i == 0 ? 1.0f : scale);
             // Keep fair-weather cumuli light. Rain clouds and their shadows
             // are driven by the actual footprint underneath each volume.
-            float local = 0;
+            float local = 0, localSnow = 0;
             if (Pipeline.LatestSnapshot is { } snapshot)
             {
                 var uv = new Vector2(node.Position.X, node.Position.Z) / size + Vector2.One * 0.5f;
                 int n = snapshot.Resolution;
                 int cell = snapshot.GetCellIndex((int)(uv.X * n), (int)(uv.Y * n));
                 local = Mathf.SmoothStep(0.65f, 3.6f, 1000 * snapshot.RainRate[cell]);
+                localSnow = Mathf.SmoothStep(0.2f, 2.8f, 1000 * snapshot.SnowRate[cell]);
             }
-            float cloud = Mathf.Max(local, _snow);
-            float opacity = i == 0 ? _storm * local : fade * (i > 5 ? cloud : 0.64f + 0.36f * cloud);
+            float cloud = Mathf.Max(local, localSnow);
+            float opacity = i == 0 ? _frontCover * local : fade * (i > 5 ? cloud : 0.64f + 0.36f * cloud);
             Vector3 relative = eye - node.Position;
             float clear = Mathf.SmoothStep(18, 35, relative.Length());
             float nearSide = camera == null ? 0 : node.Position.Dot(camera.GlobalBasis.Z with { Y = 0 });
@@ -248,7 +276,7 @@ public partial class WeatherRenderer : Node3D
             if (node.Visible)
             {
                 var mat = (ShaderMaterial)node.MaterialOverride;
-                mat.SetShaderParameter("weather", new Vector4(cloud, _snow, flash, opacity * clear));
+                mat.SetShaderParameter("weather", new Vector4(cloud, localSnow, flash, opacity * clear));
                 mat.SetShaderParameter("source_dir", sun);
                 mat.SetShaderParameter("charge", _charge);
             }

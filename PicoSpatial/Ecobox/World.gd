@@ -2,6 +2,7 @@ extends RefCounted
 ## One generator per box. Only the worker accesses the cached, unshaded ground.
 const LandscapeGlb = preload("res://Ecobox/LandscapeGlb.gd")
 const Terrain = preload("res://Ecobox/Terrain.gd")
+const Soundscape = preload("res://Ecobox/Soundscape.gd")
 const Habitat = preload("res://Ecobox/Habitat.gd")
 const FORMS := Terrain.FORMS
 const BIOMES := ["rainforest", "temperate", "arid", "alpine", "tundra"]
@@ -9,6 +10,7 @@ const SPANS := Terrain.SPANS
 const START_SEED := 7
 
 var _seed := -1
+var _atlas := Terrain.MasterHeight.new()
 var _span := 0
 var _land: Terrain
 var _ground: Array
@@ -17,16 +19,20 @@ var _ground: Array
 func prepare(world_seed: int, meters: int, age: int, native: bool) -> Dictionary:
 	meters = Terrain.valid_span(meters)
 	if world_seed != _seed or meters != _span:
+		if world_seed != _seed and not _atlas.generate(world_seed):
+			return {}
 		_land = Terrain.new()
-		_ground = _land.generate(world_seed, meters)
+		_ground = _land.generate(world_seed, meters, _atlas)
 		_seed = world_seed
 		_span = meters
-	var surfaces := Habitat.populate(_land, _ground, world_seed, meters, age)
+	var species := {}
+	var surfaces := Habitat.populate(_land, _ground, world_seed, meters, age, species)
 	var summit := Terrain.SEA
 	for surface: Array in surfaces:
 		for point: Vector3 in surface[Mesh.ARRAY_VERTEX]:
 			summit = maxf(summit, point.y)
 	var result := {
+		"acoustics": Soundscape.scan(_land, species),
 		"world_seed": world_seed, "meters": meters, "age": age, "landform": _land.landform,
 		"biome": _land.biome, "latitude": _land.latitude, "temperature": _land.temperature,
 		"rainfall": _land.rainfall, "wind": _land.wind, "salinity": _land.salinity, "summit": summit,

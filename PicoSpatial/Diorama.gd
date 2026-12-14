@@ -1,6 +1,9 @@
 extends Node3D
 ## The last complete box stays visible until PICO acknowledges its replacement.
 const World = preload("res://Ecobox/World.gd")
+const Soundscape = preload("res://Ecobox/Soundscape.gd")
+const TRACK_X := 0.018
+const TRACK_LENGTH := 0.16
 const SETTINGS := "user://ecobox.cfg"
 const STAGE_SECONDS := 32.0
 const PUBLISH_TIMEOUT := 20.0
@@ -24,12 +27,17 @@ var _pending: Dictionary
 var _waiting := 0.0
 var _failed := false
 var _dragging := false
+var _slider := -1
+@onready var sound := Soundscape.new()
 var _rng := RandomNumberGenerator.new()
 
 
 func _ready() -> void:
 	_rng.randomize()
 	current = get_meta("initial_world")
+	table.add_child(sound)
+	sound.set_world(current)
+	_refresh_mix()
 	$PicoSpatialRuntime.entity_tapped.connect(_tap)
 	$PicoSpatialRuntime.entity_dragged.connect(_drag)
 	if Engine.has_singleton("PicoSpatialBridge"):
@@ -123,7 +131,11 @@ func _published(revision: int, success: bool) -> void:
 		_fail()
 		return
 	var old_span: int = current.meters
+	var advanced: bool = _pending.age > current.age
 	current = _pending
+	sound.set_world(current)
+	if advanced and not paused:
+		sound.touch("complete" if current.age == 2 else "step")
 	_pending = {}
 	_waiting = 0
 	busy = false
@@ -166,10 +178,31 @@ func _only(group: Node, active: String) -> void:
 
 
 func _tap(target: Node3D) -> void:
+	if not target.is_visible_in_tree():
+		return
+	if target == $Controls/Volume:
+		$Mixer.visible = not $Mixer.visible
+		_slider = -1
+		_refresh_mix()
+		sound.touch()
+		return
+	if $Mixer.is_ancestor_of(target):
+		var i := Soundscape.BUSES.find(target.get_parent().name)
+		if i >= 0:
+			if target.name == &"Toggle":
+				sound.set_mix(i, sound.level(i), not sound.muted(i))
+			else:
+				sound.set_mix(i, sound.level(i) + (0.05 if target.name == &"More" else -0.05), false)
+			_refresh_mix()
+			sound.touch()
+		return
 	if target == $Controls/Pause:
 		paused = not paused
+		sound.set_paused(paused)
+		sound.touch()
 		_refresh()
 	elif not busy:
+		sound.touch()
 		if target == $Controls/Shuffle:
 			_request(_roll(), current.meters, 0)
 		elif target == $Controls/Reset:
@@ -180,6 +213,19 @@ func _tap(target: Node3D) -> void:
 			_scale_world(1)
 
 
+func _refresh_mix() -> void:
+	_only($Controls/Volume/Faces, "CloseMix" if $Mixer.visible else "Volume")
+	for i in Soundscape.BUSES.size():
+		var row := $Mixer.get_node(NodePath(Soundscape.BUSES[i]))
+		var value := sound.level(i)
+		row.get_node("Track/Knob").position = Vector3((value - 0.5) * TRACK_LENGTH, 0, 0.015)
+		var fill: Node3D = row.get_node("Track/Fill")
+		fill.visible = not sound.muted(i) and value > 0.0
+		fill.scale.x = maxf(0.001, value)
+		fill.position.x = (value - 1.0) * TRACK_LENGTH * 0.5
+		_only(row.get_node("Toggle/Faces"), "Unmute" if sound.muted(i) else "Mute")
+
+
 func _scale_world(direction: int) -> void:
 	var index := World.SPANS.find(current.meters)
 	var span: int = World.SPANS[wrapi(index + direction, 0, World.SPANS.size())]
@@ -187,8 +233,17 @@ func _scale_world(direction: int) -> void:
 
 
 func _drag(target: Node3D, delta: Vector3) -> void:
+	if target.name == &"Track" and $Mixer.is_ancestor_of(target):
+		target.position = Vector3(TRACK_X, 0, 0)
+		var i := Soundscape.BUSES.find(target.get_parent().name)
+		if i >= 0 and $Mixer.visible:
+			sound.set_mix(i, sound.level(i) + delta.x / TRACK_LENGTH, false)
+			_refresh_mix()
+		return
 	if target == table:
 		table.position = Vector3.ZERO
+		if $Mixer.visible:
+			return
 		table.rotate_y(delta.x * 5.0)
 		$Tilt.rotation.x = clampf($Tilt.rotation.x - delta.y * 2.0, 0.08, 0.46)
 
@@ -221,20 +276,29 @@ func _unhandled_input(event: InputEvent) -> void:
 		match event.keycode:
 			KEY_N: _tap($Controls/Shuffle)
 			KEY_R: _tap($Controls/Reset)
+			KEY_M: _tap($Controls/Volume)
+			KEY_ESCAPE:
+				if $Mixer.visible:
+					_tap($Controls/Volume)
 			KEY_SPACE: _tap($Controls/Pause)
 			KEY_S: _scale_world(1)
 			KEY_A: table.rotate_y(-PI / 8)
 			KEY_D: table.rotate_y(PI / 8)
+	elif event is InputEventMouseMotion and _slider >= 0:
+		_desktop_mixer(event.position)
 	elif event is InputEventMouseMotion and _dragging:
 		_drag(table, Vector3(event.relative.x, -event.relative.y, 0) * 0.001)
 	elif event is InputEventMouseButton:
 		if event.pressed and event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
 			_scale_world(-1 if event.button_index == MOUSE_BUTTON_WHEEL_UP else 1)
 		if event.button_index == MOUSE_BUTTON_LEFT:
+			_slider = -1
 			_dragging = event.pressed and not _desktop_button(event.position)
 
 
 func _desktop_button(point: Vector2) -> bool:
+	if $Mixer.visible and _desktop_mixer(point):
+		return true
 	var camera := get_viewport().get_camera_3d()
 	if not camera:
 		return false
@@ -248,6 +312,30 @@ func _desktop_button(point: Vector2) -> bool:
 				_tap(button)
 				return true
 	return false
+
+
+func _desktop_mixer(point: Vector2) -> bool:
+	var camera := get_viewport().get_camera_3d()
+	var panel: Node3D = $Mixer
+	var hit: Variant = Plane(panel.global_basis.z, panel.global_position).intersects_ray(
+			camera.project_ray_origin(point), camera.project_ray_normal(point))
+	if hit == null:
+		return false
+	var local := panel.to_local(hit)
+	for i in Soundscape.BUSES.size():
+		var row: Node3D = panel.get_node(NodePath(Soundscape.BUSES[i]))
+		if _slider == i or (_slider < 0 and absf(local.y - row.position.y) < 0.03):
+			if _slider == i or absf(local.x - TRACK_X) <= TRACK_LENGTH * 0.55:
+				_slider = i
+				sound.set_mix(i, (local.x - TRACK_X) / TRACK_LENGTH + 0.5, false)
+				_refresh_mix()
+				return true
+			for action in ["Less", "More", "Toggle"]:
+				var button: Node3D = row.get_node(action)
+				if absf(local.x - button.position.x) < (0.042 if action == "Toggle" else 0.027):
+					_tap(button)
+					return true
+	return absf(local.x) < 0.285 and absf(local.y) < 0.191
 
 
 func _exit_tree() -> void:

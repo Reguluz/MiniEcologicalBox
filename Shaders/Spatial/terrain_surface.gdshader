@@ -1,5 +1,6 @@
 shader_type spatial;
 render_mode cull_back, diffuse_burley, specular_schlick_ggx;
+global uniform vec4 light_phase;
 
 #include "field_sampling.gdshaderinc"
 #include "toy_light.gdshaderinc"
@@ -87,7 +88,14 @@ SamplePair terrain_layers(Lattice grid, float coverage[7]) {
         // The final 1x1 mip is the per-material mean in linear space.
         SamplePair mean = SamplePair(textureLod(substrates, vec3(0.5, 0.5, slice), 9.0),
                                      textureLod(substrates, vec3(0.5, 0.5, slice+1.0), 9.0));
-        SamplePair layer = StochasticSampling(grid, slice, mean);
+        // A footprint spanning most of an eight-metre tile converges to
+        // its final mip. Skip the three stochastic taps once fully integrated.
+        float coarse = smoothstep(0.19, 0.43, max(length(grid.dx),length(grid.dy)));
+        SamplePair layer = mean;
+        if (coarse < 1.0) {
+            SamplePair detail = StochasticSampling(grid, slice, mean);
+            layer = SamplePair(mix(detail.shape,mean.shape,coarse),mix(detail.paint,mean.paint,coarse));
+        }
         // High stones protrude through snow, grass and silt. Preserve differences
         // between biome means, compensating variance only in the local details.
         float weight = coverage[i] * exp2(3.5 * (layer.shape.b - mean.shape.b));
@@ -105,6 +113,25 @@ SamplePair terrain_layers(Lattice grid, float coverage[7]) {
 
 uniform sampler2D niche_highlight_tex : filter_linear, repeat_disable;
 uniform bool niche_active = false;
+
+// Compact gradient kernels on a triangular lattice. Both the value and
+// slope vanish at the support radius, including across triangle edges.
+float sand_kernel(ivec2 cell, vec2 d) {
+    float r = max(0.5 - dot(d,d), 0.0);
+    float a = TAU * corner_noise(cell);
+    r *= r;
+    return r*r*dot(d,vec2(cos(a),sin(a)));
+}
+
+float sand_noise(vec2 p) {
+    vec2 cell = floor(p + dot(p,vec2(0.366025404)));
+    vec2 d = p - cell + dot(cell,vec2(0.211324865));
+    ivec2 step_dir = d.x > d.y ? ivec2(1,0) : ivec2(0,1);
+    ivec2 i = ivec2(cell);
+    float n = sand_kernel(i,d) + sand_kernel(i+step_dir,d-vec2(step_dir)+0.211324865)
+            + sand_kernel(i+ivec2(1),d-0.577350269);
+    return 48.0*n*(1.0-smoothstep(0.28,0.89,length(fwidth(p))));
+}
 
 void vertex() {
     VERTEX.y = surface_y(UV);
@@ -128,13 +155,21 @@ void fragment() {
     // Rotate the metric noise bands independently of both simulation grids.
     // Warp only the cover lookup, leaving terrain, water and roots registered.
     vec2 q = mat2(vec2(0.8,0.6), vec2(-0.6,0.8)) * meters;
-    float patch = smooth_grain(q * 0.23);
+    // In water a single square value-noise field used to control gravel,
+    // tint AND slope classification. Its 4.35 m cells survived refraction.
+    float submerged = smoothstep(0.0,0.32,water.r);
+    vec2 bar = vec2(sand_noise(q*0.031+4.7),sand_noise(meters*0.043-8.2));
+    vec2 bed_uv = meters + 4.2*bar;
+    float shoal = sand_noise(bed_uv*vec2(0.049,0.088));
+    float wash = sand_noise((q+bar.yx*1.6)*0.176);
+    float patch = mix(smooth_grain(q * 0.23),0.5+0.29*wash+0.21*shoal,submerged);
     float broad_patch = smooth_grain(q * 0.037 + 0.52 * patch);
     float fleck = smooth_grain(meters * 0.87);
     float organic = 0.54 * patch + 0.30 * broad_patch + 0.16 * fleck - 0.5;
     float reach = 1.0 + 0.005 * length(meters);
     vec2 drift = vec2(organic, smooth_grain(q * 0.17 + 4.3) - 0.5);
-    float cover = atlas_value(plant_cover, meters + drift * (2.5 * reach));
+    vec2 stands = atlas_pair(plant_cover, meters + drift * (2.5 * reach));
+    float cover = stands.r;
     cover = clamp(cover + 1.7 * organic * cover * (1.0 - cover), 0.0, 1.0);
 
     // Classify the hillside on a wider baseline than the shading normal.
@@ -161,10 +196,21 @@ void fragment() {
     float turf = green * aa_ramp(0.18, 0.70, moisture)
                * (1.0 - aa_ramp(0.015, 0.09, water.r));
     turf = max(turf * (1.0 - shore), 0.78 * marsh) * smoothstep(0.025,0.68,cover);
+    // Classify exposed ground from local temperature and retained soil
+    // water. Established cover cannot turn a hot, dry sand sheet green.
+    float hot = aa_ramp(18.0,25.5,climate.r);
+    float dryland = 1.0-aa_ramp(0.16,0.32,wet+0.08*organic);
+    float desert = dryland * aa_ramp(9.0,19.0,climate.r);
+    float jungle = hot * aa_ramp(0.44,0.65,wet);
+    float savanna = hot * (1.0-dryland) * (1.0-aa_ramp(0.41,0.60,wet));
+    float cold = 1.0-aa_ramp(2.0,11.0,climate.r);
+    turf *= (1.0-desert)*(1.0-0.65*savanna);
     float mud = shore * aa_ramp(0.37, 0.84, wet) * (1.0 - aa_ramp(0.05, 0.32, water.r));
     float loam = (1.0 - shore) * aa_ramp(0.10, 0.50, wet);
+    loam = mix(loam,0.0,desert);
     float rock = max(aa_ramp(21.0, 43.0, incline), 1.0 - aa_ramp(0.01, 0.22, sediment));
     float scree = max(aa_ramp(12.0, 32.0, incline), 1.0 - aa_ramp(0.06, 0.36, sediment));
+    scree = max(scree, cold*(0.4+0.45*patch));
     // A few centimetres already hide most of the exposed soil.
     float snow = aa_ramp(0.008, 0.135, geo.a);
 
@@ -174,10 +220,18 @@ void fragment() {
     float dry = earth * (1.0 - mud);
     float coverage[7] = {dry*(1.0-loam), dry*loam, soil*turf, earth*mud,
                          loose*scree, (1.0-snow)*rock, snow};
-    // Distribute submerged gravel through the same metric material stack.
-    float stones = smoothstep(0.04,0.36,water.r) * smoothstep(0.25,0.74,patch) * 0.72;
-    for (int i = 0; i < 7; i++) coverage[i] *= 1.0 - stones;
-    coverage[4] += stones;
+    // Fine sand settles in hollows. Exposed flanks retain gravel. Keep
+    // these weights independent of the coarse land cover and colour masks.
+    float scour = smoothstep(4.0,31.0,incline);
+    float stones = 0.13 + 0.28*scour + 0.23*smoothstep(-0.55,0.61,bar.x-0.44*shoal);
+    float silt = (0.15+0.22*smoothstep(0.26,1.55,sediment))*(1.0-scour);
+    float sand = 1.0-stones-silt;
+    float exposed_bed = smoothstep(24.0,49.0,incline);
+    for (int i = 0; i < 7; i++) coverage[i] *= 1.0 - submerged;
+    coverage[0] += submerged*sand*(1.0-exposed_bed);
+    coverage[1] += submerged*silt;
+    coverage[4] += submerged*stones;
+    coverage[5] += submerged*sand*exposed_bed;
 
     // One eight-metre tile at every domain size. The vertical coordinate
     // includes the tray's display relief, keeping grains round on a cliff.
@@ -221,8 +275,23 @@ void fragment() {
     tint *= 1.0 + (0.12+0.16*rock)*(channel-0.37);
     float iron = smooth_grain(vec2(metric.x + 0.65*metric.z, metric.y) * vec2(0.09,0.32) + 0.23*patch);
     tint *= 1.0 + coverage[5] * vec3(0.47, 0.25, 0.075) * (iron-0.5);
+    // Preserve the triplanar grains and slope normals. Warm oxide bands
+    // and cool lichen bleach the exposed minerals as well as the ground litter.
+    float exposed = (1.0-snow)*(1.0-smoothstep(0.01,0.28,water.r));
+    float lightness = dot(tint,vec3(0.3,0.58,0.12));
+    vec3 palette = mix(tint,tint*vec3(0.74,1.18,0.93),turf);
+    palette = mix(palette,lightness*vec3(0.24,0.79,0.45)*(0.72+0.38*fleck),jungle*0.91);
+    vec3 oxide = mix(vec3(1.19,0.38,0.14),vec3(1.93,1.39,0.38),smoothstep(0.21,0.74,grove+organic));
+    palette = mix(palette,lightness*oxide,savanna);
+    vec3 dune = mix(vec3(1.7,0.56,0.16),vec3(2.1,1.28,0.5),broad_patch);
+    palette = mix(palette,(lightness+0.065)*dune,desert);
+    vec3 frost = mix(vec3(0.51,0.76,0.85),vec3(0.97,1.04,0.75),patch);
+    palette = mix(palette,lightness*frost,cold*0.91);
+    tint = mix(tint,palette,exposed);
     // Refracted sun patterns on the bed, attenuated in deep water.
-    float web = abs(sin(2.7*p.x+sin(p.y*2.3+TIME*0.65))+sin(3.1*p.y+0.8*sin(p.x+TIME*0.72)));
+    vec2 caustic = p + 0.64*bar + vec2(0.42,-0.34)*wash;
+    float web = abs(sin(2.7*caustic.x+sin(caustic.y*2.3+light_phase.x))
+                  + sin(3.1*caustic.y+0.8*sin(caustic.x+light_phase.y)));
     tint *= 1.0 + 0.36*(1.0-aa_ramp(0.0,0.18,web))*smoothstep(0.1,1.0,water.r)
                   * exp(-water.r*0.24)*(1.0-smoothstep(0.55,1.95,footprint));
     tint *= 1.0 + 0.18 * coverage[5] * organic;
@@ -230,6 +299,12 @@ void fragment() {
     float canopy = coverage[2] * smoothstep(0.3,2.6,footprint);
     tint *= 1.0 + canopy * (vec3(0.47,0.29,0.19)*(grove-0.5)
           + vec3(0.39,0.31,0.17)*(broad_patch-0.5));
+    float forest = smoothstep(0.08,0.54,stands.g) * smoothstep(0.52,2.5,footprint)
+                 * exposed * (1.0-desert) * (1.0-0.82*rock);
+    float crowns = smooth_grain(q*0.106 + 0.38*patch);
+    float gaps = smoothstep(0.26,0.68,0.50*grove + 0.27*broad_patch + 0.23*crowns);
+    vec3 needles = mix(vec3(0.13,0.28,0.051),vec3(0.027,0.133,0.095),max(cold,jungle));
+    tint = mix(tint,needles*(0.45+1.1*crowns),forest*(0.18+0.72*gaps));
     bump -= world_normal * dot(world_normal, bump);
     NORMAL = mat3(VIEW_MATRIX) * normalize(world_normal + 2.0 * bump);
     AO = clamp(cavity_ao, 0.0, 1.0);

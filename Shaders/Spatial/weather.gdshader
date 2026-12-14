@@ -1,5 +1,6 @@
 shader_type spatial;
 render_mode unshaded, cull_disabled, depth_draw_never, blend_mix;
+global uniform vec4 air_phase;
 
 #include "field_sampling.gdshaderinc"
 #include "toy_light.gdshaderinc"
@@ -49,18 +50,18 @@ void vertex() {
         float pixel = clamp(distance_to_eye / VIEWPORT_SIZE.y, 0.002, 0.085);
         opacity *= smoothstep(0.4, 2.0, distance_to_eye);
         if (snow > 0.5) {
-            phase = fract(TIME * (0.26 + 0.13 * seed) + seed);
+            phase = fract(air_phase.w * round(26.0 + 13.0 * seed) + seed);
             float fall = 1.0 - phase;
-            float sway = TIME * 1.75 + seed * 90.0;
+            float sway = air_phase.y + seed * 90.0;
             center.xz += -flow * fall * (0.64+blizzard*2.5)
-                       + vec2(sin(sway), cos(sway * 0.7)) * (0.16+blizzard*0.47);
+                       + vec2(sin(sway), cos(air_phase.z + seed * 63.0)) * (0.16+blizzard*0.47);
             center.y += fall * (4.4+blizzard*(5.0+6.0*seed));
             opacity *= smoothstep(0.0, 0.14, fall) * smoothstep(0.0, 0.24, phase) * 0.88;
             vec3 gust = vec3(-flow.x,1.0,-flow.y);
             VERTEX = center + (side*corner.x + (up+0.29*blizzard*gust)*corner.y)
                    * (0.014+0.036*seed+pixel*(0.52+0.62*seed));
         } else {
-            phase = fract(TIME * (1.52 + seed * 0.58) + seed);
+            phase = fract(air_phase.w * round(152.0 + seed * 58.0) + seed);
             if (phase < 0.86) {
                 vec3 slope = vec3(-flow.x * 0.14, 1.0, -flow.y * 0.14);
                 center += slope * ((2.2+(6.4+5.5*seed)*strength) * (1.0 - phase / 0.86));

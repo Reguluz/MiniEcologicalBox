@@ -46,6 +46,7 @@ func _compose() -> bool:
 	stage.set_meta("initial_world", first)
 	_header(first)
 	_controls()
+	_mixer()
 	_sky(table)
 	for moving in [tilt, table] + table.get_node("Birds").get_children() + stage.get_node("Sky").get_children():
 		moving.set_meta("pico_animated", true)
@@ -109,7 +110,7 @@ func _card(size: Vector2, depth: float, material: StandardMaterial3D) -> ArrayMe
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	st.set_material(material)
 	var edge := PackedVector3Array()
-	var r := size.y * 0.45
+	var r := minf(0.038, minf(size.x, size.y) * 0.45)
 	for corner in 4:
 		var angle := PI * 0.5 * corner
 		var center := Vector2.from_angle(angle + PI * 0.25).sign() * (size * 0.5 - Vector2.ONE * r)
@@ -135,9 +136,10 @@ func _card(size: Vector2, depth: float, material: StandardMaterial3D) -> ArrayMe
 	return st.commit()
 
 
-func _frame(parent: Node3D, size: Vector2) -> void:
+func _frame(parent: Node3D, size: Vector2, color := CREAM) -> void:
 	var material := StandardMaterial3D.new()
-	material.albedo_color = CREAM
+	material.albedo_color = color
+	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	_mesh(parent, "Frame", _card(size, 0.012, material), Vector3(0, 0, -0.001))
 
 
@@ -153,7 +155,7 @@ func _face(parent: Node, id: String, size: Vector2, pos := Vector3.ZERO) -> Mesh
 		var material := StandardMaterial3D.new()
 		material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 		material.albedo_texture = ImageTexture.create_from_image(image)
-		if id == "Header" or is_equal_approx(size.x, 0.15):
+		if id in ["Header", "MixPanel", "Less", "More", "Mute", "Unmute"] or is_equal_approx(size.x, 0.15):
 			faces[id] = _card(size, 0, material)
 		else:
 			var quad := QuadMesh.new()
@@ -188,8 +190,8 @@ func _header(first: Dictionary) -> void:
 func _controls() -> void:
 	var controls := _group(stage, "Controls", Vector3(0, -0.318, 0.482))
 	controls.rotation.x = -0.65
-	for id: String in ["Shuffle", "Reset", "Scale", "Pause"]:
-		var x := (controls.get_child_count() - 1.5) * 0.17
+	for id: String in ["Shuffle", "Reset", "Scale", "Pause", "Volume"]:
+		var x := (controls.get_child_count() - 2.0) * 0.17
 		var button := _group(controls, id, Vector3(x, 0, 0))
 		button.set_meta("pico_selectable", true)
 		_frame(button, Vector2(0.158, 0.066))
@@ -200,8 +202,45 @@ func _controls() -> void:
 			keys = World.SPANS.map(func(span): return "M%d" % span)
 		elif id == "Pause":
 			keys.append("Play")
+		elif id == "Volume":
+			keys.append("CloseMix")
 		for key in keys:
 			_face(labels, key, Vector2(0.15, 0.058)).visible = key == keys[0]
+
+
+func _mixer() -> void:
+	# Keep the rear of the panel clear of the rotating tray, including its
+	# front corner at maximum tilt, within the 62 cm window half-depth.
+	var mixer := _group(stage, "Mixer", Vector3(0, 0.07, 0.519))
+	mixer.rotation.x = -0.35
+	_frame(mixer, Vector2(0.57, 0.382))
+	_face(mixer, "MixPanel", Vector2(0.56, 0.372))
+	var colors := ["ca9251", "639eae", "6aa276", "b28b73"]
+	for i in 4:
+		var row := _group(mixer, Game.Soundscape.BUSES[i], Vector3(0, (234 - 214 * i) / 3000.0, 0.004))
+		var track := _group(row, "Track", Vector3(Game.TRACK_X, 0, 0))
+		track.set_meta("pico_draggable", true)
+		track.set_meta("pico_animated", true)
+		_box(track, "Rail", Vector3(Game.TRACK_LENGTH, 0.011, 0.005), Color("c5c8bc"), Vector3.ZERO)
+		var fill := _group(track, "Fill")
+		fill.set_meta("pico_animated", true)
+		_box(fill, "Ink", Vector3(Game.TRACK_LENGTH, 0.012, 0.005), Color(colors[i]), Vector3(0, 0, 0.003))
+		var knob := _group(track, "Knob")
+		knob.set_meta("pico_animated", true)
+		_frame(knob, Vector2(0.027, 0.044), Color("345f53"))
+		for key in ["Less", "More", "Toggle"]:
+			var x := Game.TRACK_X + (-0.118 if key == "Less" else 0.118)
+			if key == "Toggle":
+				x = 0.217
+			var button := _group(row, key, Vector3(x, 0, 0))
+			button.set_meta("pico_selectable", true)
+			var size := Vector2(0.08 if key == "Toggle" else 0.05, 0.05)
+			_frame(button, size + Vector2(0.004, 0.004))
+			var labels := _group(button, "Faces")
+			labels.set_meta("pico_selectable", false)
+			for label in (["Mute", "Unmute"] if key == "Toggle" else [key]):
+				_face(labels, label, size).visible = label != "Unmute"
+	mixer.hide()
 
 
 func _sky(table: Node3D) -> void:
@@ -256,8 +295,8 @@ func _desktop_preview() -> void:
 	light.light_energy = 1.13
 	light.shadow_enabled = true
 	light.directional_shadow_max_distance = 3.0
-	light.shadow_bias = 0.025
-	light.shadow_normal_bias = 0.5
+	light.shadow_bias = 0.1
+	light.shadow_normal_bias = 1.0
 	var env := Environment.new()
 	env.background_mode = Environment.BG_COLOR
 	env.background_color = Color("9cc9da")
