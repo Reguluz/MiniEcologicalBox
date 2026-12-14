@@ -2,6 +2,10 @@
 
 本仓库为 **InModifiedYear** 的游戏工程仓库（引擎：Godot 4.7.1，脚本：.NET 8 / C#，核心地形气候模拟：GLSL Compute Shader）。
 
+## PICO 分支
+
+桌面工程仍从本目录打开。[PICO 空间沙盘](PicoSpatial/README.md) 位于独立的 Godot 子项目中。在 Windows PowerShell 中运行 `.\PicoSpatial\Build.ps1` 可以重新烘焙、测试并生成 `Export\InModifiedYear-PICO.apk`。
+
 ## 协作与目录规范
 - **规划与交接文档**：所有玩法设计、数值公式、系统架构与交接任务单均位于 `../docs/`，请勿在本工程内重复存放大型设计文档。
 - **临时文件**：编译日志、测试脚本、临时截图与中间产物请统一输出至 `../temp/`，该目录允许随时清空且不纳入 Git 管理。

@@ -1,0 +1,9 @@
+.godot/
+!export_presets.cfg
+/Generated/
+/build/*
+!/build/.gdignore
+native/**/build/
+native/.gradle/
+native/local.properties
+*.apk

@@ -1,0 +1,218 @@
+package dev.godot.picospatial
+
+import android.util.Log
+import com.pico.spatial.core.ecs.Entity
+import com.pico.spatial.core.ecs.HoverEffectComponent
+import com.pico.spatial.core.ecs.InteractableComponent
+import com.pico.spatial.core.ecs.ModelComponent
+import com.pico.spatial.core.ecs.ModelEntity
+import com.pico.spatial.core.ecs.TransformComponent
+import com.pico.spatial.core.ecs.resource.BlendingMode
+import com.pico.spatial.core.ecs.resource.Material
+import com.pico.spatial.core.ecs.resource.MeshResource
+import com.pico.spatial.core.ecs.resource.PhysicallyBasedMaterial
+import com.pico.spatial.core.ecs.resource.Resource
+import com.pico.spatial.core.math.Color4
+import com.pico.spatial.core.math.Quat
+import com.pico.spatial.core.math.Vector3
+import java.io.Closeable
+import org.json.JSONArray
+import kotlin.math.abs
+import kotlin.math.pow
+
+/** Owns one SpatialView's ECS tree. All entry points run on the Android main thread. */
+internal class SpatialEntityTree : Closeable {
+    val root = Entity()
+    private val ownedResources = mutableSetOf<Resource>()
+    private val hitIds = mutableMapOf<Long, String>()
+    private val dragIds = mutableMapOf<Long, String>()
+    private val anchors = mutableMapOf<String, Entity>()
+    private val surfaces = mutableMapOf<String, MutableList<Surface>>()
+    private var selected: String? = null
+    private var loggedRuntimeTransform = false
+    private var loggedMovement = false
+    private val highlight by lazy {
+        PhysicallyBasedMaterial.create().also {
+            retainMaterial(it)
+            it.setBaseColor(Color4(1f, 0.55f, 0.04f, 1f))
+        }
+    }
+
+    suspend fun populate(scene: SpatialScene, loadGlb: (suspend (String) -> Entity)? = null) {
+        val selectionOwners = mutableMapOf<String, String?>()
+        val dragOwners = mutableMapOf<String, String?>()
+        for (node in scene.nodes) {
+            val parent = node.parent?.let(anchors::getValue) ?: root
+            val anchor = Entity()
+            attach(parent, anchor)
+            anchors[node.id] = anchor
+            anchor.setName(node.id)
+            anchor.enabled = node.visible
+            val rotation = node.rotation
+            anchor.components.set(TransformComponent(node.position.vector(),
+                Quat(rotation[0], rotation[1], rotation[2], rotation[3]), node.scale.vector()))
+            val owner = interactionOwner(node.selectable, node.id, selectionOwners[node.parent])
+            selectionOwners[node.id] = owner
+            val dragOwner = interactionOwner(node.draggable, node.id, dragOwners[node.parent])
+            dragOwners[node.id] = dragOwner
+            val visual = when (val mesh = node.mesh) {
+                is SceneMesh.Box -> createBox(mesh)
+                is SceneMesh.Glb -> {
+                    try {
+                        loadGlb?.invoke(mesh.path) ?: Entity.loadSuspend("asset://${mesh.path}")
+                    } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                        throw cancelled
+                    } catch (error: Exception) {
+                        throw IllegalArgumentException("Could not load '${mesh.path}' for '${node.id}'", error)
+                    }
+                }
+                null -> continue
+            }
+            attach(anchor, visual)
+            if (owner != null || dragOwner != null) makeInteractive(visual, owner, dragOwner)
+        }
+    }
+
+    private fun attach(parent: Entity, child: Entity) {
+        if (!parent.addChild(child)) {
+            child.destroy()
+            error("PICO ECS failed to attach child entity")
+        }
+    }
+
+    private fun createBox(box: SceneMesh.Box): Entity {
+        val rgba = box.color
+        val blend = if (rgba[3] < 1f) BlendingMode.TRANSPARENT else BlendingMode.OPAQUE
+        val material = PhysicallyBasedMaterial.create(blend).also(::retainMaterial)
+        material.setBaseColor(Color4(linear(rgba[0]), linear(rgba[1]), linear(rgba[2]), rgba[3]))
+        val mesh = MeshResource.createBox(size = box.size.vector()).also(ownedResources::add)
+        return ModelEntity(mesh, material)
+    }
+
+    private fun makeInteractive(visual: Entity, owner: String?, dragOwner: String?) {
+        val queue = ArrayDeque<Entity>()
+        queue.add(visual)
+        while (queue.isNotEmpty()) {
+            val part = queue.removeFirst()
+            queue.addAll(part.getChildren())
+            val model = part.components[ModelComponent::class.java] ?: continue
+            part.createCollisionShapes(recursive = false)
+            part.components.set(InteractableComponent())
+            part.components.set(HoverEffectComponent())
+            if (dragOwner != null) dragIds[part.id] = dragOwner
+            if (owner == null) continue
+            hitIds[part.id] = owner
+            val original = model.materials.toList().onEach(::retainMaterial)
+            surfaces.getOrPut(owner) { mutableListOf() }.add(Surface(model, original))
+        }
+    }
+
+    private fun retainMaterial(material: Material) {
+        // Selection temporarily removes materials from the model that normally owns them.
+        if (ownedResources.add(material)) material.toGlobal()
+    }
+
+    data class Tap(val id: String, val selection: String?)
+
+    fun tap(target: Entity?, session: RuntimeSession?): Tap? {
+        val hit = target?.let { hitIds[it.id] } ?: return null
+        // The game animates taps. Replacing a button's material would hide its label.
+        if (session != null) {
+            session.tap(hit)
+            return Tap(hit, null)
+        }
+        val next = hit.takeUnless { it == selected }
+        selected?.let { id -> surfaces[id]?.forEach { it.restore() } }
+        next?.let { id ->
+            surfaces[id]?.forEach { surface ->
+                for (index in surface.original.indices) surface.model.materials[index] = highlight
+            }
+        }
+        selected = next
+        return Tap(hit, next)
+    }
+
+    fun dragTarget(part: Entity?): String? = part?.let { dragIds[it.id] }
+
+    fun drag(id: String, rootDelta: Vector3, session: RuntimeSession?): Vector3? {
+        val anchor = anchors[id] ?: return null
+        val parent = anchor.getParent() ?: return null
+        // The gesture is in the SpatialView frame. Transform the vector through the parent's
+        // inverse basis, including rotated and scaled ancestors, by subtracting two points.
+        val endpoint = parent.convertPositionFrom(rootDelta, root)
+        val origin = parent.convertPositionFrom(Vector3(0f, 0f, 0f), root)
+        val delta = Vector3(endpoint.x - origin.x, endpoint.y - origin.y, endpoint.z - origin.z)
+        if (session != null) {
+            session.drag(id, delta)
+        } else {
+            val transform = anchor.components[TransformComponent::class.java] ?: return null
+            val p = transform.position
+            transform.setPosition(Vector3(p.x + delta.x, p.y + delta.y, p.z + delta.z))
+        }
+        return delta
+    }
+
+    fun applySceneTransforms(nodes: List<SceneNode>) {
+        for (node in nodes) {
+            val anchor = anchors.getValue(node.id)
+            val transform = checkNotNull(anchor.components[TransformComponent::class.java])
+            val r = node.rotation
+            transform.setPosition(node.position.vector()).setQuaternion(Quat(r[0], r[1], r[2], r[3]))
+                .setScaleVector(node.scale.vector())
+            anchor.enabled = node.visible
+        }
+    }
+
+    fun applyTransforms(updates: JSONArray) {
+        for (i in 0 until updates.length()) {
+            val update = updates.getJSONObject(i)
+            val anchor = anchors[update.string("id")] ?: continue
+            val position = update.numbers("position", 3)
+            val rotation = update.numbers("rotation", 4)
+            val scale = update.numbers("scale", 3, positive = true)
+            require(abs(rotation.sumOf { it.toDouble() * it } - 1.0) < 0.002) { "Invalid runtime quaternion" }
+            val transform = anchor.components[TransformComponent::class.java] ?: continue
+            if (!loggedMovement) {
+                val p = transform.position
+                if (abs(p.x - position[0]) + abs(p.y - position[1]) + abs(p.z - position[2]) > 0.0001f) {
+                    Log.i("GodotSpatial", "Godot moved node_id=${update.string("id")} position=$position")
+                    loggedMovement = true
+                }
+            }
+            transform.setPosition(position.vector()).setQuaternion(Quat(rotation[0], rotation[1], rotation[2], rotation[3]))
+                .setScaleVector(scale.vector())
+            if (update.has("visible")) anchor.enabled = update.flag("visible", true)
+            if (!loggedRuntimeTransform) {
+                Log.i("GodotSpatial", "Applied Godot transform node_id=${update.string("id")} position=$position")
+                loggedRuntimeTransform = true
+            }
+        }
+    }
+
+    override fun close() {
+        if (root.valid) root.destroy()
+        hitIds.clear()
+        dragIds.clear()
+        anchors.clear()
+        surfaces.clear()
+        ownedResources.reversed().forEach { if (it.valid) it.close() }
+        ownedResources.clear()
+    }
+
+    private data class Surface(val model: ModelComponent, val original: List<Material>) {
+        fun restore() {
+            original.forEachIndexed { index, material -> model.materials[index] = material }
+        }
+    }
+}
+
+private fun List<Float>.vector() = Vector3(this[0], this[1], this[2])
+
+internal fun interactionOwner(flag: Boolean?, id: String, inherited: String?): String? = when (flag) {
+    true -> id
+    false -> null
+    null -> inherited
+}
+
+private fun linear(srgb: Float): Float =
+    if (srgb <= 0.04045f) srgb / 12.92f else ((srgb + 0.055f) / 1.055f).pow(2.4f)

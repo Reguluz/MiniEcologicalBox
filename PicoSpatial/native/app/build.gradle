@@ -1,0 +1,117 @@
+import groovy.json.JsonSlurper
+
+plugins {
+    id 'com.android.application'
+    id 'org.jetbrains.kotlin.android'
+    id 'org.jetbrains.kotlin.plugin.compose'
+}
+
+def sceneDir = providers.gradleProperty('spatialSceneDir').map { rootProject.file(it) }
+        .getOrElse(rootProject.file('../build/pico_spatial'))
+def manifestFile = new File(sceneDir, 'scene.json')
+if (!manifestFile.isFile()) {
+    throw new GradleException("Missing ${manifestFile}. Export the Godot scene before building the host.")
+}
+def scene = new JsonSlurper().parseText(providers.fileContents(layout.projectDirectory.file(manifestFile.path)).asText.get())
+def runtimePack = providers.gradleProperty('spatialRuntimePack').map { rootProject.file(it) }.orNull
+if (runtimePack != null && (!runtimePack.isFile() || runtimePack.length() == 0)) {
+    throw new GradleException("Missing or empty spatialRuntimePack: ${runtimePack}")
+}
+if (!(scene.window instanceof Map) || !(scene.window.title instanceof String) || scene.window.title.isBlank()) {
+    throw new GradleException('window.title must be a nonempty string.')
+}
+def size = scene.window.getOrDefault('size_m', [1.2, 0.8, 0.6])
+if (!(size instanceof List) || size.size() != 3 || !size.every { it instanceof Number && it.floatValue() > 0 && Float.isFinite(it.floatValue()) }) {
+    throw new GradleException('window.size_m must contain three positive finite dimensions in meters.')
+}
+if (!(scene.nodes instanceof List)) throw new GradleException('nodes must be an array.')
+def windowMode = scene.window.getOrDefault('mode', 'volumetric')
+if (!(windowMode in ['volumetric', 'planar'])) throw new GradleException('window.mode must be volumetric or planar.')
+def modelPaths = scene.nodes.findAll { it.mesh?.kind == 'glb' }.collect { it.mesh.path }.toSet()
+def exportRoot = sceneDir.canonicalFile.toPath()
+modelPaths.each { path ->
+    if (!(path instanceof String) || !path.matches('assets/([A-Za-z0-9._-]+/)*[A-Za-z0-9._-]+\\.glb') ||
+            path.split('/').any { it in ['.', '..'] }) {
+        throw new GradleException("Invalid packaged GLB path: ${path}")
+    }
+    def modelFile = new File(sceneDir, path).canonicalFile
+    if (!modelFile.toPath().startsWith(exportRoot) || !modelFile.isFile()) {
+        throw new GradleException("Missing or external GLB referenced by scene.json: ${path}")
+    }
+}
+
+// Godot retains previous content-addressed exports. Ship only this manifest's dependencies.
+def stagedAssets = layout.buildDirectory.dir('generated/spatialScene/assets')
+def stagedResources = layout.buildDirectory.dir('generated/spatialScene/res')
+def stageLauncher = tasks.register('stageLauncher', Sync) {
+    from(rootProject.file('../Generated/Labels/Launcher.png')) { rename { 'launcher.png' } }
+    into(stagedResources.map { it.dir('drawable-nodpi') })
+}
+def stageScene = tasks.register('stageSpatialScene', Sync) {
+    from(sceneDir) {
+        include(['scene.json'] + modelPaths.toList())
+    }
+    if (runtimePack != null) from(runtimePack) { rename { 'spatial_runtime.pck' } }
+    into(stagedAssets)
+    includeEmptyDirs = false
+}
+
+android {
+    namespace 'dev.godot.picospatial'
+    compileSdk 36
+    defaultConfig {
+        applicationId 'com.inmodifiedyear.pico'
+        minSdk 35
+        targetSdk 35
+        versionCode 1
+        versionName '0.1.0'
+        // Android string resource syntax uses quotes to protect whitespace and leading @ or ?.
+        def title = scene.window.title.replace('\\', '\\\\').replace('"', '\\"').replace("'", "\\'").replace('\n', '\\n')
+        resValue 'string', 'scene_title', '"' + title + '"'
+        def dimensions = windowMode == 'planar' ? size.take(2) : size
+        manifestPlaceholders = [
+            windowStyle: windowMode == 'planar' ? '1' : '2',
+            volumeSize: dimensions.collect { new BigDecimal(it.toString()).stripTrailingZeros().toPlainString() }.join('x'),
+        ]
+        ndk { abiFilters 'arm64-v8a' }
+    }
+    buildTypes {
+        debug { ndk { abiFilters 'x86_64' } }
+    }
+    sourceSets.main.assets.setSrcDirs([stagedAssets])
+    sourceSets.main.res.srcDir(stagedResources)
+    def runtimeSourceSet = runtimePack == null ? 'static' : 'runtime'
+    sourceSets.main.java.srcDir("src/${runtimeSourceSet}/java")
+    if (runtimePack != null) {
+        sourceSets.debug.manifest.srcFile('src/runtimeDebug/AndroidManifest.xml')
+        sourceSets.release.manifest.srcFile('src/runtime/AndroidManifest.xml')
+    }
+    androidResources { noCompress += ['glb', 'pck'] }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_11
+        targetCompatibility JavaVersion.VERSION_11
+    }
+    kotlinOptions { jvmTarget = '11' }
+    buildFeatures { compose true }
+}
+
+tasks.named('preBuild').configure { dependsOn(stageScene, stageLauncher) }
+
+dependencies {
+    if (runtimePack != null) implementation 'org.godotengine:godot:4.7.1.stable'
+    implementation platform('com.pico.spatial:bom:6.3.4')
+    implementation 'com.pico.spatial.core:core'
+    implementation 'com.pico.spatial.ui:platform'
+    implementation 'com.pico.spatial.ui:foundation'
+    implementation 'com.pico.spatial.ui:design'
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.json:json:20250517'
+}
+
+// PICO SpatialUI supplies spatial-aware variants of these Compose modules.
+configurations.configureEach {
+    exclude group: 'androidx.compose.ui', module: 'ui'
+    exclude group: 'androidx.compose.ui', module: 'ui-graphics'
+    exclude group: 'androidx.compose.ui', module: 'ui-text'
+    exclude group: 'androidx.compose.foundation', module: 'foundation'
+}

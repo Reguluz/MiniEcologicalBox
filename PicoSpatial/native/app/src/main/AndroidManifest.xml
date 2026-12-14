@@ -1,0 +1,18 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application android:name=".SpatialApplication" android:label="@string/scene_title"
+        android:icon="@drawable/launcher"
+        android:allowBackup="false" android:theme="@android:style/Theme.Translucent.NoTitleBar.Fullscreen">
+        <activity android:name=".LaunchActivity" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <meta-data android:name="pico.spatial.windowcontainer.id" android:value="GodotScene" />
+            <meta-data android:name="pico.spatial.windowcontainer.style" android:value="${windowStyle}" />
+            <meta-data android:name="pico.spatial.windowcontainer.defaultsize" android:value="${volumeSize}" />
+            <meta-data android:name="pico.spatial.windowcontainer.defaultsize.unit" android:value="meters" />
+            <meta-data android:name="pico.spatial.windowcontainer.worldscaletype" android:value="2" />
+            <meta-data android:name="pico.spatial.windowcontainer.materialbackground" android:value="0" />
+        </activity>
+    </application>
+</manifest>
