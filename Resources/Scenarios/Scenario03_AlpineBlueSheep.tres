@@ -2,18 +2,55 @@
 
 [ext_resource type="Script" path="res://Scripts/Data/ScenarioDefinition.cs" id="1"]
 
+[ext_resource type="Script" path="res://Scripts/Data/TutorialStep.cs" id="2_step"]
+
+[sub_resource type="Resource" id="step0"]
+script = ExtResource("2_step")
+ToolId = "core:prevailing_wind"
+Instruction = "从北向南拖，引入冷风"
+Explanation = "北风把高纬度的冷空气送入山谷。"
+StartUv = Vector2(0.5, 0.2)
+EndUv = Vector2(0.5, 0.75)
+RadiusUv = 0.075
+Seconds = 0
+Reverse = false
+
+[sub_resource type="Resource" id="step1"]
+script = ExtResource("2_step")
+ToolId = "core:tectonic_shift"
+Instruction = "沿西侧山肩向南慢拖"
+Explanation = "山脊升高后气温下降，降雪更容易留住。"
+StartUv = Vector2(0.35, 0.3)
+EndUv = Vector2(0.35, 0.7)
+RadiusUv = 0.057
+Seconds = 3
+Reverse = false
+
+[sub_resource type="Resource" id="step2"]
+script = ExtResource("2_step")
+ToolId = "core:tectonic_shift"
+Instruction = "沿东侧山肩向南慢拖"
+Explanation = "两侧高地连成雪带，达标的积雪面积扩大。"
+StartUv = Vector2(0.65, 0.3)
+EndUv = Vector2(0.65, 0.7)
+RadiusUv = 0.057
+Seconds = 3
+Reverse = false
+
 [resource]
 script = ExtResource("1")
 Id = "core:alpine_blue_sheep"
 DisplayName = "重建雪线"
 TerrainPresetCode = 3
-BaseTemperatureC = 21
+LatitudeDegrees = 42
+CurrentDirection = Vector2(-1, 0)
+CurrentStrength = 0
 BasePrecipitation = 0.00035
-WindDirection = Vector2(1, 0)
-WindSpeed = 1.1
+WindDirection = Vector2(0, -1)
+WindSpeed = 1.5
 SeaSalinity = 0.85
 TargetClimateId = "core:alpine"
 FocusUv = Rect2(0.25, 0.28, 0.5, 0.44)
 RequiredStabilitySeconds = 9
-RecommendedToolIds = PackedStringArray("core:tectonic_shift")
-Lessons = PackedStringArray("Z 沿谷两侧慢拖，各用约 3 秒抬起高脊", "− 降到 10°C，让山巅结霜蓄雪")
+RecommendedToolIds = PackedStringArray("core:prevailing_wind", "core:tectonic_shift")
+Tutorial = [SubResource("step0"), SubResource("step1"), SubResource("step2")]

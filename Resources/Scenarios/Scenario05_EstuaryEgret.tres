@@ -2,12 +2,49 @@
 
 [ext_resource type="Script" path="res://Scripts/Data/ScenarioDefinition.cs" id="1"]
 
+[ext_resource type="Script" path="res://Scripts/Data/TutorialStep.cs" id="2_step"]
+
+[sub_resource type="Resource" id="step0"]
+script = ExtResource("2_step")
+ToolId = "core:ocean_current"
+Instruction = "从外海向西拖出寒流"
+Explanation = "寒流沿相通的海水进入湾口，降低水温。"
+StartUv = Vector2(0.9, 0.5)
+EndUv = Vector2(0.74, 0.5)
+RadiusUv = 0.044
+Seconds = 0
+Reverse = true
+
+[sub_resource type="Resource" id="step1"]
+script = ExtResource("2_step")
+ToolId = "core:artificial_reclamation"
+Instruction = "沿湾口从北向南慢拖筑堤"
+Explanation = "海堤截断寒流和潮水，阻止海盐继续进入。"
+StartUv = Vector2(0.68, 0.33)
+EndUv = Vector2(0.68, 0.67)
+RadiusUv = 0.036
+Seconds = 2
+Reverse = false
+
+[sub_resource type="Resource" id="step2"]
+script = ExtResource("2_step")
+ToolId = "core:front"
+Instruction = "在内湾按住，引入淡水"
+Explanation = "降雨冲淡残盐，内湾逐渐恢复温暖湿润。"
+StartUv = Vector2(0.47, 0.5)
+EndUv = Vector2(0.47, 0.5)
+RadiusUv = 0.06
+Seconds = 1
+Reverse = false
+
 [resource]
 script = ExtResource("1")
 Id = "core:estuary_egret"
 DisplayName = "内湾洗盐"
 TerrainPresetCode = 1
-BaseTemperatureC = 12
+LatitudeDegrees = 28
+CurrentDirection = Vector2(-1, 0)
+CurrentStrength = -0.95
 BasePrecipitation = 5e-05
 WindDirection = Vector2(1, 0)
 WindSpeed = 1.1
@@ -15,5 +52,5 @@ SeaSalinity = 0.85
 TargetClimateId = "core:subtropical"
 FocusUv = Rect2(0.35, 0.35, 0.24, 0.3)
 RequiredStabilitySeconds = 11
-RecommendedToolIds = PackedStringArray("core:artificial_reclamation", "core:front")
-Lessons = PackedStringArray("B 横跨最窄湾口筑堤，截断海潮补盐", "F 在内湾按住 1 秒，靠降雨洗盐", "＋ 升到 21°C，让浅滩回暖")
+RecommendedToolIds = PackedStringArray("core:ocean_current", "core:artificial_reclamation", "core:front")
+Tutorial = [SubResource("step0"), SubResource("step1"), SubResource("step2")]

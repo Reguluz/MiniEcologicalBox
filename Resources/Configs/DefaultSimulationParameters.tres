@@ -7,7 +7,6 @@ script = ExtResource("1_params")
 Id = "core:default_sim_params"
 DisplayName = "标准微观演化物理参数"
 SourceModId = "core"
-BaseTemperatureC = 18.0
 LapseRatePerMeter = 0.65
 WindDirection = Vector2(-1.0, 0.22)
 WindSpeed = 1.25

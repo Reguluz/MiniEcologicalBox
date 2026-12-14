@@ -1,7 +1,9 @@
 using Godot;
 using InModifiedYear.Data;
+using InModifiedYear.Ecology;
 using InModifiedYear.Modding;
 using InModifiedYear.Simulation;
+using ReefKind = InModifiedYear.Ecology.LowPolyBiotaMeshFactory.ReefKind;
 
 namespace InModifiedYear.Rendering;
 
@@ -23,7 +25,47 @@ public partial class DioramaRenderer : Node3D
     public ModRegistry<ContainerStyleDefinition> ContainerStyles { get; } = new();
 
     private MeshInstance3D? _tray;
-    private ShaderMaterial? _terrain, _contour;
+    private ShaderMaterial? _terrain, _contour, _water;
+    private ShaderMaterial? _reef;
+
+    private MeshInstance3D? _guide;
+    private ShaderMaterial? _guideMaterial;
+
+    public void SetTutorial(Vector4 path, Vector2 radiusAndAlpha)
+    {
+        if (radiusAndAlpha.Y <= 0 || Pipeline?.IsInitialized != true)
+        {
+            _guide?.Hide();
+            return;
+        }
+        if (_guide == null)
+        {
+            _guideMaterial = new ShaderMaterial
+            {
+                Shader = GD.Load<Shader>("res://Shaders/Spatial/tutorial.gdshader"), RenderPriority = 8
+            };
+            Pipeline.BindSurface(_guideMaterial);
+            _guideMaterial.SetShaderParameter("world_size", Config!.WorldSize);
+            _guide = new MeshInstance3D
+            {
+                Name = "TutorialPath", Mesh = new PlaneMesh { SubdivideWidth = 63, SubdivideDepth = 63 },
+                MaterialOverride = _guideMaterial, ExtraCullMargin = Config.WorldSize,
+                CastShadow = GeometryInstance3D.ShadowCastingSetting.Off
+            };
+            AddChild(_guide);
+        }
+        _guideMaterial!.SetShaderParameter("guide_path", path);
+        _guideMaterial.SetShaderParameter("guide_style", radiusAndAlpha);
+        _guide.Show();
+    }
+
+    public void SetWeather(Vector4[] shadows, Vector4 light)
+    {
+        _terrain?.SetShaderParameter("cloud_shadows", shadows);
+        _water?.SetShaderParameter("cloud_shadows", shadows);
+        _terrain?.SetShaderParameter("storm_light", light);
+        _water?.SetShaderParameter("storm_light", light);
+    }
 
     public void SetNiche(ImageTexture? map)
     {
@@ -170,8 +212,8 @@ public partial class DioramaRenderer : Node3D
     private void CreateFields(long tick)
     {
         Pipeline!.SnapshotUpdated -= CreateFields;
-        int n = Config!.GridResolution;
-        float size = Config.WorldSize;
+        int n = DioramaMeshBuilder.SurfaceSamples;
+        float size = Config!.WorldSize;
         float thickness = Config.BaseThickness;
         TerrainShader ??= GD.Load<Shader>("res://Shaders/Spatial/terrain_surface.gdshader");
         StrataShader ??= GD.Load<Shader>("res://Shaders/Spatial/strata_cutaway.gdshader");
@@ -181,7 +223,7 @@ public partial class DioramaRenderer : Node3D
         {
             var material = new ShaderMaterial { Shader = shader };
             material.SetShaderParameter("state_geo_tex", Pipeline.GeoTexture);
-            material.SetShaderParameter("height_scale", Config.HeightScale);
+            Pipeline.BindSurface(material);
             material.SetShaderParameter("base_thickness", thickness);
             var instance = new MeshInstance3D { Name = name, Mesh = mesh, MaterialOverride = material };
             if (water)
@@ -199,6 +241,7 @@ public partial class DioramaRenderer : Node3D
         _terrain.SetShaderParameter("state_climate_tex", Pipeline.ClimateTexture);
         _terrain.SetShaderParameter("world_size", size);
         _terrain.SetShaderParameter("sea_level", Config.SeaLevel);
+        if (Pipeline.PlantCover is { } cover) _terrain.SetShaderParameter("plant_cover", cover);
         _terrain.SetShaderParameter("substrates", TerrainDetail.Create());
         _terrain.SetShaderParameter("overlay_mode", CurrentOverlayMode);
         // The ground wash is hidden by mature tree crowns. Trace its boundary
@@ -214,7 +257,7 @@ public partial class DioramaRenderer : Node3D
                 uniform sampler2D state_water_tex : filter_linear, repeat_disable;
 
                 void vertex() {
-                    VERTEX.y = surface_y(UV) + height_scale * textureLod(state_water_tex, UV, 0.0).r;
+                    VERTEX.y = surface_y(UV) + relief(UV) * water_depth(UV);
                 }
                 void fragment() {
                     vec2 fit = texture(niche_highlight_tex, UV).rg;
@@ -228,14 +271,62 @@ public partial class DioramaRenderer : Node3D
         };
         _contour.SetShaderParameter("state_geo_tex", Pipeline.GeoTexture);
         _contour.SetShaderParameter("state_water_tex", Pipeline.WaterTexture);
-        _contour.SetShaderParameter("height_scale", Config.HeightScale);
+        Pipeline.BindSurface(_contour);
         _contour.SetShaderParameter("base_thickness", thickness);
         Field("StrataSkirt", DioramaMeshBuilder.BuildStrataSkirtMesh(n, size, thickness), StrataShader);
-        var water = Field("WaterVolume", DioramaMeshBuilder.BuildWaterVolumeMesh(n, size), WaterShader, true);
+        var water = _water = Field("WaterVolume", DioramaMeshBuilder.BuildWaterVolumeMesh(n, size), WaterShader, true);
         water.SetShaderParameter("state_water_tex", Pipeline.WaterTexture);
+        water.SetShaderParameter("current_tex", Pipeline.CurrentTexture);
         water.SetShaderParameter("state_env_tex", Pipeline.EnvTexture);
         water.SetShaderParameter("world_size", size);
         water.SetShaderParameter("state_climate_tex", Pipeline.ClimateTexture);
+
+        // Opaque companions of the bed. Keep them outside WaterVolume so the
+        // screen copy already contains their silhouettes and depths.
+        _reef = new ShaderMaterial { Shader = GD.Load<Shader>("res://Shaders/Spatial/reef.gdshader") };
+        Pipeline.BindSurface(_reef);
+        _reef.SetShaderParameter("world_size", size);
+        _reef.SetShaderParameter("base_thickness", thickness);
+        _reef.SetShaderParameter("state_climate_tex", Pipeline.ClimateTexture);
+        AddReef(ReefKind.Eelgrass, 680);
+        AddReef(ReefKind.Coral, 95);
+        AddReef(ReefKind.Turtle, 12);
+    }
+
+    private void AddReef(ReefKind kind, int count)
+    {
+        var mesh = new MultiMesh
+        {
+            TransformFormat = MultiMesh.TransformFormatEnum.Transform3D,
+            UseCustomData = true, Mesh = LowPolyBiotaMeshFactory.ReefMesh(kind),
+            InstanceCount = count * EcologySimulationSystem.Levels,
+            CustomAabb = new(new(-36, -12, -36), new(72, 48, 72))
+        };
+        // Fixed metre anchors, thinned in the outer rings as the details
+        // approach pixel size. Clusters leave broad stretches of sand visible.
+        var random = new System.Random(741 + (int)kind);
+        Vector2 Offset() => new(random.NextSingle() - 0.5f, random.NextSingle() - 0.5f);
+        Vector2 center = default;
+        for (int i = 0; i < mesh.InstanceCount; i++)
+        {
+            int ring = i / count;
+            float span = SimulationPipeline.BasinMeters * (1 << ring);
+            if (i % count == 0 || kind == ReefKind.Turtle || random.NextSingle() < 0.26f)
+            {
+                do center = Offset() * span;
+                while (ring > 0 && Mathf.Max(Mathf.Abs(center.X), Mathf.Abs(center.Y)) < span * 0.25f);
+            }
+            var p = center + Offset() * 7;
+            mesh.SetInstanceTransform(i, Transform3D.Identity);
+            mesh.SetInstanceCustomData(i, new Color(p.X, p.Y, random.NextSingle(), (int)kind));
+        }
+        AddChild(new MultiMeshInstance3D { Name = kind.ToString(), Multimesh = mesh, MaterialOverride = _reef });
+    }
+
+    public override void _Process(double delta)
+    {
+        if (_reef != null && Pipeline?.Clock is { } clock)
+            _reef.SetShaderParameter("sim_time", (float)clock.TotalSimTime);
     }
 
     public override void _ExitTree()

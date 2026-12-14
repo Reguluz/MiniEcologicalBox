@@ -3,12 +3,14 @@ render_mode cull_back, diffuse_burley, specular_schlick_ggx;
 
 #include "field_sampling.gdshaderinc"
 #include "toy_light.gdshaderinc"
+#include "cloud_light.gdshaderinc"
 
 uniform sampler2D state_water_tex : filter_linear, repeat_disable;
 uniform sampler2D state_climate_tex : filter_linear, repeat_disable;
 uniform float world_size = 64.0;
 uniform sampler2D state_env_tex : filter_linear, repeat_disable;
 uniform float sea_level;
+uniform sampler2D plant_cover : filter_linear, repeat_disable;
 varying float snow_glaze;
 uniform int overlay_mode = 0;
 
@@ -88,7 +90,7 @@ SamplePair terrain_layers(Lattice grid, float coverage[7]) {
         SamplePair layer = StochasticSampling(grid, slice, mean);
         // High stones protrude through snow, grass and silt. Preserve differences
         // between biome means, compensating variance only in the local details.
-        float weight = coverage[i] * coverage[i] * exp2(10.0 * (layer.shape.b - mean.shape.b));
+        float weight = coverage[i] * exp2(3.5 * (layer.shape.b - mean.shape.b));
         mass += weight;
         energy += weight * weight;
         mean_shape += weight * mean.shape;
@@ -118,24 +120,53 @@ void fragment() {
     vec3 world_normal = normalize(MODEL_NORMAL_MATRIX * vec3(-gradient.x, 1.0, -gradient.y));
     NORMAL = mat3(VIEW_MATRIX) * world_normal;
 
-    float h = elevation(geo);
+    float h = terrain_m(UV);
+    water.r = water_depth_at(UV,h);
     float wet = max(climate.g, smoothstep(0.0, 0.12, water.r));
-    vec2 p = v_world_pos.xz;
-    float patch = smooth_grain(p * 0.92);
-    float shore = 1.0 - aa_ramp(0.1, 2.85, abs(h - sea_level));
-    float gentle = 1.0 - aa_ramp(16.0, 27.0, slope_deg);
+    vec2 meters = (UV-0.5)*domain_m;
+    vec2 p = meters * 0.25;
+    // Rotate the metric noise bands independently of both simulation grids.
+    // Warp only the cover lookup, leaving terrain, water and roots registered.
+    vec2 q = mat2(vec2(0.8,0.6), vec2(-0.6,0.8)) * meters;
+    float patch = smooth_grain(q * 0.23);
+    float broad_patch = smooth_grain(q * 0.037 + 0.52 * patch);
+    float fleck = smooth_grain(meters * 0.87);
+    float organic = 0.54 * patch + 0.30 * broad_patch + 0.16 * fleck - 0.5;
+    float reach = 1.0 + 0.005 * length(meters);
+    vec2 drift = vec2(organic, smooth_grain(q * 0.17 + 4.3) - 0.5);
+    float cover = atlas_value(plant_cover, meters + drift * (2.5 * reach));
+    cover = clamp(cover + 1.7 * organic * cover * (1.0 - cover), 0.0, 1.0);
+
+    // Classify the hillside on a wider baseline than the shading normal.
+    // Ignore small talus ripples and the tray's vertical exaggeration.
+    float run = max(3.0, domain_m / 640.0);
+    vec2 dx = vec2(run / domain_m, 0.0);
+    vec2 rise = vec2(terrain_m(UV + dx) - terrain_m(UV - dx),
+                     terrain_m(UV + dx.yx) - terrain_m(UV - dx.yx));
+    float incline = degrees(atan(length(rise) / (2.0 * run))) + 12.0 * organic;
+    vec2 texel = vec2(1.4 / float(textureSize(state_geo_tex, 0).x), 0.0);
+    float sediment = 0.25 * (texture(state_geo_tex, UV + texel).g + texture(state_geo_tex, UV - texel).g
+                           + texture(state_geo_tex, UV + texel.yx).g + texture(state_geo_tex, UV - texel.yx).g);
+    sediment = mix(sediment, geo.g, 0.3) * (1.0 + 0.65 * organic);
+    float shore = 1.0 - aa_ramp(0.08, 3.25, abs(h - sea_level) + 1.2 * organic);
+    float gentle = 1.0 - aa_ramp(12.0, 32.0, incline);
     float fresh = 1.0 - aa_ramp(0.12, 0.52, climate.a);
-    float green = gentle * fresh * aa_ramp(1.5, 9.0, climate.r);
-    float marsh = shore * green * aa_ramp(0.52, 0.88, wet) * aa_ramp(0.1, 0.42, geo.g)
+    float green = gentle * fresh * aa_ramp(-1.0, 7.0, climate.r);
+    float marsh = shore * green * aa_ramp(0.52, 0.88, wet) * aa_ramp(0.1, 0.42, sediment)
                 * (1.0 - aa_ramp(0.24, 0.62, water.r));
-    float turf = green * aa_ramp(0.24, 0.74, wet + 0.20*(patch-0.5))
+    // Established cover also survives moderately dry soil. Keep the
+    // broad meadow patches independent of the active window's resolution.
+    float grove = smooth_grain(q*0.009 + vec2(broad_patch,patch)*0.36);
+    float moisture = wet + 0.19 * cover + 0.24 * (grove-0.5) + 0.32 * organic + 0.16 * (broad_patch - 0.5);
+    float turf = green * aa_ramp(0.18, 0.70, moisture)
                * (1.0 - aa_ramp(0.015, 0.09, water.r));
-    turf = max(turf * (1.0 - shore), 0.78 * marsh);
+    turf = max(turf * (1.0 - shore), 0.78 * marsh) * smoothstep(0.025,0.68,cover);
     float mud = shore * aa_ramp(0.37, 0.84, wet) * (1.0 - aa_ramp(0.05, 0.32, water.r));
     float loam = (1.0 - shore) * aa_ramp(0.10, 0.50, wet);
-    float rock = max(aa_ramp(28.0, 36.0, slope_deg), 1.0 - aa_ramp(0.035, 0.08, geo.g));
-    float scree = max(aa_ramp(16.0, 28.0, slope_deg), 1.0 - aa_ramp(0.08, 0.25, geo.g));
-    float snow = aa_ramp(0.02, 0.48, geo.a);
+    float rock = max(aa_ramp(21.0, 43.0, incline), 1.0 - aa_ramp(0.01, 0.22, sediment));
+    float scree = max(aa_ramp(12.0, 32.0, incline), 1.0 - aa_ramp(0.06, 0.36, sediment));
+    // A few centimetres already hide most of the exposed soil.
+    float snow = aa_ramp(0.008, 0.135, geo.a);
 
     float loose = (1.0 - snow) * (1.0 - rock);
     float soil = loose * (1.0 - scree);
@@ -143,19 +174,65 @@ void fragment() {
     float dry = earth * (1.0 - mud);
     float coverage[7] = {dry*(1.0-loam), dry*loam, soil*turf, earth*mud,
                          loose*scree, (1.0-snow)*rock, snow};
-    Lattice grid = triangle_grid(p * 0.65);
-    SamplePair detail = terrain_layers(grid, coverage);
-    float clarity = 1.0 - smoothstep(0.045, 0.24, length(grid.dx) + length(grid.dy));
-    vec3 tint = detail.paint.rgb * (1.0 + (patch-0.5) * mix(0.18, 0.045, snow));
-    // Keep bedding visible from the normal play distance on steep slopes.
-    float strata = v_world_pos.y*10.5 + p.x*1.8 + p.y*2.4 + 2.0*patch;
-    tint *= 1.0 + 0.13*coverage[5]*sin(strata)*(1.0-smoothstep(0.8, 2.8, fwidth(strata)));
-    // Surface gradient of the XZ projection; both components stay in the
-    // same frame for all three translations, even on steep faces.
-    vec3 bump = vec3(detail.shape.r - 0.5, 0.0, detail.shape.g - 0.5) * 2.0;
+    // Distribute submerged gravel through the same metric material stack.
+    float stones = smoothstep(0.04,0.36,water.r) * smoothstep(0.25,0.74,patch) * 0.72;
+    for (int i = 0; i < 7; i++) coverage[i] *= 1.0 - stones;
+    coverage[4] += stones;
+
+    // One eight-metre tile at every domain size. The vertical coordinate
+    // includes the tray's display relief, keeping grains round on a cliff.
+    vec3 metric = v_world_pos * (domain_m / world_size);
+    vec3 uvw = metric * 0.125;
+    Lattice top = triangle_grid(uvw.xz);
+    Lattice side = triangle_grid(uvw.zy);
+    Lattice front = triangle_grid(uvw.xy);
+    vec3 w = max(abs(world_normal) - 0.22, vec3(0.0));
+    w *= w;
+    w *= w;
+    w /= dot(w, vec3(1.0));
+    vec4 paint = vec4(0.0);
+    vec3 bump = vec3(0.0);
+    float cavity_ao = 0.0;
+    // Derivatives were taken before branching. Transform each gradient
+    // back into its own world axes before projecting into the tangent plane.
+    if (w.y > 0.0) {
+        SamplePair layer = terrain_layers(top, coverage);
+        paint += w.y * layer.paint;
+        cavity_ao += w.y * layer.shape.a;
+        bump.xz += w.y * (layer.shape.rg - 0.5);
+    }
+    if (w.x > 0.0) {
+        SamplePair layer = terrain_layers(side, coverage);
+        paint += w.x * layer.paint;
+        cavity_ao += w.x * layer.shape.a;
+        bump.zy += w.x * (layer.shape.rg - 0.5);
+    }
+    if (w.z > 0.0) {
+        SamplePair layer = terrain_layers(front, coverage);
+        paint += w.z * layer.paint;
+        cavity_ao += w.z * layer.shape.a;
+        bump.xy += w.z * (layer.shape.rg - 0.5);
+    }
+    // Mips integrate subpixel grit. Distant colour comes from broad mineral
+    // stains and vegetation patches, never enlarged copies of the scree.
+    float footprint = max(length(dFdx(metric)), length(dFdy(metric)));
+    vec3 tint = paint.rgb * (1.0 + (patch-0.5) * mix(0.28, 0.065, snow));
+    float channel = abs(2.0*smooth_grain(meters*0.016 + 0.6*patch)-1.0);
+    tint *= 1.0 + (0.12+0.16*rock)*(channel-0.37);
+    float iron = smooth_grain(vec2(metric.x + 0.65*metric.z, metric.y) * vec2(0.09,0.32) + 0.23*patch);
+    tint *= 1.0 + coverage[5] * vec3(0.47, 0.25, 0.075) * (iron-0.5);
+    // Refracted sun patterns on the bed, attenuated in deep water.
+    float web = abs(sin(2.7*p.x+sin(p.y*2.3+TIME*0.65))+sin(3.1*p.y+0.8*sin(p.x+TIME*0.72)));
+    tint *= 1.0 + 0.36*(1.0-aa_ramp(0.0,0.18,web))*smoothstep(0.1,1.0,water.r)
+                  * exp(-water.r*0.24)*(1.0-smoothstep(0.55,1.95,footprint));
+    tint *= 1.0 + 0.18 * coverage[5] * organic;
+    // Resolve groups of crowns even after individual leaves become subpixel.
+    float canopy = coverage[2] * smoothstep(0.3,2.6,footprint);
+    tint *= 1.0 + canopy * (vec3(0.47,0.29,0.19)*(grove-0.5)
+          + vec3(0.39,0.31,0.17)*(broad_patch-0.5));
     bump -= world_normal * dot(world_normal, bump);
-    NORMAL = mat3(VIEW_MATRIX) * normalize(world_normal + bump * clarity);
-    AO = clamp(detail.shape.a, 0.0, 1.0);
+    NORMAL = mat3(VIEW_MATRIX) * normalize(world_normal + 2.0 * bump);
+    AO = clamp(cavity_ao, 0.0, 1.0);
     AO_LIGHT_AFFECT = 0.35;
     if (overlay_mode == 1) {
         tint = mix(tint, vec3(0.07036, 0.42869, 0.51492), 0.53 * climate.g);
@@ -173,10 +250,13 @@ void fragment() {
     ALBEDO = mix(clamp(tint, vec3(0.0), vec3(1.0)), brush_color.rgb, brush);
     float clear = (overlay_mode == 0 && !niche_active) ? 1.0 - brush : 0.0;
     snow_glaze = clear * snow;
+    ALBEDO *= mix(1.0, sky_visibility(v_world_pos.xz), clear);
     EMISSION = brush * (brush_color.rgb * 0.43 + vec3(0.085));
+    EMISSION += clear * flash_light(v_world_pos.xz) * (0.15 + 1.3 * ALBEDO);
     EMISSION += ground_fill(ALBEDO, world_normal.y);
     EMISSION += clear * spring_light(texture(state_env_tex, UV).r) * (1.0 - smoothstep(0.0, 0.34, water.r));
-    EMISSION += snow_glaze * (0.1 * tod_mist.rgb + 0.28 * edge_light(NORMAL, VIEW) * tod_rim.rgb);
+    ALBEDO *= mix(vec3(1.0),vec3(0.53,0.72,0.94),snow_glaze*storm_light.w);
+    EMISSION += snow_glaze * (0.065 * tod_mist.rgb + 0.21 * edge_light(NORMAL, VIEW) * tod_rim.rgb);
     if (niche_active) {
         // Interpolate the two masks independently to keep the outline soft
         // without inventing amber strips along a green-to-empty transition.
@@ -187,7 +267,7 @@ void fragment() {
         ALBEDO = mix(ALBEDO, ink, 0.42 * mask);
         EMISSION += ink * (0.24 * mask + 1.45 * border);
     }
-    ROUGHNESS = clamp(detail.paint.a - 0.09 * wet * (1.0 - snow), 0.32, 1.0);
+    ROUGHNESS = clamp(paint.a - 0.09 * wet * (1.0 - snow), 0.32, 1.0);
     SPECULAR = 0.24;
 }
 

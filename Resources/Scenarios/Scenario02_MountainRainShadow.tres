@@ -2,12 +2,38 @@
 
 [ext_resource type="Script" path="res://Scripts/Data/ScenarioDefinition.cs" id="1"]
 
+[ext_resource type="Script" path="res://Scripts/Data/TutorialStep.cs" id="2_step"]
+
+[sub_resource type="Resource" id="step0"]
+script = ExtResource("2_step")
+ToolId = "core:prevailing_wind"
+Instruction = "从北向南拖，引入暖风"
+Explanation = "这里是南半球，北风从温暖的赤道吹来。"
+StartUv = Vector2(0.5, 0.25)
+EndUv = Vector2(0.5, 0.7)
+RadiusUv = 0.078
+Seconds = 0
+Reverse = false
+
+[sub_resource type="Resource" id="step1"]
+script = ExtResource("2_step")
+ToolId = "core:subsidence"
+Instruction = "在沙丘中央按住"
+Explanation = "空气下沉使云雨消散，沙丘逐渐升温变干。"
+StartUv = Vector2(0.51, 0.5)
+EndUv = Vector2(0.51, 0.5)
+RadiusUv = 0.065
+Seconds = 2
+Reverse = false
+
 [resource]
 script = ExtResource("1")
 Id = "core:mountain_rain_shadow"
 DisplayName = "海岸退雨"
 TerrainPresetCode = 2
-BaseTemperatureC = 23
+LatitudeDegrees = -31
+CurrentDirection = Vector2(1, 0)
+CurrentStrength = 0.7
 BasePrecipitation = 0.002
 WindDirection = Vector2(1, 0)
 WindSpeed = 1.1
@@ -15,5 +41,5 @@ SeaSalinity = 0.85
 TargetClimateId = "core:desert"
 FocusUv = Rect2(0.36, 0.35, 0.3, 0.3)
 RequiredStabilitySeconds = 8
-RecommendedToolIds = PackedStringArray("core:subsidence")
-Lessons = PackedStringArray("H 在中部沙丘按住 2 秒，让下沉气流抑雨", "＋ 升到 31°C，让湿沙逐渐干透")
+RecommendedToolIds = PackedStringArray("core:prevailing_wind", "core:subsidence")
+Tutorial = [SubResource("step0"), SubResource("step1")]

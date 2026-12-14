@@ -1,30 +1,71 @@
 shader_type spatial;
-render_mode blend_mix, depth_draw_always, cull_disabled;
+render_mode blend_mix, depth_draw_always, cull_disabled, fog_disabled;
 
 #include "field_sampling.gdshaderinc"
 #include "toy_light.gdshaderinc"
 
+uniform sampler2D current_tex : filter_nearest, repeat_disable;
 uniform sampler2D state_climate_tex : filter_linear, repeat_disable;
 uniform sampler2D state_water_tex : filter_linear, repeat_disable;
 uniform sampler2D state_env_tex : filter_linear, repeat_disable;
+uniform sampler2D bed_color : hint_screen_texture, filter_linear, repeat_disable;
+uniform sampler2D scene_depth : hint_depth_texture, filter_nearest, repeat_disable;
 uniform float world_size = 64.0;
 
 varying vec2 v_xz;
 varying float v_below_surface;
 varying flat float v_top;
 
+#include "cloud_light.gdshaderinc"
+
+vec2 current(vec2 p) {
+    return p+vec2(0.62*sin(p.y*0.71+TIME*0.29)+0.42*sin(dot(p,vec2(0.51,0.37))),
+                  0.74*sin(p.x*0.62-TIME*0.32)+0.38*sin(dot(p,vec2(-0.37,0.58))));
+}
+
+// A shared set of long swells drives displacement and analytic slopes.
+// Only the last two capillary waves are normal-only.
+float swell(vec2 p) {
+    return 0.041*sin(dot(p,vec2(0.78,1.28))-TIME*0.92)
+         + 0.023*sin(dot(p,vec2(-1.48,1.69))+TIME*1.16)
+         + 0.012*sin(dot(p,vec2(2.15,3.04))-TIME*1.44);
+}
+
+vec2 slope_wave(vec2 p, vec2 k, float t, float a) {
+    float phase = dot(p,k) + t;
+    return k*a*cos(phase)*(1.0-smoothstep(0.45,1.8,fwidth(phase)));
+}
+
+// Soft Voronoi cell boundaries. Fade to mean coverage below pixel size.
+float lace(vec2 p) {
+    float pixel = length(fwidth(p));
+    vec2 distances = vec2(8.0);
+    for (int j=-1;j<=1;j++) {
+        for (int i=-1;i<=1;i++) {
+            ivec2 cell = ivec2(floor(p))+ivec2(i,j);
+            vec2 offset = vec2(corner_noise(cell),corner_noise(cell+ivec2(32,55)));
+            vec2 d = vec2(float(i),float(j))+0.18+0.64*offset-fract(p);
+            float r = dot(d,d);
+            distances.y = min(distances.y,max(r,distances.x));
+            distances.x = min(distances.x,r);
+        }
+    }
+    float gap = distances.y-distances.x;
+    float thread = 1.0-smoothstep(0.012,0.105+pixel*0.55,gap);
+    return mix(thread,0.21,smoothstep(0.12,0.52,pixel));
+}
+
 void vertex() {
-    float ground = surface_y(UV);
-    float depth = sample_field(state_water_tex, UV).r;
-    float level = ground + depth * height_scale;
+    float h = terrain_m(UV);
+    float ground = max(h*relief(UV), -base_thickness+0.25);
+    float depth = water_depth_at(UV,h);
+    float level = ground + depth * relief(UV);
     v_xz = VERTEX.xz;
     v_top = COLOR.r;
     if (COLOR.r > 0.5) {
         float edge = 0.5 * world_size - max(abs(VERTEX.x), abs(VERTEX.z));
-        float ripple = sin(dot(v_xz, vec2(0.82, 1.31)) + TIME * 0.88)
-                     * sin(dot(v_xz, vec2(1.25, -0.47)) - TIME * 0.63);
-        float amplitude = 0.012 * smoothstep(0.06, 0.55, depth) * smoothstep(0.0, 1.0, edge);
-        VERTEX.y = level + ripple * amplitude;
+        vec2 q = v_xz * pow(domain_m/256.0,0.23);
+        VERTEX.y = level + swell(current(q))*(1.0-smoothstep(0.10,0.38,abs(h+depth-water_datum)))*smoothstep(0.06,0.72,depth)*smoothstep(0.0,1.0,edge);
     } else {
         VERTEX.y = UV2.y > 0.5 ? level : ground;
         VERTEX.xz += NORMAL.xz * 0.004;
@@ -38,75 +79,170 @@ void vertex() {
 
 void fragment() {
     bool top = v_top > 0.5;
+    float bed_m = terrain_m(UV);
+    float depth = water_depth_at(UV, bed_m);
+    // Most fragments on a land board are dry. A quad with no water
+    // cannot contribute even to the antialiased edge of a stream.
+    if (depth + fwidth(depth) <= 0.0) discard;
     vec4 water = sample_field(state_water_tex, UV);
     float edge_fade = 1.0;
-    float foam_mask = 0.0;
+    float foam = 0.0;
+    float polish = 0.0;
+    vec2 shift = vec2(0.0);
+    vec2 p = v_xz * pow(domain_m/256.0,0.23);
+    float sky = sky_visibility(v_xz);
+    float sun = 1.0-0.78*tod_mist.a;
+    vec3 flash = flash_light(v_xz);
     if (top) {
-        float slope = degrees(atan(length(terrain_gradient(UV, world_size))));
-        float min_d = mix(0.022, 0.14, smoothstep(18.0, 36.0, slope));
-        // Fast, concentrated rills are much shallower than quiet standing water.
-        // Keep the old cutoff for still films and diffuse hillside runoff.
-        float rapid = smoothstep(2.5, 5.3, length(water.ba));
-        min_d = mix(min_d, 0.013, rapid);
-        float excess = water.r - min_d;
-        // Limit filter expansion so a dry pixel never contributes water.
-        float aa = min(min_d, 0.5 * fwidth(excess));
-        edge_fade = smoothstep(-aa, mix(0.065, 0.012, rapid) + aa, excess);
-        foam_mask = 1.0 - aa_ramp(0.03, 0.27, water.r);
-    }
-    float absorption = 1.0 - exp(-0.22 * water.r);
-    // The top blends over warm sand, while the cut faces retain their original tint.
-    vec3 shallow = top ? vec3(0.075, 0.49, 0.67) : vec3(0.27050, 0.66539, 0.63760);
-    // Fresh shallow water reflects the olive marsh floor, brine stays blue.
-    float fresh = 1.0 - smoothstep(0.15, 0.72, texture(state_climate_tex, UV).a);
-    if (top) shallow = mix(shallow, vec3(0.075, 0.42, 0.29), fresh);
-    vec3 sediment = top ? vec3(0.59720, 0.33245, 0.13843) : vec3(0.49102, 0.38133, 0.21586);
-    vec3 tint = mix(shallow, vec3(0.04971, 0.25016, 0.34191), absorption);
-    tint = mix(tint, sediment, 0.65 * (1.0 - exp(-3.0 * water.g)));
-    float opacity = mix(0.42, 0.82, absorption);
-    float highlight;
-    if (top) {
-        float speed = length(water.ba);
-        opacity += 0.24 * smoothstep(0.12, 0.65, speed) * (1.0 - absorption);
-        vec2 axis = speed > 0.001 ? water.ba / speed : vec2(0.8, -0.6);
-        float along = dot(v_xz, axis);
-        float across = dot(v_xz, vec2(-axis.y, axis.x));
-        float phase = along * 1.4 - TIME * (0.6 + min(speed, 1.0));
-        float wave = across * 6.3 + TIME * 0.8 + sin(phase + across * 0.85);
-        // Rapid changes of flow direction can compress a glint below one pixel.
-        float resolved = 1.0 - smoothstep(0.45, 1.6, fwidth(wave));
-        float ripple = sin(wave);
-        float patches = sin(phase * 1.7 + across) * cos(0.65 * phase - across * 2.2);
-        float glint = smoothstep(0.83, 1.0, ripple) * smoothstep(0.12, 0.9, patches)
-                    * (0.17 + 0.16 * min(speed, 1.0)) * resolved;
-        float foam = foam_mask * (0.21 + 0.075 * ripple * resolved) * edge_fade;
-        vec2 wave_slope = vec2(cos(wave), sin(phase)) * (0.066 * resolved);
-        NORMAL = mat3(VIEW_MATRIX) * normalize(vec3(wave_slope.x, 1.0, wave_slope.y));
-        highlight = glint + foam;
+        vec2 grad = terrain_gradient(UV,world_size);
+        float incline = degrees(atan(length(grad)));
+        // A shallow film is not a breaker. Require a submerged shelf with
+        // open water on at least two sides, using metres even at map scale.
+        float coast = (1.0-smoothstep(0.08,0.26,abs(bed_m+depth-water_datum)))
+                    * (1.0-smoothstep(10.0,23.0,incline))
+                    * (1.0-smoothstep(-0.045,0.0,bed_m-water_datum))
+                    * (1.0-smoothstep(0.0,0.008,texture(state_geo_tex,UV).a));
+        if (coast > 0.0) {
+            vec2 dx = vec2(5.0/domain_m,0.0);
+            vec4 shelf = vec4(terrain_m(UV+dx),terrain_m(UV-dx),
+                              terrain_m(UV+dx.yx),terrain_m(UV-dx.yx));
+            vec4 depths = vec4(water_depth_at(UV+dx,shelf.x),water_depth_at(UV-dx,shelf.y),
+                               water_depth_at(UV+dx.yx,shelf.z),water_depth_at(UV-dx.yx,shelf.w));
+            vec4 wet = smoothstep(vec4(0.04),vec4(0.32),min(vec4(water_datum)-shelf,depths));
+            coast *= smoothstep(1.05,2.0,dot(wet,vec4(1.0)));
+        }
+        float rapid = smoothstep(2.5,5.3,length(water.ba));
+        float min_d = mix(mix(0.022,0.14,smoothstep(18.0,36.0,incline)),0.013,rapid);
+        float aa = min(min_d,0.5*fwidth(depth));
+        edge_fade = smoothstep(-aa,mix(0.065,0.012,rapid)+aa,depth-min_d);
+        float t = TIME;
+        p = current(p);
+        float surge = swell(p);
+        vec2 q = p + vec2(0.42,-0.31)*sin(dot(p,vec2(-0.64,0.53))+t*0.53);
+        vec2 slope = slope_wave(p,vec2(0.78,1.28),-t*0.92,0.041)
+                   + slope_wave(p,vec2(-1.48,1.69),t*1.16,0.023)
+                   + slope_wave(p,vec2(2.15,3.04),-t*1.44,0.012)
+                   + slope_wave(q,vec2(-2.71,5.11),t*1.81,0.005)
+                   + slope_wave(q,vec2(5.48,6.2),-t*2.13,0.002);
+        slope *= 0.68+0.32*smoothstep(0.03,0.7,depth);
+        // Uphill water follows the bed normal. Capillary glints use a
+        // sub-metre wavelength and disappear below the pixel footprint.
+        vec2 metres = (UV-0.5)*domain_m;
+        vec2 ripple = slope_wave(metres,vec2(10.7,6.3),-t*3.8,0.003)
+                    + slope_wave(metres,vec2(-8.2,16.5),t*4.9,0.0018);
+        float runoff = smoothstep(0.12,0.55,bed_m+depth-water_datum);
+        slope = mix(slope, ripple+grad*(1.0-smoothstep(0.12,0.55,depth)),runoff);
+        NORMAL = mat3(VIEW_MATRIX)*normalize(vec3(-slope.x,1.0,-slope.y));
+        shift = (mat3(VIEW_MATRIX)*vec3(slope.x,0.0,slope.y)).xy
+              * vec2(1.0,-1.0)*smoothstep(0.06,1.4,depth)*5.0/VIEWPORT_SIZE;
+
+        // Narrow crest, trailing open cells and a separate broken second pour.
+        float drift = smooth_grain(q*0.92+vec2(0.0,t*0.09));
+        float d = depth - surge*1.26 - (drift-0.5)*0.21;
+        vec2 cells = p*vec2(4.7,5.6)+vec2(0.0,t*0.22)+drift;
+        cells += 0.24*sin(cells.yx*2.12+sin(cells*1.66+t*0.44));
+        float web = lace(cells);
+        float crest = 1.0-aa_ramp(0.007,0.078,abs(d-0.16));
+        float wash = aa_ramp(0.025,0.145,d)*(1.0-aa_ramp(0.26,0.53,d));
+        float second = 1.0-aa_ramp(0.018,0.135,abs(d-0.58-0.12*drift));
+        foam = coast * clamp(crest*(0.30+0.52*drift)+wash*(0.035+web*1.1)
+                   + second*(0.10+web)*smoothstep(0.21,0.64,drift),0.0,0.80);
+        // A polished surface also catches the broad studio skylight.
+        vec3 ray = mat3(INV_VIEW_MATRIX)*reflect(-VIEW,NORMAL);
+        // The bright column above the strike breaks into ripples in reflection.
+        vec2 to_bolt = storm_light.xy-v_xz;
+        float across = dot(to_bolt,vec2(-ray.z,ray.x));
+        flash *= 1.0+4.0*exp(-across*across*2.25)*smoothstep(0.0,1.4,dot(to_bolt,ray.xz));
+        float strip = abs(dot(ray,normalize(vec3(0.34,0.46,0.82)))-0.085);
+        polish = 0.062*(1.0-aa_ramp(0.012,0.095,strip))
+               + 0.052*smoothstep(0.056,0.135,dot(slope,vec2(0.51,0.86)));
+        float lip = 0.5*world_size-max(abs(v_xz.x),abs(v_xz.y));
+        polish += 0.67*(1.0-aa_ramp(0.0,0.075,lip));
     } else {
-        float width = max(0.055, 1.45 * fwidth(v_below_surface));
-        highlight = 0.65 * (1.0 - smoothstep(0.0, width, v_below_surface));
+        float y = max(0.0,v_below_surface);
+        float side = min(UV2.x,1.0-UV2.x)*world_size;
+        float width = max(0.06,1.45*fwidth(y));
+        float rim = 1.0-smoothstep(0.0,width,y);
+        float bevel = 1.0-aa_ramp(0.0,0.095,side);
+        float line = 1.0-aa_ramp(0.0,0.023,abs(y-0.116));
+        float sweep = sin(UV2.x*19.0 + y*0.68 + VIEW.x*2.0);
+        polish = 1.15*rim+0.17*line+0.74*bevel+0.028*smoothstep(0.5,1.0,sweep);
+        shift = (NORMAL.xy*vec2(1.0,-1.0)*(0.14+2.5*bevel)+vec2(0.0,rim))/VIEWPORT_SIZE;
     }
     float brush = top ? brush_mask(UV) : 0.0;
-    if ((top && edge_fade <= 0.005) || (!top && water.r < 0.008)) {
-        discard;
+    if ((top && edge_fade <= 0.005) || (!top && depth < 0.008)) discard;
+
+    // Forward+ reverse Z. End the ray at the first opaque hit, including
+    // swimmers and leaves. The wall's water column is not the ray length.
+    float z = textureLod(scene_depth,SCREEN_UV,0.0).r;
+    vec4 hit = INV_PROJECTION_MATRIX * vec4(SCREEN_UV*2.0-1.0,z,1.0);
+    float travel = max(0.0,VERTEX.z-hit.z/max(hit.w,1e-6))/max(VIEW.z,0.001);
+    // Near the corners the ray can leave a second face before hitting the bed.
+    vec2 direction = -(mat3(INV_VIEW_MATRIX)*VIEW).xz;
+    vec2 exit_distance = (0.5*world_size-sign(direction)*v_xz)/max(abs(direction),vec2(1e-5));
+    travel = min(travel,max(0.0,min(exit_distance.x,exit_distance.y)));
+    float path = (travel + max(v_below_surface,0.0)*(top ? 0.0 : 0.64)) / max(relief(UV),0.001);
+    // Compress long grazing rays and the exaggerated relief of the miniature.
+    // Keep colour differences even in the deepest basins.
+    float optical = 12.0*(1.0-exp(-path/12.0));
+    float deep = smoothstep(2.0,9.5,optical);
+    float fresh = 1.0-smoothstep(0.15,0.72,texture(state_climate_tex,UV).a);
+    float silt = 1.0-exp(-3.0*max(0.0,water.g));
+    vec3 absorption = vec3(0.43,0.022+0.096*deep,0.012)
+                    + fresh*vec3(-0.045,0.0,0.034) + silt*vec3(0.0,0.012,0.035);
+    vec3 trans = exp(-absorption*optical);
+    trans.r = mix(0.065,1.0,trans.r);
+    // Reject foreground bleed at silhouettes. Keep a sharp, unshifted
+    // component for subpixel features such as fins and roots.
+    float refracted_z = textureLod(scene_depth,SCREEN_UV+shift,0.0).r;
+    float bend = (refracted_z < FRAGCOORD.z ? 0.6 : 0.0)*smoothstep(0.0,0.24,travel);
+    vec3 bed = mix(textureLod(bed_color,SCREEN_UV,0.0).rgb,
+                   textureLod(bed_color,SCREEN_UV+shift,0.0).rgb,bend);
+    // Redistribute some of the lost warm luminance into the transmitted
+    // cyan/blue band. The tint follows the lit object, including its shadows.
+    float dye = 1.0-trans.r;
+    float luma = dot(bed,vec3(0.299,0.587,0.114));
+    vec3 tint = mix(vec3(0.018,0.31,0.44),vec3(0.038,0.062,0.79),deep);
+    tint *= vec3(1.0,1.0,1.0-0.32*fresh);
+    vec3 transmitted = bed*trans + luma*dye*tint;
+    // On a polished cut face, adjacent pixels can hit the near wall and
+    // distant bed. A weakly dyed clear layer preserves local contrast there.
+    if (!top) {
+        vec3 window = bed*vec3(0.26,0.93,1.0) + luma*vec3(0.0,0.075,0.43);
+        transmitted = mix(transmitted,window,0.60);
     }
-    tint *= vec3(0.76, 1.03, 1.1);
-    ALBEDO = mix(tint, vec3(0.77582, 0.97345, 0.89627), highlight);
-    ALBEDO = mix(ALBEDO, brush_color.rgb, brush);
-    float fresnel = edge_light(NORMAL, VIEW);
-    vec3 reflection = mix(vec3(0.025, 0.6, 0.87), tod_mist.rgb, 0.35);
-    EMISSION = brush * (brush_color.rgb * 0.48 + vec3(0.085));
-    EMISSION += (1.0 - brush) * (reflection * (0.085 + fresnel * 0.4) + tod_rim.rgb * highlight * 0.74);
-    if (top) EMISSION += (1.0 - brush) * spring_light(texture(state_env_tex, UV).r);
-    ALPHA = min(0.96, opacity + highlight * 0.36 + brush * 0.32) * (top ? edge_fade : 1.0);
-    ROUGHNESS = top ? 0.43 : 0.50;
-    SPECULAR = 0.22;
+    vec3 scatter = mix(vec3(0.002,0.024,0.045),vec3(0.046,0.027,0.012),silt)*dye;
+    float fresnel = edge_light(NORMAL,VIEW);
+    vec3 reflection = mix(vec3(0.16,0.51,0.76)*sun,tod_mist.rgb,0.5);
+    vec3 gloss = reflection*(0.012+0.105*fresnel) + tod_rim.rgb*polish*sun;
+    vec3 white = vec3(0.90,0.99,1.0);
+    ALBEDO = mix(mix(scatter,white,foam),brush_color.rgb,brush)*sky;
+    EMISSION = (1.0-brush)*((1.0-foam)*(transmitted+gloss*sky)
+             + white*foam*(0.22*sun+0.14)+flash*(0.24+polish*2.6+fresnel));
+    EMISSION += brush*(brush_color.rgb*0.48+vec3(0.085));
+    if (top) EMISSION += (1.0-brush)*spring_light(texture(state_env_tex,UV).r);
+    // Sparse travelling flecks restricted to the surface. Keep the
+    // transmitted bed, polished cross section and coverage unchanged.
+    if (top) {
+        vec3 flow = texture(current_tex, UV).rgb;
+        vec2 axis = flow.xy;
+        float lane = dot(v_xz, vec2(-axis.y, axis.x)) * 0.28;
+        float along = dot(v_xz, axis) * 0.17 - TIME * 0.34 + sin(floor(lane) * 43.0);
+        float tail = fract(along);
+        float glint = smoothstep(0.60, 0.95, tail) * (1.0 - smoothstep(0.95, 1.0, tail))
+                    * (1.0 - smoothstep(0.01, 0.055, abs(fract(lane) - 0.5)));
+        vec3 hue = mix(vec3(0.08,0.66,1.0), vec3(1.0,0.43,0.095), step(0.0,flow.z));
+        EMISSION += hue * glint * abs(flow.z) * (1.0-foam) * (1.0-brush) * smoothstep(0.08,0.35,depth);
+    }
+    ALPHA = edge_fade;
+    ROUGHNESS = mix(0.16,0.56,foam);
+    SPECULAR = 0.12;
 }
 
 void light() {
-    DIFFUSE_LIGHT += wrapped_diffuse(dot(NORMAL, LIGHT), LIGHT_COLOR, ATTENUATION);
-    float nh = max(dot(NORMAL, normalize(LIGHT + VIEW)), 0.0);
-    SPECULAR_LIGHT += tod_rim.rgb * (0.17 * smoothstep(0.945, 0.995, nh)
-                    + 0.67 * smoothstep(0.995, 0.9995, nh)) * ATTENUATION;
+    DIFFUSE_LIGHT += wrapped_diffuse(dot(NORMAL,LIGHT),LIGHT_COLOR,ATTENUATION);
+    vec3 half_dir = LIGHT+VIEW;
+    float nh = max(0.0,dot(NORMAL,half_dir*inversesqrt(max(1e-6,dot(half_dir,half_dir)))));
+    SPECULAR_LIGHT += LIGHT_COLOR * ATTENUATION * (1.0-ROUGHNESS)
+        * (0.014*pow(nh,48.0)+0.16*pow(nh,370.0));
 }

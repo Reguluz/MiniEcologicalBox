@@ -1,6 +1,41 @@
-[gd_resource type="Resource" script_class="ScenarioDefinition" load_steps=2 format=3]
+[gd_resource type="Resource" script_class="ScenarioDefinition" format=3]
 
 [ext_resource type="Script" path="res://Scripts/Data/ScenarioDefinition.cs" id="1_scenario"]
+
+[ext_resource type="Script" path="res://Scripts/Data/WeatherPresetDefinition.cs" id="2_weather"]
+
+[sub_resource type="Resource" id="sun"]
+script = ExtResource("2_weather")
+Id = "core:sun"
+DisplayName = "晴朗"
+LatitudeDegrees = 30
+WindDirection = Vector2(1, 0)
+WindSpeed = 0.2
+Precipitation = 0
+CurrentDirection = Vector2(1, 0)
+CurrentStrength = 0
+
+[sub_resource type="Resource" id="blizzard"]
+script = ExtResource("2_weather")
+Id = "core:blizzard"
+DisplayName = "暴雪"
+LatitudeDegrees = 73
+WindDirection = Vector2(0, 1)
+WindSpeed = 2.5
+Precipitation = 0.005
+CurrentDirection = Vector2(0, 1)
+CurrentStrength = -0.9
+
+[sub_resource type="Resource" id="storm"]
+script = ExtResource("2_weather")
+Id = "core:storm"
+DisplayName = "雷暴"
+LatitudeDegrees = 18
+WindDirection = Vector2(0, -1)
+WindSpeed = 2.5
+Precipitation = 0.005
+CurrentDirection = Vector2(0, -1)
+CurrentStrength = 0.9
 
 [resource]
 script = ExtResource("1_scenario")
@@ -10,7 +45,9 @@ ModeId = "core:creative_terrarium"
 TerrainPresetCode = 4
 DefaultContainerStyleId = "core:glass_terrarium_cube"
 DefaultBoundaryPolicyId = "core:closed_terrarium"
-BaseTemperatureC = 18.0
+LatitudeDegrees = 38
+CurrentDirection = Vector2(-1, 0)
+CurrentStrength = 0
 WindDirection = Vector2(0.85, 0.52)
 WindSpeed = 0.95
 BasePrecipitation = 0.00055
@@ -18,3 +55,4 @@ SeaSalinity = 1
 RequiredStabilitySeconds = 0.0
 Conditions = []
 GuideHint = "自由雕刻溪谷，观察水汽在瓶中循环。"
+WeatherPresets = [SubResource("sun"), SubResource("blizzard"), SubResource("storm")]

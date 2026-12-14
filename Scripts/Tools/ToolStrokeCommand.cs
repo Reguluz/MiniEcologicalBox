@@ -30,8 +30,9 @@ public static class ToolStrokeCommand
     private static readonly Dictionary<string, int> Operations = new()
     {
         ["tectonic"] = 0, ["seismic"] = 1, ["wind"] = 2,
-        ["climate"] = 3, ["thermal_source"] = 3, ["reclamation"] = 4,
-        ["dredge"] = 5, ["front"] = 6, ["subsidence"] = 7, ["terrace"] = 8
+        ["thermal_source"] = 3, ["reclamation"] = 4,
+        ["dredge"] = 5, ["front"] = 6, ["subsidence"] = 7, ["terrace"] = 8,
+        ["current"] = 9
     };
 
     public static bool TryPack(in ToolStrokeRequest request, int grid, float cellLength, float sea,

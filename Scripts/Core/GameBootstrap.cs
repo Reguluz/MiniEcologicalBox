@@ -31,11 +31,15 @@ public partial class GameBootstrap : Node3D
     public ModRegistry<ScenarioDefinition> Scenarios { get; } = new();
     public ScenarioDefinition? Scenario { get; private set; }
     public GoalEvaluator Goals { get; private set; } = null!;
+    public LatitudeCompass Compass { get; private set; } = null!;
     public TimeOfDay Lighting { get; private set; } = null!;
     public ModRegistry<DioramaConfig> Configs { get; } = new();
     public ModRegistry<SimulationParameters> SimulationConfigs { get; } = new();
 
     private static readonly string[] WindDirections = ["东", "东南", "南", "西南", "西", "西北", "北", "东北"];
+    internal static string Bearing(Vector2 direction) =>
+        WindDirections[(Mathf.RoundToInt(direction.Angle() * 4 / Mathf.Pi) + 8) % 8];
+
     private string _gpuStats = "GPU 初始化中";
     private string _weather = "";
     private Label? _weatherDetails;
@@ -46,7 +50,7 @@ public partial class GameBootstrap : Node3D
 
     public override void _EnterTree()
     {
-        // Wind and temperature edits belong to this board, not the cached resource.
+        // Wind and precipitation edits belong to this board, not the cached resource.
         if (Pipeline?.Parameters is { } parameters)
             Pipeline.Parameters = (SimulationParameters)parameters.Duplicate();
 
@@ -71,16 +75,20 @@ public partial class GameBootstrap : Node3D
             if (scenario != null && !Scenarios.Register(scenario, out string error))
                 GD.PushWarning($"Skipping {file}: {error}");
         }
+        Lighting = GetNode<TimeOfDay>("TimeOfDay");
+        Lighting.BindLatitude(Pipeline!);
         Scenario = Scenarios.All.FirstOrDefault();
         ApplyClimate();
     }
+
+    public bool TrySetLatitude(float degrees) =>
+        Scenario?.IsCreative == true && Pipeline?.TrySetLatitude(degrees) == true;
 
     private void ApplyClimate()
     {
         if (Scenario == null || Pipeline?.Parameters is not { } p) return;
         Pipeline.TerrainPresetCode = Scenario.TerrainPresetCode;
-        Pipeline.LimitWindToPresetRange = Scenario.IsCreative;
-        p.BaseTemperatureC = Scenario.BaseTemperatureC;
+        Pipeline.BeginClimate(Scenario);
         p.BasePrecipitation = Scenario.BasePrecipitation;
         p.WindDirection = Scenario.WindDirection.Normalized();
         p.WindSpeed = Scenario.WindSpeed;
@@ -88,12 +96,40 @@ public partial class GameBootstrap : Node3D
         p.BoundaryPolicyId = Scenario.DefaultBoundaryPolicyId;
     }
 
-    public bool SwitchScenario(string id)
+    // Keep the registered resource immutable. Climate and GPU topography
+    // are regenerated from the same seed, independent of simulation time.
+    private ScenarioDefinition Roll(ScenarioDefinition template, int seed)
+    {
+        var rng = new System.Random(seed);
+        float Range(float low, float high) => Mathf.Lerp(low, high, rng.NextSingle());
+        var scenario = (ScenarioDefinition)template.Duplicate();
+        scenario.LatitudeDegrees = rng.Next(-80, 81);
+        scenario.CurrentDirection = Vector2.FromAngle(Range(0, Mathf.Tau));
+        scenario.CurrentStrength = Range(0.35f, 1) * (rng.Next(2) == 0 ? -1 : 1);
+        scenario.WindDirection = Vector2.FromAngle(Range(0, Mathf.Tau));
+        scenario.WindSpeed = Range(0.15f, 2.4f);
+        scenario.BasePrecipitation = 0.00006f + 0.0018f * Mathf.Pow(rng.NextSingle(), 2);
+        scenario.SeaSalinity = Range(0.24f, 1);
+        return scenario;
+    }
+
+    public bool SwitchScenario(string id, int seed = 0)
     {
         if (Pipeline == null || !Scenarios.TryGet(id, out var scenario) ||
             Renderer?.ContainerStyles.GetOrDefault(scenario.DefaultContainerStyleId) == null) return false;
-        Scenario = scenario;
         ToolController?.SelectTool(null);
+        if (scenario.IsObservation)
+        {
+            if (seed <= 0)
+            {
+                do seed = System.Random.Shared.Next(1, 1000000000);
+                while (seed == Pipeline.TerrainSeed);
+            }
+            scenario = Roll(scenario, seed);
+        }
+        Pipeline.TerrainSeed = scenario.IsObservation ? seed : 0;
+        Pipeline.ObservationOnly = scenario.IsObservation;
+        Scenario = scenario;
         // SimulationReset synchronously clears ecology, then applies this
         // scenario in OnSimulationReset before the pipeline queues GPU init.
         Pipeline.ResetSimulation();
@@ -129,7 +165,9 @@ public partial class GameBootstrap : Node3D
         ProcessPriority = 1; // Update the HUD after the clock and camera.
         if (Ecology != null)
         {
-            Lighting = GetNode<TimeOfDay>("TimeOfDay");
+            Compass = new LatitudeCompass { Name = "LatitudeCompass" };
+            AddChild(Compass);
+            Compass.Initialize(Lighting, ActiveConfig);
             Goals = GetNode<GoalEvaluator>("GoalEvaluator");
             Goals.Initialize(Ecology, Climates);
             if (Scenario != null)
@@ -151,8 +189,10 @@ public partial class GameBootstrap : Node3D
         if (_focus != null && CameraController != null)
         {
             // Keep the pivot in focus through the full orbit zoom range.
-            _focus.DofBlurNearDistance = CameraController.Distance * 0.57f;
-            _focus.DofBlurFarDistance = CameraController.Distance * 1.32f;
+            float distance = CameraController.Distance;
+            float overview = Mathf.SmoothStep(CameraController.MinDistance, CameraController.InitialDistance, distance);
+            _focus.DofBlurNearDistance = distance * Mathf.Lerp(0.57f, 0.41f, overview);
+            _focus.DofBlurFarDistance = distance * Mathf.Lerp(1.32f, 1.62f, overview);
         }
         UpdateHud();
     }
@@ -177,7 +217,6 @@ public partial class GameBootstrap : Node3D
         ApplyClimate();
         if (Scenario != null)
         {
-            ToolController?.SetTemperature(Scenario.BaseTemperatureC);
             if (Renderer?.ContainerStyle?.Id != Scenario.DefaultContainerStyleId)
                 Renderer?.ApplyContainerStyle(Scenario.DefaultContainerStyleId);
             BeginScenario(Scenario);
@@ -234,16 +273,17 @@ public partial class GameBootstrap : Node3D
         var scale = new Vector3(6, 0.85f, 0.32f);
         string zone = parameters.ClimateProfiles.Count == 0 ? "未分类" :
             parameters.ClimateProfiles.MinBy(p => ((state - p.Value) / scale).LengthSquared()).Key;
-        int showers = snapshot.RainRate.Count(r => r > 0.00065f);
+        int showers = snapshot.RainRate.Count(r => r >= 0.0012f);
         int flurries = snapshot.SnowRate.Count(r => r > 0.00012f);
         int fog = snapshot.FogDensity.Count(f => f > 0.5f);
         int area = snapshot.RainRate.Length;
         var events = new System.Collections.Generic.List<string>();
-        if (showers > area / 100) events.Add(rain > 2 ? "大雨" : "阵雨");
+        if (showers > area / 100) events.Add(rain >= 2 ? "大雨" : "局地阵雨");
+        else if (rain >= 0.45f) events.Add("小雨");
         if (flurries > area / 100) events.Add(snow > 1.5f ? "大雪" : "飘雪");
         if (fog > area / 50) events.Add(fog > area / 3 ? "浓雾" : "薄雾");
         string sky = events.Count == 0 ? "晴朗" : string.Join(" · ", events);
-        _weather = $"全盘  {zone}    {state.X:F1} °C\n天气  {sky}\n";
+        _weather = $"全盘  {zone}    {state.X:F1} °C\n全盘天气  {sky}\n";
         if (_weatherDetails != null)
             _weatherDetails.Text = $"全盘平均（水当量）\n雨 {rain:F2} mm/s\n雪 {snow:F2} mm/s\n土湿 {moisture:P0}  ·  雾区 {(float)fog / area:P0}";
     }
@@ -273,8 +313,7 @@ public partial class GameBootstrap : Node3D
         string wind = "";
         if (climate != null)
         {
-            int bearing = (Mathf.RoundToInt(climate.GetNormalizedWindDirection().Angle() * 4 / Mathf.Pi) + 8) % 8;
-            wind = $"风吹向{WindDirections[bearing]}    ·    {climate.WindSpeed:F1} m/s\n";
+            wind = $"风吹向{Bearing(climate.GetNormalizedWindDirection())}    ·    {climate.WindSpeed:F1} m/s\n";
         }
         StatusLabel.Text =
             $"{speed}  ·  Tick {SimClock.TotalTicks}  ·  {SimClock.TotalSimTime:F2} s{feedback}\n" +
@@ -282,7 +321,7 @@ public partial class GameBootstrap : Node3D
             _weather + wind + _lifeSummary +
             "空格 暂停    1–3 变速    R 复位\n" +
             "右键 旋转    中键 平移    滚轮 缩放\n" +
-            "F2 详情    Backspace 重置地形与气温";
+            (Scenario?.IsObservation == true ? "F2 详情    Backspace 重置当前生态盒\n纯观察 · 笔刷与纬度已锁定" : "F2 详情    Backspace 重置地形与气候");
         if (DebugPanel?.Visible == true)
             StatusLabel.Text += $"\n距离 {CameraController.Distance:F1} m  ·  俯角 {CameraController.PitchDeg:F1}°\n{gpu}\n{_lifeDetails}";
         else if (Pipeline?.IsInitialized != true)

@@ -16,7 +16,10 @@ public struct SimUniformBlock
 
     public float AlpineFrostRate, AlpineRunoffRate, FoehnWarmingC, SnowFreezeTempC;
 
-    public int TerrainPresetCode, ReservedA, ReservedB, ReservedC;
+    public int TerrainPresetCode, TerrainSeed, ReservedB, ReservedC;
+
+    public float LatitudeDegrees, AnomalyLimitC, CurrentDirX, CurrentDirY;
+    public float CurrentSourceX, CurrentSourceY, CurrentRadius, CurrentStrength;
 
     public SimUniformBlock() { }
 

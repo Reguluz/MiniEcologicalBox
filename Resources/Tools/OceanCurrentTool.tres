@@ -1,0 +1,20 @@
+[gd_resource type="Resource" script_class="ToolDefinition" format=3]
+
+[ext_resource type="Script" path="res://Scripts/Data/ToolDefinition.cs" id="1_tool"]
+
+[resource]
+script = ExtResource("1_tool")
+Id = "core:ocean_current"
+DisplayName = "洋流"
+CategoryId = "core:meteorology"
+Description = "从水中拖出暖流增温增湿，Alt 引寒流降温减湿。陆地阻流。"
+KernelOpId = "current"
+SupportsReverseMode = true
+RequiresDragVector = true
+PrimaryModeLabel = "引入暖流"
+SecondaryModeLabel = "引入寒流"
+ShortcutKeyLabel = "G"
+DefaultRadiusMeters = 9
+MaxRadiusMeters = 25
+StrengthPerSecond = 1
+AccentColor = Color(0.32,0.78,0.73,1)

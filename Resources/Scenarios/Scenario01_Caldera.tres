@@ -2,18 +2,44 @@
 
 [ext_resource type="Script" path="res://Scripts/Data/ScenarioDefinition.cs" id="1"]
 
+[ext_resource type="Script" path="res://Scripts/Data/TutorialStep.cs" id="2_step"]
+
+[sub_resource type="Resource" id="step0"]
+script = ExtResource("2_step")
+ToolId = "core:prevailing_wind"
+Instruction = "从南向北拖，让暖风入谷"
+Explanation = "南风从赤道一侧吹来，给干谷带来热量。"
+StartUv = Vector2(0.5, 0.7)
+EndUv = Vector2(0.5, 0.3)
+RadiusUv = 0.078
+Seconds = 0
+Reverse = false
+
+[sub_resource type="Resource" id="step1"]
+script = ExtResource("2_step")
+ToolId = "core:front"
+Instruction = "在谷心按住"
+Explanation = "雨水润湿谷底，云层遮阳让气温回落。"
+StartUv = Vector2(0.5, 0.5)
+EndUv = Vector2(0.5, 0.5)
+RadiusUv = 0.066
+Seconds = 1
+Reverse = false
+
 [resource]
 script = ExtResource("1")
 Id = "core:caldera"
 DisplayName = "干谷唤雨"
 TerrainPresetCode = 5
-BaseTemperatureC = 34
+LatitudeDegrees = 16
+CurrentDirection = Vector2(-1, 0)
+CurrentStrength = 0
 BasePrecipitation = 4e-05
-WindDirection = Vector2(1, 0)
-WindSpeed = 1.1
+WindDirection = Vector2(0, 1)
+WindSpeed = 2.5
 SeaSalinity = 0.85
 TargetClimateId = "core:rainforest"
 FocusUv = Rect2(0.35, 0.35, 0.3, 0.3)
 RequiredStabilitySeconds = 7
-RecommendedToolIds = PackedStringArray("core:front")
-Lessons = PackedStringArray("− 降到 28°C，减弱谷底蒸发", "F 在盆地中央按住 1 秒，让雨水浸透土层")
+RecommendedToolIds = PackedStringArray("core:prevailing_wind", "core:front")
+Tutorial = [SubResource("step0"), SubResource("step1")]

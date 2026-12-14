@@ -7,6 +7,8 @@ namespace InModifiedYear.Rendering;
 
 public static class DioramaMeshBuilder
 {
+    // 1024 segments, with shared 32-bit indices and identical edge vertices on each skirt.
+    public const int SurfaceSamples = 1025;
     private static readonly Aabb DisplacedBounds = new(new(-36, -12, -36), new(72, 48, 72));
 
     public static ArrayMesh BuildTerrainSurfaceMesh(int gridRes, float worldSize) =>
@@ -26,12 +28,12 @@ public static class DioramaMeshBuilder
         bool water = top && walls;
         var surface = new Surface();
 
-        // Every field, including the duplicated corners, uses the exact same texel centers.
+        // Every field, including the duplicated corners, spans the physical domain, independently of solver resolution.
         void Point(int x, int z, Vector3 normal, Vector2 uv2, bool isTop = false)
         {
             var p = new Vector3(-half + x / (float)last * size, uv2.Y == 0 ? -thickness : 0,
                 -half + z / (float)last * size);
-            surface.Add(p, normal, new((x + 0.5f) / n, (z + 0.5f) / n));
+            surface.Add(p, normal, new(x / (float)last, z / (float)last));
             if (walls) surface.Uv2.Add(uv2);
             if (water) surface.Colors.Add(isTop ? Godot.Colors.Red : Godot.Colors.Black);
         }

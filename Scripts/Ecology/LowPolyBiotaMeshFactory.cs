@@ -26,7 +26,7 @@ public static class LowPolyBiotaMeshFactory
             case "meadow_grass":
             case "moss":
             case "kobresia":
-            case "edelweiss": model.GroundCover(); break;
+            case "edelweiss": model.GroundCover(species); break;
             case "saxoul": model.Saxoul(); break;
             case "populus": model.Broadleaf(true); break;
             case "egret": model.Egret(); break;
@@ -42,12 +42,35 @@ public static class LowPolyBiotaMeshFactory
         return model.Build();
     }
 
-    // Local +X is forward. UV carries the neck and alternating leg weights for the animal poses.
-    private sealed class Model(SpeciesDefinition species)
+    internal static Mesh CreateDistantPlant(SpeciesDefinition species, Aabb bounds)
     {
-        private readonly Color _main = species.PrimaryColor.SrgbToLinear();
-        private readonly Color _second = species.SecondaryColor.SrgbToLinear();
-        private readonly Color _accent = species.AccentColor.SrgbToLinear();
+        var model = new Model(species);
+        model.DistantPlant(species, bounds);
+        return model.Build();
+    }
+
+    // Decorative submerged meshes, independent of the monitored populations.
+    internal enum ReefKind { Eelgrass, Coral, Turtle }
+
+    internal static Mesh ReefMesh(ReefKind kind)
+    {
+        var model = new Model();
+        switch (kind)
+        {
+            case ReefKind.Eelgrass: model.Eelgrass(); break;
+            case ReefKind.Coral: model.Coral(); break;
+            case ReefKind.Turtle: model.Turtle(); break;
+            default: throw new ArgumentOutOfRangeException(nameof(kind));
+        }
+        return model.Build();
+    }
+
+    // Local +X is forward. UV carries the neck and alternating leg weights for the animal poses.
+    private sealed class Model(SpeciesDefinition? species = null)
+    {
+        private readonly Color _main = species?.PrimaryColor.SrgbToLinear() ?? Colors.White;
+        private readonly Color _second = species?.SecondaryColor.SrgbToLinear() ?? Colors.White;
+        private readonly Color _accent = species?.AccentColor.SrgbToLinear() ?? Colors.White;
         private static readonly Color Ink = new Color("201916").SrgbToLinear();
         private readonly List<Vector3> _points = [];
         private readonly List<Vector3> _normals = [];
@@ -146,6 +169,91 @@ public static class LowPolyBiotaMeshFactory
             }
         }
 
+        // Outer stands need a silhouette and canopy facets at a few pixels
+        // wide. Keep the source mesh's height and footprint in physical units.
+        public void DistantPlant(SpeciesDefinition species, Aabb bounds)
+        {
+            float h = bounds.End.Y;
+            float radius = (bounds.Size.X + bounds.Size.Z) * 0.22f;
+            if (species.InstancesPerCell > 1)
+            {
+                for (int i = 0; i < 3; i++)
+                {
+                    var tip = Radial(2.1f * i);
+                    var side = tip.Cross(Vector3.Up) * radius * 0.58f;
+                    Face(-side, side, tip * radius + Vector3.Up * (h * (1 - 0.14f * i)),
+                        Vector3.Down, i == 0 ? _second : _main);
+                }
+                return;
+            }
+
+            Stem(Vector3.Down * 0.05f, Vector3.Up * (0.65f * h), radius * 0.16f, 0, _second, 3);
+            bool conifer = species.ProceduralModelId == "spruce";
+            float waist = h * (conifer ? 0.36f : 0.57f);
+            var center = Vector3.Up * waist;
+            for (int i = 0; i < 6; i++)
+            {
+                var a = center + radius * Radial(i * Mathf.Tau / 6);
+                var b = center + radius * Radial((i + 1) * Mathf.Tau / 6);
+                Face(a, b, Vector3.Up * h, center, _main.Lerp(_accent, i % 3 * 0.11f));
+                Face(a, b, Vector3.Up * (0.16f * h), center, _main.Darkened(0.24f));
+            }
+        }
+
+        public void Eelgrass()
+        {
+            var dark = new Color("157450").SrgbToLinear();
+            var light = new Color("a2d756").SrgbToLinear();
+            for (int i = 0; i < 15; i++)
+            {
+                var d = Radial(i * 2.4f);
+                var root = d * (0.018f * i) + Vector3.Down * 0.045f;
+                var tip = d * (0.08f + i * 0.012f) + Vector3.Up * (0.61f - i * 0.025f);
+                Blade(root, tip, 0.036f, dark.Lerp(light, (i * 7 % 15) * 0.054f));
+            }
+        }
+
+        public void Coral()
+        {
+            var baseColor = new Color("dc4965").SrgbToLinear();
+            var tips = new Color("ffbd67").SrgbToLinear();
+            for (int i = 0; i < 7; i++)
+            {
+                var d = Radial(i * 2.4f);
+                var fork = d * (0.045f * i) + Vector3.Up * (0.29f - i * 0.018f);
+                Stem(Vector3.Down * 0.05f, fork, 0.065f, 0.035f, baseColor, 4);
+                foreach (int side in new[] { -1, 1 })
+                {
+                    var end = fork + Vector3.Up * (0.2f - 0.012f * i + side * 0.023f)
+                        + d.Rotated(Vector3.Up, side) * 0.16f;
+                    Stem(fork, end, 0.042f, 0.023f, baseColor.Lerp(tips, 0.38f), 4);
+                    Stem(end, end + Vector3.Up * 0.075f, 0.024f, 0.013f, tips, 4);
+                }
+            }
+        }
+
+        public void Turtle()
+        {
+            var skin = new Color("82ae71").SrgbToLinear();
+            var shell = new Color("57482c").SrgbToLinear();
+            var amber = new Color("ca913c").SrgbToLinear();
+            Lobe(Vector3.Zero, new(0.47f, 0.14f, 0.345f), shell, 10);
+            Lobe(Vector3.Down * 0.04f, new(0.46f, 0.08f, 0.35f), new Color("ffdb97").SrgbToLinear(), 10);
+            Lobe(Vector3.Up * 0.117f, new(0.23f, 0.062f, 0.17f), amber);
+            for (int i = 0; i < 8; i++)
+                Lobe(Radial(i * Mathf.Pi / 4) * new Vector3(0.295f, 0, 0.205f) + Vector3.Up * 0.079f,
+                    new(0.135f, 0.043f, 0.102f), amber.Darkened(0.12f * (i % 3)), 6);
+            Lobe(new(0.46f, 0.02f, 0), new(0.18f, 0.102f, 0.12f), skin);
+            foreach (int side in new[] { -1, 1 })
+            {
+                Lobe(new(0.54f, 0.055f, side * 0.084f), Vector3.One * 0.027f, Ink);
+                Lobe(new(-0.34f, -0.045f, side * 0.21f), new(0.17f, 0.039f, 0.096f), skin);
+                _weights = Vector2.Right;
+                Lobe(new(0.205f, -0.042f, side * 0.413f), new(0.12f, 0.044f, 0.305f), skin, 8);
+                _weights = Vector2.Zero;
+            }
+        }
+
         public void Reed()
         {
             for (int i = 0; i < 3; i++)
@@ -209,7 +317,7 @@ public static class LowPolyBiotaMeshFactory
             }
         }
 
-        public void GroundCover()
+        public void GroundCover(SpeciesDefinition species)
         {
             bool cushion = species.ProceduralModelId is "kobresia" or "moss";
             bool daisy = species.ProceduralModelId == "edelweiss";

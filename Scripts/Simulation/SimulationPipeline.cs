@@ -14,19 +14,129 @@ public partial class SimulationPipeline : Node
     [Export] public SimulationParameters? Parameters { get; set; }
     [Export] public SimulationClock? Clock { get; set; }
 
+    public const int MasterResolution = 8192;
+    public const float MinMeters = 250, MaxMeters = 4000, PixelMeters = 2, BasinMeters = 256;
+    public float DomainMeters { get; private set; } = BasinMeters;
+    public int ActivePixels => (int)(DomainMeters / PixelMeters);
+    public float DisplayHeightScale => Config!.HeightScale * MathF.Pow(BasinMeters / DomainMeters, 0.13f);
+    public ImageTexture? PlantCover { get; internal set; }
+    public Texture2DRD MasterHeight { get; } = new();
+    public Texture2DRD TerrainChanges { get; } = new();
+    public Texture2DRD WaterChanges { get; } = new();
+    [Signal] public delegate void DomainChangedEventHandler(float previousMeters);
+    private ulong _refreshAfter;
+    private const string EcoboxConfig = "user://random_ecobox.cfg";
+    private float _ecoboxMeters = BasinMeters;
+    private ulong _saveAfter;
+
+    private void LoadEcoboxScale()
+    {
+        using var config = new ConfigFile();
+        if (config.Load(EcoboxConfig) != Error.Ok) return;
+        var value = config.GetValue("terrain", "meters", BasinMeters);
+        if (value.VariantType is not (Variant.Type.Float or Variant.Type.Int)) return;
+        double meters = value.AsDouble();
+        if (double.IsFinite(meters)) _ecoboxMeters = (float)Math.Clamp(meters, MinMeters, MaxMeters);
+    }
+
+    internal void SaveEcoboxScale()
+    {
+        if (_saveAfter == 0) return;
+        _saveAfter = 0;
+        using var config = new ConfigFile();
+        config.SetValue("terrain", "meters", _ecoboxMeters);
+        var result = config.Save(EcoboxConfig);
+        if (result != Error.Ok) GD.PushWarning($"Cannot save ecobox scale: {result}");
+    }
+
+    private readonly List<ShaderMaterial> _surfaces = [];
+    private void UpdateDomain(float previous)
+    {
+        foreach (var material in _surfaces)
+        {
+            material.SetShaderParameter("domain_m", DomainMeters);
+            material.SetShaderParameter("height_scale", DisplayHeightScale);
+        }
+        EmitSignal(SignalName.DomainChanged, previous);
+    }
+
+    public void BindSurface(ShaderMaterial material)
+    {
+        _surfaces.Add(material);
+        material.SetShaderParameter("master_height", MasterHeight);
+        material.SetShaderParameter("terrain_changes", TerrainChanges);
+        material.SetShaderParameter("water_changes", WaterChanges);
+        material.SetShaderParameter("domain_m", DomainMeters);
+        material.SetShaderParameter("height_scale", DisplayHeightScale);
+        material.SetShaderParameter("water_datum", Config!.SeaLevel);
+    }
+
     public Texture2DRD GeoTexture { get; } = new();
     public Texture2DRD WaterTexture { get; } = new();
     // A is refreshed by every stroke and every second decay step (at most one tick old).
     public Texture2DRD EnvTexture { get; } = new();
     public Texture2DRD WeatherTexture { get; } = new();
     public Texture2DRD FluxTexture { get; } = new();
+    public Texture2DRD CurrentTexture { get; } = new();
     public Texture2DRD ClimateTexture { get; } = new();
 
     // Access the live pair only inside a render-thread callback.
     public PingPongTexturePair? EnvModPair => IsInitialized ? _state?.EnvMod : null;
 
     public int TerrainPresetCode { get; set; }
-    public bool LimitWindToPresetRange { get; set; }
+    public int TerrainSeed { get; internal set; }
+    public bool ObservationOnly { get; internal set; }
+    public LatitudeClimate Climate { get; private set; } = new(35);
+    public event Action? LatitudeChanged;
+    private ScenarioDefinition? _board;
+    private bool _creative;
+    private float _fixedLatitude;
+    public Vector2 CurrentDirection { get; private set; }
+    public float CurrentStrength { get; private set; }
+    public Vector2 CurrentSourceMeters { get; private set; }
+    public float CurrentRadius { get; private set; }
+
+    // Only the bootstrap's newly selected board may supply a locked latitude.
+    // Resetting the same board (including a seeded ecobox) reuses the capture.
+    internal void BeginClimate(ScenarioDefinition board)
+    {
+        if (GetParent<GameBootstrap>().Scenario != board) return;
+        if (_board != board)
+        {
+            _board = board;
+            _creative = board.IsCreative;
+            _fixedLatitude = board.LatitudeDegrees;
+        }
+        Climate = new LatitudeClimate(_fixedLatitude);
+        CurrentDirection = board.CurrentDirection.Normalized();
+        CurrentStrength = board.CurrentStrength;
+        CurrentSourceMeters = Vector2.Zero;
+        CurrentRadius = 0; // An unpainted preset enters from the upstream wet boundary.
+        LatitudeChanged?.Invoke();
+    }
+
+    public bool TrySetLatitude(float degrees)
+    {
+        if (!_creative || ObservationOnly || !float.IsFinite(degrees) ||
+            _board?.IsCreative != true || GetParent<GameBootstrap>().Scenario != _board) return false;
+        Climate = new LatitudeClimate(degrees);
+        LatitudeChanged?.Invoke();
+        return true;
+    }
+
+    internal void ApplyWeather(WeatherPresetDefinition preset)
+    {
+        if (Parameters == null || !preset.Validate(out _) || !TrySetLatitude(preset.LatitudeDegrees)) return;
+        Parameters.BoundaryPolicyId = "core:open_sea";
+        Parameters.WindDirection = preset.WindDirection.Normalized();
+        Parameters.WindSpeed = preset.WindSpeed;
+        Parameters.BasePrecipitation = preset.Precipitation;
+        CurrentSourceMeters = Vector2.Zero;
+        CurrentRadius = 12;
+        CurrentDirection = preset.CurrentDirection.Normalized();
+        CurrentStrength = preset.CurrentStrength;
+    }
+
     public SimulationSnapshot? LatestSnapshot { get; private set; }
     public bool IsInitialized { get; private set; }
     public bool IsInitializing => _state != null && !IsInitialized;
@@ -62,6 +172,7 @@ public partial class SimulationPipeline : Node
         // Dimensions stay fixed for the lifetime of these textures and uniform sets.
         _gridResolution = Config.GridResolution;
         _downsampleResolution = Parameters.DownsampleResolution;
+        LoadEcoboxScale();
         _state = new RenderState();
         Clock.SimulationTicked += OnTick;
         ResetSimulation();
@@ -78,27 +189,78 @@ public partial class SimulationPipeline : Node
 
     public void ResetSimulation()
     {
-        if (Clock == null) return;
+        if (Clock == null || Parameters == null || _state == null) return;
 
         _resetGeneration++;
+        _refreshAfter = 0;
+        float old = DomainMeters;
+        SaveEcoboxScale();
+        DomainMeters = ObservationOnly ? _ecoboxMeters : BasinMeters;
+        Parameters!.CellLength = DomainMeters / _gridResolution;
+        if (old != DomainMeters) UpdateDomain(old);
         _pendingStrokeReadback = false;
         LatestSnapshot = null;
         EmitSignal(SignalName.SimulationReset);
-        QueuePass(0, Clock.FixedTickInterval, reset: true, readback: true);
+        // Seed the 256 m basin first. Reconstruct a remembered window from
+        // the pristine atlas before publishing the single Tick 0 snapshot.
+        bool restore = DomainMeters != BasinMeters;
+        QueuePass(0, Clock.FixedTickInterval, reset: true, readback: !restore);
+        if (restore) QueuePass(0, Clock.FixedTickInterval, reset: false, readback: true, resize: true);
+    }
+
+    public void SetDomainMeters(float meters)
+    {
+        if (!IsInitialized || !float.IsFinite(meters)) return;
+        meters = Math.Clamp(meters, MinMeters, MaxMeters);
+        if (meters == DomainMeters) return;
+        float old = DomainMeters;
+        DomainMeters = meters;
+        if (ObservationOnly)
+        {
+            _ecoboxMeters = meters;
+            _saveAfter = Time.GetTicksMsec() + 250;
+        }
+        Parameters!.CellLength = meters / _gridResolution;
+        // Drop old-window summaries. No GPU readback in the drag path.
+        _resetGeneration++;
+        _refreshAfter = Time.GetTicksMsec() + 75;
+        QueuePass(Clock!.TotalTicks, Clock.FixedTickInterval, false, false, resize: true);
+        UpdateDomain(old);
+    }
+
+    public override void _Process(double delta)
+    {
+        if (_saveAfter != 0 && Time.GetTicksMsec() >= _saveAfter) SaveEcoboxScale();
+        if (_refreshAfter == 0 || Time.GetTicksMsec() < _refreshAfter) return;
+        _refreshAfter = 0;
+        QueueRender(Clock!.TotalTicks, Clock.TotalSimTime, true, null);
     }
 
     private void OnTick(long tickIndex, float fixedDt)
     {
         int interval = Parameters!.ReadbackIntervalTicks;
+        if (interval > 0 && tickIndex % interval == 0) _refreshAfter = 0;
         QueuePass(tickIndex, fixedDt, reset: false, readback: interval > 0 && tickIndex % interval == 0);
     }
 
     public void EnqueueToolStroke(ToolStrokeRequest request)
     {
-        if (_state == null || Clock == null || Parameters == null || Config == null) return;
+        if (ObservationOnly || _state == null || Clock == null || Parameters == null || Config == null) return;
         if (!ToolStrokeCommand.TryPack(request, _gridResolution, Parameters.CellLength, Config.SeaLevel, out var block))
         {
             GD.PushWarning($"Invalid stroke or unavailable kernel: {request.KernelOpId}");
+            return;
+        }
+
+        if (request.KernelOpId == "current")
+        {
+            // One source per board, anchored at drag start in physical coordinates.
+            // Its submerged footprint is tested per texel on the GPU every tick.
+            if (request.DragMeters.Length() < ToolStrokeCommand.WindDragMeters) return;
+            CurrentSourceMeters = (request.Uv - Vector2.One * 0.5f) * DomainMeters - request.DragMeters;
+            CurrentRadius = request.RadiusMeters;
+            CurrentDirection = request.DragMeters.Normalized();
+            CurrentStrength = (request.Reverse ? -1 : 1) * Mathf.Clamp(request.StrengthDt, 0, 1);
             return;
         }
 
@@ -114,7 +276,7 @@ public partial class SimulationPipeline : Node
                 Parameters.WindDirection = Vector2.FromAngle(angle);
                 Parameters.WindSpeed = Mathf.Lerp(Parameters.WindSpeed, 4.5f, weight);
             }
-            if (LimitWindToPresetRange) Parameters.WindSpeed = Mathf.Clamp(Parameters.WindSpeed, 0.05f, 2.5f);
+            if (_creative) Parameters.WindSpeed = Mathf.Clamp(Parameters.WindSpeed, 0.05f, 2.5f);
         }
 
         ulong now = Time.GetTicksMsec();
@@ -132,7 +294,7 @@ public partial class SimulationPipeline : Node
         QueueRender(Clock.TotalTicks, Clock.TotalSimTime, true, null);
     }
 
-    private void QueuePass(long tickIndex, float fixedDt, bool reset, bool readback)
+    private void QueuePass(long tickIndex, float fixedDt, bool reset, bool readback, bool resize = false)
     {
         // Capture values on the main thread. No Node or Resource reads in the render callback.
         double simTime = reset ? 0 : Clock!.TotalSimTime;
@@ -141,13 +303,17 @@ public partial class SimulationPipeline : Node
         var block = new SimUniformBlock
         {
             GridRes = _gridResolution, DownsampleRes = _downsampleResolution,
-            TerrainPresetCode = TerrainPresetCode,
+            TerrainPresetCode = TerrainPresetCode, TerrainSeed = TerrainSeed,
             BoundaryMode = p.GetBoundaryModeInt(), TickIndex = (int)tickIndex,
-            FixedDt = fixedDt, TotalSimTime = (float)simTime, WorldSize = Config!.WorldSize, SeaLevel = Config.SeaLevel,
-            BaseTempC = p.BaseTemperatureC, LapseRate = p.LapseRatePerMeter, WindDirX = wind.X, WindDirY = wind.Y,
+            FixedDt = fixedDt, TotalSimTime = (float)simTime, WorldSize = reset ? BasinMeters : DomainMeters, SeaLevel = Config!.SeaLevel,
+            LatitudeDegrees = Climate.Degrees, AnomalyLimitC = Climate.RangeC,
+            CurrentSourceX = CurrentSourceMeters.X, CurrentSourceY = CurrentSourceMeters.Y,
+            CurrentRadius = CurrentRadius, CurrentStrength = CurrentStrength,
+            CurrentDirX = CurrentDirection.X, CurrentDirY = CurrentDirection.Y,
+            BaseTempC = Climate.SeaLevelC, LapseRate = p.LapseRatePerMeter, WindDirX = wind.X, WindDirY = wind.Y,
             WindSpeed = p.WindSpeed, OrographicCoeff = p.OrographicRainCoeff,
             BasePrecip = p.BasePrecipitation, SnowMeltCoeff = p.SnowMeltCoeff,
-            Gravity = p.Gravity, PipeArea = p.PipeArea, CellLength = p.CellLength, FluxDamping = p.FluxDamping,
+            Gravity = p.Gravity, PipeArea = p.PipeArea, CellLength = reset ? BasinMeters / _gridResolution : p.CellLength, FluxDamping = p.FluxDamping,
             SedCapacityCoeff = p.SedimentCapacityCoeff, ErosionCoeff = p.ErosionCoeff,
             DepositionCoeff = p.DepositionCoeff, SeepageCoeff = p.SeepageCoeff,
             TalusAngleSediment = p.TalusAngleSediment, TalusAngleBedrock = p.TalusAngleBedrock,
@@ -156,7 +322,7 @@ public partial class SimulationPipeline : Node
             FoehnWarmingC = p.FoehnWarmingC, SnowFreezeTempC = p.SnowFreezeTempC
         };
 
-        QueueRender(tickIndex, simTime, readback, state => state.Run(block, reset));
+        QueueRender(tickIndex, simTime, readback, state => state.Run(block, reset, resize));
     }
 
     private void QueueRender(long tickIndex, double simTime, bool readback, Action<RenderState>? run)
@@ -193,40 +359,50 @@ public partial class SimulationPipeline : Node
         }));
     }
 
-    private void Publish(RenderState state, (Rid Geo, Rid Water, Rid Flux, Rid Climate, Rid Env, Rid Weather) display,
+    private void Publish(RenderState state, (Rid Geo, Rid Water, Rid Flux, Rid Climate, Rid Env, Rid Weather, Rid Master, Rid Bed, Rid Liquid, Rid Current) display,
         SimulationSnapshot snapshot)
     {
         // Ignore queued completions after shutdown, including an exit during initialization.
         if (_state != state) return;
         if (!IsInitialized)
         {
+            MasterHeight.TextureRdRid = display.Master;
+            TerrainChanges.TextureRdRid = display.Bed;
+            WaterChanges.TextureRdRid = display.Liquid;
             EnvTexture.TextureRdRid = display.Env;
             WeatherTexture.TextureRdRid = display.Weather;
             GeoTexture.TextureRdRid = display.Geo;
             WaterTexture.TextureRdRid = display.Water;
             FluxTexture.TextureRdRid = display.Flux;
             ClimateTexture.TextureRdRid = display.Climate;
+            CurrentTexture.TextureRdRid = display.Current;
             IsInitialized = true;
         }
         LatestSnapshot = snapshot;
         EmitSignal(SignalName.SnapshotUpdated, snapshot.TickIndex);
     }
 
-    public override void _ExitTree() => Shutdown();
+    public override void _ExitTree()
+    {
+        SaveEcoboxScale();
+        Shutdown();
+    }
 
     private void Shutdown()
     {
         if (_state is not { } state) return;
+        _surfaces.Clear();
         _state = null;
         if (Clock != null) Clock.SimulationTicked -= OnTick;
         IsInitialized = false;
         LatestSnapshot = null;
+        MasterHeight.TextureRdRid = TerrainChanges.TextureRdRid = WaterChanges.TextureRdRid = default;
         EnvTexture.TextureRdRid = new Rid();
         WeatherTexture.TextureRdRid = new Rid();
         GeoTexture.TextureRdRid = new Rid();
         WaterTexture.TextureRdRid = new Rid();
         FluxTexture.TextureRdRid = new Rid();
-        ClimateTexture.TextureRdRid = new Rid();
+        ClimateTexture.TextureRdRid = CurrentTexture.TextureRdRid = default;
         RenderingServer.CallOnRenderThread(Callable.From(state.Free));
     }
 
@@ -234,11 +410,14 @@ public partial class SimulationPipeline : Node
     private sealed class RenderState
     {
         private RenderingDevice _rd = null!;
-        private enum Pass { Init, Climate, Flux, Water, Erosion, Moisture, Summary, Tool }
+        // Matches the push constant in sim_window.glsl.
+        private enum WindowOp { Seed, Accumulate, Restore, Reference }
+        private enum Pass { Init, Climate, Flux, Water, Erosion, Moisture, Summary, Tool, Master, Window, Current }
         private static readonly string[] ShaderNames =
         [
             "sim_init_terrain", "sim_pass1_climate", "sim_pass2a_flux", "sim_pass2b_water",
-            "sim_pass3_erosion_talus", "sim_pass4_moisture_salinity", "sim_downsample_64", "sim_apply_tool"
+            "sim_pass3_erosion_talus", "sim_pass4_moisture_salinity", "sim_downsample_64", "sim_apply_tool",
+            "sim_master", "sim_window", "sim_current"
         ];
 
         private readonly Rid[] _shaders = new Rid[ShaderNames.Length];
@@ -246,7 +425,11 @@ public partial class SimulationPipeline : Node
         private readonly Dictionary<long, Rid> _sets = new();
         private readonly RDShaderSpirV?[] _imports = new RDShaderSpirV?[ShaderNames.Length];
         private Rid _ubo, _toolUbo, _summaryA, _summaryB, _summaryWeather, _forcing;
-        private readonly PingPongTexturePair[] _fields = new PingPongTexturePair[7];
+        private Rid _publishedWeather;
+        private int _grid;
+        private Rid _master, _previous, _offsets, _summaryOffsets;
+        private readonly Rid[] _atlas = new Rid[8];
+        private readonly PingPongTexturePair[] _fields = new PingPongTexturePair[8];
         private PingPongTexturePair Geo => _fields[0];
         private PingPongTexturePair Water => _fields[1];
         private PingPongTexturePair Flux => _fields[2];
@@ -256,9 +439,11 @@ public partial class SimulationPipeline : Node
         // R is atmospheric water, G is salt mass (including undissolved residue).
         private PingPongTexturePair Reservoir => _fields[6];
 
+        private PingPongTexturePair Current => _fields[7];
+
         public bool Failed { get; set; }
-        public (Rid Geo, Rid Water, Rid Flux, Rid Climate, Rid Env, Rid Weather) DisplayRids =>
-            (Geo.DisplayRid, Water.DisplayRid, Flux.DisplayRid, Climate.DisplayRid, EnvMod.DisplayRid, Weather.DisplayRid);
+        public (Rid Geo, Rid Water, Rid Flux, Rid Climate, Rid Env, Rid Weather, Rid Master, Rid Bed, Rid Liquid, Rid Current) DisplayRids =>
+            (Geo.DisplayRid, Water.DisplayRid, Flux.DisplayRid, Climate.DisplayRid, EnvMod.DisplayRid, _publishedWeather, _master, _atlas[0], _atlas[1], Current.DisplayRid);
 
         public RenderState()
         {
@@ -281,9 +466,17 @@ public partial class SimulationPipeline : Node
             _toolUbo = Require(_rd.UniformBufferCreate(64), "tool uniform buffer");
             for (int i = 0; i < _fields.Length; i++)
                 _fields[i] = new PingPongTexturePair(_rd, block.GridRes);
+            _master = PingPongTexturePair.CreateTexture(_rd, MasterResolution, formatType: RenderingDevice.DataFormat.R16Sfloat);
+            _previous = PingPongTexturePair.CreateTexture(_rd, block.GridRes, formatType: RenderingDevice.DataFormat.R32G32Sfloat);
+            for (int i = 0; i < _atlas.Length; i++)
+                _atlas[i] = PingPongTexturePair.CreateTexture(_rd, 128, 128 * 7);
+            _offsets = PingPongTexturePair.CreateTexture(_rd, block.GridRes);
+            _summaryOffsets = PingPongTexturePair.CreateTexture(_rd, block.DownsampleRes);
             _forcing = PingPongTexturePair.CreateTexture(_rd, block.GridRes);
             _summaryA = PingPongTexturePair.CreateTexture(_rd, block.DownsampleRes);
             _summaryB = PingPongTexturePair.CreateTexture(_rd, block.DownsampleRes);
+            _grid = block.GridRes;
+            _publishedWeather = PingPongTexturePair.CreateTexture(_rd, _grid);
             _summaryWeather = PingPongTexturePair.CreateTexture(_rd, block.DownsampleRes);
 
             for (int i = 0; i < ShaderNames.Length; i++)
@@ -300,18 +493,23 @@ public partial class SimulationPipeline : Node
             int mask = pass is Pass.Init or Pass.Summary ? 0 :
                 Geo.ReadIndex | Water.ReadIndex << 1 | Flux.ReadIndex << 2 |
                 Climate.ReadIndex << 3;
-            if (pass is Pass.Climate or Pass.Erosion or Pass.Tool or Pass.Moisture) mask |= EnvMod.ReadIndex << 4;
-            if (pass is Pass.Climate or Pass.Moisture or Pass.Summary) mask |= Weather.ReadIndex << 5;
+            if (pass is Pass.Climate or Pass.Erosion or Pass.Tool or Pass.Moisture or Pass.Window) mask |= EnvMod.ReadIndex << 4;
+            if (pass is Pass.Climate or Pass.Moisture or Pass.Summary or Pass.Window) mask |= Weather.ReadIndex << 5;
             if (pass == Pass.Water) mask |= Reservoir.ReadIndex << 6;
-            long key = ((long)pass << 7) | (uint)mask;
+            if (pass == Pass.Current) mask |= Current.ReadIndex << 7;
+            long key = ((long)pass << 8) | (uint)mask;
             if (_sets.TryGetValue(key, out Rid set)) return set;
 
             Rid shader = _shaders[(int)pass];
             set = pass switch
             {
-                Pass.Init => CreateSet(shader, Geo.RidA, Water.RidA, Flux.RidA, Climate.RidA, EnvMod.RidA),
+                Pass.Master => CreateSet(shader, Geo.RidA, _master),
+                Pass.Window => CreateSet(shader, [_master, _previous, Geo.ReadRid, Water.ReadRid, Flux.ReadRid,
+                    Climate.ReadRid, EnvMod.ReadRid, Weather.ReadRid, Reservoir.RidA, _forcing, .. _atlas]),
+                Pass.Init => CreateSet(shader, Geo.RidA, Water.RidA, Flux.RidA, Climate.RidA, EnvMod.RidA, _master),
+                Pass.Current => CreateSet(shader, Geo.ReadRid, Water.ReadRid, Current.ReadRid, Current.WriteRid),
                 Pass.Climate => CreateSet(shader, Geo.ReadRid, Water.ReadRid, Climate.ReadRid, EnvMod.ReadRid,
-                    Geo.WriteRid, Water.WriteRid, Climate.WriteRid, Weather.ReadRid, Reservoir.RidA, _forcing),
+                    Geo.WriteRid, Water.WriteRid, Climate.WriteRid, Weather.ReadRid, Reservoir.RidA, _forcing, Current.DisplayRid, _offsets),
                 Pass.Flux => CreateSet(shader, Geo.ReadRid, Water.ReadRid, Flux.ReadRid, Flux.WriteRid),
                 Pass.Water => CreateSet(shader, Geo.ReadRid, Water.ReadRid, Flux.ReadRid, Water.WriteRid,
                     Reservoir.ReadRid, Reservoir.WriteRid, Climate.ReadRid),
@@ -320,7 +518,7 @@ public partial class SimulationPipeline : Node
                 Pass.Moisture => CreateSet(shader, Geo.ReadRid, Water.ReadRid, Climate.ReadRid, Climate.WriteRid,
                     Weather.ReadRid, Weather.WriteRid, EnvMod.ReadRid, Reservoir.RidA),
                 Pass.Summary => CreateSet(shader, Geo.DisplayRid, Water.DisplayRid, Climate.DisplayRid,
-                    _summaryA, _summaryB, Weather.ReadRid, _summaryWeather),
+                    _summaryA, _summaryB, Weather.ReadRid, _summaryWeather, _offsets, _summaryOffsets),
                 Pass.Tool => CreateSet(shader, Geo.ReadRid, EnvMod.ReadRid, Water.ReadRid,
                     Geo.WriteRid, EnvMod.WriteRid, _forcing),
                 _ => throw new ArgumentOutOfRangeException(nameof(pass))
@@ -387,7 +585,7 @@ public partial class SimulationPipeline : Node
             }
         }
 
-        public void Run(in SimUniformBlock block, bool reset)
+        public void Run(in SimUniformBlock block, bool reset, bool resize)
         {
             byte[] bytes = SimUniformBlock.ToBytes(block);
             if (!_ubo.IsValid)
@@ -395,9 +593,23 @@ public partial class SimulationPipeline : Node
             else if (_rd.BufferUpdate(_ubo, 0, (uint)bytes.Length, bytes) != Error.Ok)
                 throw new InvalidOperationException("Cannot update simulation parameters.");
 
+            // These derived fields are in solver coordinates, never atlas stores.
+            if (reset || resize)
+            {
+                if (_rd.TextureClear(Current.RidA, default, 0, 1, 0, 1) != Error.Ok ||
+                    _rd.TextureClear(_offsets, default, 0, 1, 0, 1) != Error.Ok)
+                    throw new InvalidOperationException("Cannot clear current and climate diagnostics.");
+            }
+            if (resize)
+            {
+                foreach (var pair in _fields) pair.ResetReadIndex();
+                Dispatch(Pass.Window, block.GridRes, op: WindowOp.Restore);
+                return;
+            }
             if (reset)
             {
                 foreach (var pair in _fields) pair.ResetReadIndex();
+                if (block.TerrainPresetCode == 7) Dispatch(Pass.Master, MasterResolution);
                 Dispatch(Pass.Init, block.GridRes);
                 // The forcing image is edited in place, never sampled across texels.
                 if (_rd.TextureClear(_forcing, default, 0, 1, 0, 1) != Error.Ok ||
@@ -408,6 +620,8 @@ public partial class SimulationPipeline : Node
                     throw new InvalidOperationException("Cannot reset the weather and tidal fields.");
                 if (_rd.TextureClear(EnvMod.WriteRid, default, 0, 1, 0, 1) != Error.Ok)
                     throw new InvalidOperationException("Cannot reset environment modifiers.");
+                if (block.TerrainPresetCode != 7) Dispatch(Pass.Master, MasterResolution);
+                CaptureWindow(block.GridRes, initial: true);
                 return;
             }
 
@@ -415,6 +629,13 @@ public partial class SimulationPipeline : Node
             // After brush edits both Geo copies agree. Start regular ticks on
             // the persistent display RID so their even swap count ends there.
             Geo.ResetReadIndex();
+            // Two propagation steps return to the stable display RID. B is
+            // fully overwritten before its first read, even after a resize.
+            for (int step = 0; step < 2; step++)
+            {
+                Dispatch(Pass.Current, grid);
+                Current.Swap();
+            }
             Dispatch(Pass.Climate, grid);
             Geo.Swap();
             Water.Swap();
@@ -439,6 +660,13 @@ public partial class SimulationPipeline : Node
             Dispatch(Pass.Moisture, grid);
             Weather.Swap();
             Climate.Swap();
+            CaptureWindow(grid);
+        }
+
+        private void CaptureWindow(int grid, bool initial = false)
+        {
+            Dispatch(Pass.Window, 128, op: initial ? WindowOp.Seed : WindowOp.Accumulate, rows: 128 * 7);
+            Dispatch(Pass.Window, grid, op: WindowOp.Reference);
         }
 
         public void ApplyTool(in ToolUniformBlock block)
@@ -451,6 +679,7 @@ public partial class SimulationPipeline : Node
             EnvMod.Swap();
             SyncDisplay(Geo, block.GridRes);
             SyncDisplay(EnvMod, block.GridRes);
+            CaptureWindow(block.GridRes);
         }
 
         private void SyncDisplay(PingPongTexturePair pair, int grid)
@@ -463,13 +692,19 @@ public partial class SimulationPipeline : Node
 
         public SimulationSnapshot ReadSnapshot(int resolution, long tickIndex, double simTime)
         {
+            // Freeze the full-resolution precipitation map at the very tick
+            // used by goals. Neither ping-pong parity nor extra simulation
+            // steps between summaries may move a storm ahead of its reading.
+            if (_rd.TextureCopy(Weather.ReadRid, _publishedWeather, Vector3.Zero, Vector3.Zero,
+                new Vector3(_grid, _grid, 1), 0, 0, 0, 0) != Error.Ok)
+                throw new InvalidOperationException("Cannot publish the weather field.");
             Dispatch(Pass.Summary, resolution, 8);
             return new SimulationSnapshot(tickIndex, simTime, resolution,
                 _rd.TextureGetData(_summaryA, 0), _rd.TextureGetData(_summaryB, 0),
-                _rd.TextureGetData(_summaryWeather, 0));
+                _rd.TextureGetData(_summaryWeather, 0), _rd.TextureGetData(_summaryOffsets, 0));
         }
 
-        private void Dispatch(Pass pass, int resolution, int localSize = 16)
+        private void Dispatch(Pass pass, int resolution, int localSize = 16, WindowOp op = default, int rows = 0)
         {
             Rid set = GetSet(pass);
             Rid pipeline = _pipelines[(int)pass];
@@ -477,7 +712,8 @@ public partial class SimulationPipeline : Node
             long list = _rd.ComputeListBegin();
             _rd.ComputeListBindComputePipeline(list, pipeline);
             _rd.ComputeListBindUniformSet(list, set, 0);
-            _rd.ComputeListDispatch(list, groups, groups, 1);
+            if (pass == Pass.Window) _rd.ComputeListSetPushConstant(list, BitConverter.GetBytes((int)op), 4);
+            _rd.ComputeListDispatch(list, groups, rows == 0 ? groups : (uint)(rows / localSize), 1);
             _rd.ComputeListEnd();
         }
 
@@ -497,8 +733,14 @@ public partial class SimulationPipeline : Node
             Release(_toolUbo);
             Release(_summaryA);
             Release(_summaryB);
+            Release(_publishedWeather);
             Release(_summaryWeather);
             Release(_forcing);
+            Release(_offsets);
+            Release(_summaryOffsets);
+            Release(_master);
+            Release(_previous);
+            foreach (var tile in _atlas) Release(tile);
             foreach (var pair in _fields) pair?.FreeRids(_rd);
         }
     }

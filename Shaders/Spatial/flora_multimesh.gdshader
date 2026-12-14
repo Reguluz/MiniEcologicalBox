@@ -33,14 +33,13 @@ void vertex() {
     crown = animal ? clamp(VERTEX.y / max(0.01, body_height), 0.0, 1.0)
                    : clamp((VERTEX.y - plant_span.x) / max(0.01, plant_span.y), 0.0, 1.0);
     vec2 uv = MODEL_MATRIX[3].xz / world_size + 0.5;
-    // The terrain maps its outermost vertices to texel centers, not texture edges.
-    vec2 size = vec2(textureSize(state_geo_tex, 0));
-    uv = (uv * (size - 1.0) + 0.5) / size;
     float scale_y = max(length(MODEL_MATRIX[1].xyz), 0.00001);
-    if (animal) {
+    if (max(abs(uv.x-0.5),abs(uv.y-0.5))>0.5) {
+        VERTEX = vec3(0.0);
+    } else if (animal) {
         float ground = surface_y(uv);
         if (flying || swimming) {
-            float depth = sample_field(state_water_tex, uv).r * height_scale;
+            float depth = water_depth(uv) * relief(uv);
             ground += depth;
             if (flying) {
                 // Rotate both wings about the shoulder, then bank the whole bird.
@@ -101,7 +100,7 @@ void vertex() {
         float root_weight = 1.0 - smoothstep(0.08, 0.42, VERTEX.y);
         VERTEX *= growth;
         vec2 offset = (mat3(MODEL_MATRIX) * VERTEX).xz * root_weight;
-        float ground = surface_y(uv + offset * (size - 1.0) / (size * world_size));
+        float ground = surface_y(uv + offset / world_size);
         vec2 flow = wind + textureLod(state_env_tex, uv, 0.0).gb;
         float speed = length(flow);
         float wave = sin(TIME * (1.6 + 0.56 * speed) + grain(MODEL_MATRIX[3].xz) * 6.283

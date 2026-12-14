@@ -25,6 +25,18 @@ float bell(float x) {
     return exp(-x * x);
 }
 
+// Stable lattice values in continuous, centred map coordinates. Changing
+// the number of samples does not move ridges or reseed the coastline.
+layout(r16f, set=0, binding=6) uniform readonly image2D master;
+
+float masterHeight(vec2 metres) {
+    vec2 pos = metres*0.5+4095.5;
+    ivec2 p = ivec2(pos);
+    vec2 t = fract(pos);
+    return mix(mix(imageLoad(master,p).r,imageLoad(master,p+ivec2(1,0)).r,t.x),
+               mix(imageLoad(master,p+ivec2(0,1)).r,imageLoad(master,p+1).r,t.x),t.y);
+}
+
 void main() {
     ivec2 p = ivec2(gl_GlobalInvocationID.xy);
     int grid = params.GridAndTick.x;
@@ -105,12 +117,25 @@ void main() {
         load = 0.0;
         salinity = 0.0;
         depth = 0.0;
-        if (preset == 1) {
+        if (preset == 7) {
+            vec2 m = (uv-0.5)*params.TimeAndScale.z;
+            h = masterHeight(m)-sea;
+            float crags = smoothstep(6.0, 29.0, h);
+            float hollow = (masterHeight(m+vec2(18,0))+masterHeight(m-vec2(18,0))
+                          + masterHeight(m+vec2(0,18))+masterHeight(m-vec2(0,18)))*0.25-h-sea;
+            float soil = smoothstep(-1.2,1.2,hollow);
+            sediment = mix(0.46 + 1.25 * soil, 0.13, crags);
+            hardness = mix(0.31, 0.86, crags);
+            moisture = mix(0.24 + 0.38 * soil, 1.0, 1.0 - smoothstep(0.0, 4.5, h));
+            salinity = params.ExtraPhysicsParams.w * (1.0 - smoothstep(-2.5, 0.3, h));
+            float temp = params.ClimateParamsA.x - params.ClimateParamsA.y * h;
+            snow = 2.3 * crags * (1.0 - smoothstep(-6.0, 1.5, temp));
+        } else if (preset == 1) {
             float inland = 1.0 - smoothstep(0.15, 0.58, x);
             float banks = abs(z + 0.025 * sin(21.0*x));
             float neck = bell((x - 0.68) / 0.072);
             float lagoon = 0.34 * sqrt(max(0.0, 1.0 - pow(abs(x-0.49)/0.24, 2.0)));
-            float mouth = 0.09 + 0.40 * smoothstep(0.69, 0.83, x);
+            float mouth = 0.078 + 0.41 * smoothstep(0.69, 0.83, x);
             float reach_width = mix(lagoon, mouth, smoothstep(0.57, 0.68, x));
             float tidal = 1.0 - smoothstep(reach_width, reach_width + 0.035, banks);
             tidal *= smoothstep(0.25, 0.33, x);
@@ -134,7 +159,7 @@ void main() {
         } else if (preset == 2) {
             float shore = x + 0.041 * sin(11.0*y) + 0.014 * sin(29.0*y);
             float dunes = 0.35 * spurs + 0.25 * foothills;
-            h = mix(-6.0, 1.8 + dunes + 1.4 * x, smoothstep(0.025, 0.21, shore));
+            h = mix(-6.0, 1.55 + 0.85 * dunes + 1.4 * x, smoothstep(0.025, 0.21, shore));
             sediment = 1.0 + 0.22 * scarp;
             hardness = 0.38;
             moisture = 0.58 + 0.06 * wave;
@@ -142,7 +167,7 @@ void main() {
         } else if (preset == 3) {
             float ravine = bell((x - 0.5 - 0.045 * sin(13.0*y)) / 0.119);
             float crag = sin(25.0*x + 4.0*y + 0.7*sin(18.0*y));
-            h = 7.8 + 1.75 * crag + 1.25 * wave - 3.6 * ravine + 1.25 * cos(10.0*y);
+            h = 9.4 + 1.75 * crag + 1.25 * wave - 3.6 * ravine + 1.25 * cos(10.0*y);
             sediment = 0.035 + 0.11 * scarp + 0.16 * ravine;
             hardness = 0.71 - 0.28 * ravine;
             moisture = 0.11 + 0.06 * scarp + 0.09 * ravine;
@@ -150,7 +175,7 @@ void main() {
             // A hot, desiccated caldera with a breach on the east rim.
             vec2 r = (uv - 0.5) * vec2(0.92, 1.13);
             float rim = bell((length(r) + 0.018 * wave - 0.35) / 0.078);
-            h = 2.0 + rim * (13.0 + 3.0 * wave) * (1.0 - 0.85 * valley) + 0.6 * wave;
+            h = 1.45 + rim * (13.0 + 3.0 * wave) * (1.0 - 0.85 * valley) + 0.6 * wave;
             sediment = 1.18 - 0.95 * rim;
             hardness = 0.24 + 0.42 * rim;
             moisture = 0.11 + 0.04 * scarp;
@@ -158,7 +183,7 @@ void main() {
             // Parallel gullies draining a compact, stripped coastal hillside.
             float gullies = sin(23.0 * y + 4.0 * x + 1.2 * sin(10.0 * x));
             float land = 1.0 - smoothstep(0.73, 0.93, x + 0.05 * gullies);
-            h = mix(-5.5, 2.0 + (1.0 - x) * (17.0 + 6.0 * gullies) + wave, land);
+            h = mix(-5.5, 2.0 + (1.0 - x) * (16.0 + 5.0 * gullies) + wave, land);
             sediment = 0.33 + 0.12 * scarp;
             hardness = 0.91;
             moisture = 0.13 + 0.65 * (1.0 - land);
@@ -176,7 +201,7 @@ void main() {
             salinity = 0.06 * (1.0 - smoothstep(-2.0, 0.0, h));
         }
         h += sea;
-        bedrock = h - sediment;
+        bedrock = h - sediment - 0.35 * snow;
         depth = max(depth, sea - h);
     }
     precise float temperature = params.ClimateParamsA.x - params.ClimateParamsA.y * max(0.0, h - sea);

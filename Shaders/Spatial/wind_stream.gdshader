@@ -13,7 +13,7 @@ uniform float strength;
 varying float visibility;
 
 float top_at(vec2 uv) {
-    return surface_y(uv) + sample_field(state_water_tex, uv).r * height_scale;
+    return surface_y(uv) + water_depth(uv) * relief(uv);
 }
 
 void vertex() {

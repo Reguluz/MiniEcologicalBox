@@ -49,7 +49,7 @@ public partial class WindStreamRenderer : MeshInstance3D
         _material = new ShaderMaterial { Shader = GD.Load<Shader>("res://Shaders/Spatial/wind_stream.gdshader") };
         _material.SetShaderParameter("state_geo_tex", Pipeline.GeoTexture);
         _material.SetShaderParameter("state_water_tex", Pipeline.WaterTexture);
-        _material.SetShaderParameter("height_scale", config.HeightScale);
+        Pipeline.BindSurface(_material);
         _material.SetShaderParameter("base_thickness", config.BaseThickness);
         _material.SetShaderParameter("world_size", size);
         MaterialOverride = _material;

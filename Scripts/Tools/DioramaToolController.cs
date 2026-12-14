@@ -25,19 +25,41 @@ public partial class DioramaToolController : Node
     private HBoxContainer _dock = null!;
     private Label _radius = null!;
     private Button _mode = null!;
-    private Button _cooler = null!, _warmer = null!;
-    private Label _temperature = null!;
     public bool IsPainting => _painting;
-    private bool _windStarted;
-    private Vector2 _initialWind;
-    private float _initialSpeed;
-    private float _initialTemperature;
-    private const float MinTemperature = -8, MaxTemperature = 34;
+    public event System.Action<string, bool, Vector2, Vector2, float>? StrokeApplied;
+    private readonly Panel[] _halos = [new(), new()];
+    private string? _guidedTool;
+
+    public void GuideTool(string? id)
+    {
+        if (_guidedTool == id) return;
+        _guidedTool = id;
+        UpdateDock();
+        foreach (var halo in _halos) halo.Hide();
+        if (id == null || !Tools.TryGet(id, out var tool)) return;
+        for (int i = 0; i < _halos.Length; i++)
+        {
+            var halo = _halos[i];
+            var button = i == 0 ? _tabs[tool.CategoryId] : _buttons[id];
+            if (halo.GetParent() == null) button.AddChild(halo);
+            else halo.Reparent(button, false);
+            halo.MouseFilter = Control.MouseFilterEnum.Ignore;
+            halo.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
+            var style = Pill(new Color("fff0a42a"));
+            style.SetBorderWidthAll(3);
+            style.BorderColor = new Color("df922e");
+            style.ShadowColor = new Color("ffbd4e8c");
+            style.ShadowSize = 6;
+            halo.AddThemeStyleboxOverride("panel", style);
+            halo.Show();
+        }
+    }
+    private bool _dragStarted;
     private ShaderMaterial? _terrain, _water;
     private bool _reverse, _alt, _painting, _visible;
     private Vector2 _startUv;
 
-    private float DomainMeters => _pipeline.Config!.GridResolution * _pipeline.Parameters!.CellLength;
+    private float DomainMeters => _pipeline.DomainMeters;
 
     public void Initialize(SimulationPipeline pipeline, DioramaRenderer renderer, HBoxContainer dock)
     {
@@ -49,24 +71,6 @@ public partial class DioramaToolController : Node
         _radius = dock.GetNode<Label>("Radius");
         _mode = dock.GetNode<Button>("Mode");
         _mode.Pressed += ToggleMode;
-        var controls = dock.GetNode<HBoxContainer>("Temperature/Controls");
-        _temperature = controls.GetNode<Label>("Reading");
-        _cooler = controls.GetNode<Button>("Decrease");
-        _warmer = controls.GetNode<Button>("Increase");
-        _cooler.Pressed += Cool;
-        _warmer.Pressed += Warm;
-        foreach (var button in new[] { _cooler, _warmer })
-        {
-            var color = button == _cooler ? new Color("a9d5d6") : new Color("fba77d");
-            button.AddThemeStyleboxOverride("normal", Pill(color));
-            button.AddThemeStyleboxOverride("hover", Pill(color.Lightened(0.2f)));
-            button.AddThemeStyleboxOverride("pressed", Pill(color.Darkened(0.1f)));
-            button.AddThemeStyleboxOverride("disabled", Pill(new Color(color, 0.35f)));
-        }
-        _initialTemperature = pipeline.Parameters!.BaseTemperatureC;
-        SetTemperature(_initialTemperature);
-        _initialWind = pipeline.Parameters.WindDirection;
-        _initialSpeed = pipeline.Parameters.WindSpeed;
         _pipeline.SimulationReset += ResetTools;
         const string categories = "res://Resources/ToolCategories/";
         foreach (var file in ResourceLoader.ListDirectory(categories).Order(System.StringComparer.Ordinal))
@@ -159,31 +163,18 @@ public partial class DioramaToolController : Node
     {
         EndStroke();
         HideBrush();
-        ActiveTool = id == null ? null : Tools.GetOrDefault(id);
+        ActiveTool = _pipeline.ObservationOnly || id == null ? null : Tools.GetOrDefault(id);
         if (ActiveTool != null) CategoryId = ActiveTool.CategoryId;
         RadiusMeters = ActiveTool?.DefaultRadiusMeters ?? 0;
         _reverse = false;
         UpdateDock();
     }
 
-    private void Cool() => SetTemperature(_pipeline.Parameters!.BaseTemperatureC - 1);
-    private void Warm() => SetTemperature(_pipeline.Parameters!.BaseTemperatureC + 1);
-
-    public void SetTemperature(float value)
-    {
-        value = Mathf.Clamp(value, MinTemperature, MaxTemperature);
-        _pipeline.Parameters!.BaseTemperatureC = value;
-        _temperature.Text = $"{value:0.#}°C";
-        _cooler.Disabled = value <= MinTemperature;
-        _warmer.Disabled = value >= MaxTemperature;
-    }
-
     private void ResetTools()
     {
         EndStroke();
-        _pipeline.Parameters!.WindDirection = _initialWind;
-        _pipeline.Parameters.WindSpeed = _initialSpeed;
-        SetTemperature(_initialTemperature);
+        _alt = false;
+        _dock.GetParent<Control>().Visible = !_pipeline.ObservationOnly;
     }
 
     private void ToggleMode()
@@ -203,7 +194,7 @@ public partial class DioramaToolController : Node
         foreach (var (id, button) in _buttons)
         {
             var tool = Tools.GetOrDefault(id)!;
-            button.Visible = tool.CategoryId == CategoryId;
+            button.Visible = tool.CategoryId == CategoryId || _guidedTool == id;
             string mark = _recommended.Contains(id) ? "★ " : "";
             button.Text = $"{mark}{tool.ShortcutKeyLabel}  {tool.DisplayName}";
             button.SetPressedNoSignal(ActiveTool?.Id == id);
@@ -224,11 +215,11 @@ public partial class DioramaToolController : Node
 
     public override void _Input(InputEvent @event)
     {
-        if (_dock == null) return;
+        if (_dock == null || _pipeline.ObservationOnly) return;
         // A release over a Control never reaches _UnhandledInput.
         if (@event is InputEventMouseButton { ButtonIndex: MouseButton.Left, Pressed: false } release)
         {
-            if (_painting && !_windStarted && ActiveTool?.KernelOpId == "wind" && Pick(release.Position, out var uv))
+            if (_painting && !_dragStarted && ActiveTool?.KernelOpId is ("wind" or "current") && Pick(release.Position, out var uv))
                 Apply(uv, 1f / 60);
             EndStroke();
         }
@@ -247,16 +238,11 @@ public partial class DioramaToolController : Node
 
     public override void _UnhandledInput(InputEvent @event)
     {
-        if (_dock == null) return;
+        if (_dock == null || _pipeline.ObservationOnly) return;
         if (@event is InputEventKey { Pressed: true } key)
         {
             if (key.Keycode == Key.Escape && ActiveTool != null)
                 SelectTool(null);
-            else if (!key.CtrlPressed && !key.MetaPressed && key.Keycode is Key.Minus or Key.Equal)
-            {
-                if (key.Keycode == Key.Minus) Cool();
-                else Warm();
-            }
             else if (ActiveTool != null && key.Keycode is Key.Bracketleft or Key.Bracketright)
                 ResizeBrush(key.Keycode == Key.Bracketright ? 1 : -1);
             else
@@ -278,7 +264,7 @@ public partial class DioramaToolController : Node
         {
             _painting = !ActiveTool.IsSinglePulse;
             // A tap must clear the 1°C seep threshold even on a fast display.
-            bool spring = ActiveTool.KernelOpId is "thermal_source" or "climate";
+            bool spring = ActiveTool.KernelOpId == "thermal_source";
             Apply(_startUv, ActiveTool.IsSinglePulse ? 1 : spring ? 0.35f : 1f / 60);
         }
         else return;
@@ -292,26 +278,39 @@ public partial class DioramaToolController : Node
         return _pipeline.IsInitialized && viewport.GuiGetHoveredControl() == null &&
             viewport.GetCamera3D() is { } camera &&
             DioramaRayPicker.TryPick(camera, screen, _pipeline.Config!, _pipeline.LatestSnapshot,
-                ActiveTool?.KernelOpId is "wind" or "reclamation" or "dredge" or "front" or "subsidence", out _, out uv);
+                ActiveTool?.KernelOpId is "wind" or "current" or "reclamation" or "dredge" or "front" or "subsidence", out _, out uv, _pipeline.DisplayHeightScale, DomainMeters);
     }
 
     private void Apply(Vector2 uv, float dt)
     {
         var tool = ActiveTool!;
+        float elapsed = dt;
         Vector2 drag = tool.RequiresDragVector ? (uv - _startUv) * DomainMeters : Vector2.Zero;
-        if (tool.KernelOpId == "wind" && !_windStarted)
+        if (tool.KernelOpId == "current")
+        {
+            if (drag.Length() < ToolStrokeCommand.WindDragMeters) return;
+            _dragStarted = true;
+            dt = 1; // Directional source, independent of frame time.
+        }
+        else if (tool.KernelOpId == "wind" && !_dragStarted)
         {
             if (!Reverse && drag.Length() < ToolStrokeCommand.WindDragMeters) return;
             // One initial impulse per gesture, independent of render frame rate.
             dt += Reverse ? 0.12f : 0.20f;
-            _windStarted = true;
+            _dragStarted = true;
         }
         _pipeline.EnqueueToolStroke(new ToolStrokeRequest(tool.KernelOpId, uv, RadiusMeters,
             tool.StrengthPerSecond * dt, drag, Reverse, tool.IsSinglePulse, tool.FalloffExponent, tool.TargetHardness));
+        StrokeApplied?.Invoke(tool.Id, Reverse, _startUv, uv, elapsed);
     }
 
     public override void _Process(double delta)
     {
+        if (_guidedTool != null)
+        {
+            float pulse = 0.72f + 0.27f * Mathf.Sin(Time.GetTicksMsec() * 0.0036f);
+            foreach (var halo in _halos) halo.Modulate = new Color(1, 1, 1, pulse);
+        }
         if (ActiveTool == null) return;
         if (!Pick(GetViewport().GetMousePosition(), out Vector2 uv))
         {
@@ -325,6 +324,8 @@ public partial class DioramaToolController : Node
         _water ??= _renderer.GetNodeOrNull<MeshInstance3D>("WaterVolume")?.MaterialOverride as ShaderMaterial;
         if (_terrain == null || _water == null) return;
         Vector2 dir = _painting && ActiveTool.RequiresDragVector ? (uv - _startUv).Normalized() : Vector2.Zero;
+        if (dir == Vector2.Zero && ActiveTool.KernelOpId == "current")
+            dir = _pipeline.CurrentDirection;
         if (dir == Vector2.Zero && ActiveTool.KernelOpId == "wind")
             dir = _pipeline.Parameters!.GetNormalizedWindDirection();
         void Show(ShaderMaterial material)
@@ -351,7 +352,7 @@ public partial class DioramaToolController : Node
     private void EndStroke()
     {
         if (_painting) _pipeline.FinishToolStroke();
-        _painting = _windStarted = false;
+        _painting = _dragStarted = false;
     }
 
     public override void _Notification(int what)
@@ -366,10 +367,10 @@ public partial class DioramaToolController : Node
 
     public override void _ExitTree()
     {
+        foreach (var halo in _halos)
+            if (GodotObject.IsInstanceValid(halo) && halo.GetParent() == null) halo.Free();
         if (_pipeline == null) return;
         _pipeline.SimulationReset -= ResetTools;
-        _cooler.Pressed -= Cool;
-        _warmer.Pressed -= Warm;
         _mode.Pressed -= ToggleMode;
         HideBrush();
     }
