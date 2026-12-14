@@ -6,17 +6,16 @@ $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 Add-Type -AssemblyName System.Drawing
 $generated = Join-Path $PSScriptRoot '..\Generated'
-$scenarios = Get-Content -Raw -LiteralPath (Join-Path $generated 'scenarios.json') -Encoding UTF8 | ConvertFrom-Json
-$output = [IO.Directory]::CreateDirectory((Join-Path $generated 'Labels')).FullName
+$output = [IO.Directory]::CreateDirectory((Join-Path $generated 'EcoLabels')).FullName
 $fonts = [Text.InstalledFontCollection]::new()
 $family = @('Noto Sans SC', 'Microsoft YaHei UI', 'Microsoft YaHei', 'SimHei') |
     Where-Object { $fonts.Families.Name -contains $_ } | Select-Object -First 1
 if (!$family) { throw 'Install Noto Sans SC or Microsoft YaHei to render the PICO labels.' }
 $font = [FontFamily]::new($family)
-$ink = '#102F35'
-$cream = '#FFF8E5'
-$mint = '#7FE1C9'
-$gold = '#FFCB72'
+$ink = '#36584D'
+$cream = '#FFF8EA'
+$mint = '#D9E9CE'
+$gold = '#F7DFB8'
 
 function New-Panel([int]$width, [int]$height, $background) {
     $script:bitmap = [Bitmap]::new($width, $height, [Imaging.PixelFormat]::Format24bppRgb)
@@ -101,80 +100,87 @@ New-Panel 512 512 '#FFE8BE'
 Draw-Peaks
 Save-Panel 'Launcher'
 
-for ($s = 0; $s -lt $scenarios.Count; $s++) {
-    $scenario = $scenarios[$s]
-    $total = $scenario.steps.Count
-    for ($k = 0; $k -le $total; $k++) {
-        New-Panel 1800 360 $ink
-        $rank = '关卡 {0:00} / {1:00}' -f ($s+1), $scenarios.Count
-        Draw-Label $rank 64 65 305 52 $gold
-        Draw-Stroke '#517074' 3 398 38 398 92
-        Draw-Label $scenario.name 438 65 850 62 $cream
-        Draw-Stroke '#32555B' 3 64 126 1736 126
-        $state = $canvas.Save()
-        $canvas.TranslateTransform(1480, 110)
-        $canvas.ScaleTransform(0.625, 0.625)
-        Draw-Peaks
-        $canvas.Restore($state)
-        if ($total -eq 0) {
-            Draw-Label '自由观赏' 1505 65 240 54 $mint
-            Draw-Label '拖动沙盘，旋转视角' 64 204 1360 87 $cream
-            $hint = '点击「上一关」或「下一关」，浏览不同的地貌。'
-        } else {
-            $current = [Math]::Min($k+1, $total)
-            Draw-Label "步骤 $current / $total" 1345 65 245 48 $mint
-            for ($p = 0; $p -lt $total; $p++) {
-                $color = if ($p -lt $k) { $mint } elseif ($p -eq $k) { $gold } else { '#486B6E' }
-                Draw-Disc $color (1720-($total-1-$p)*50) 65 15
-            }
-            if ($k -eq $total) {
-                Draw-Stroke $mint 14 73 204 97 228
-                Draw-Stroke $mint 14 97 228 145 174
-                Draw-Label '本关完成' 188 204 1100 88 $cream
-                $hint = $scenario.steps[-1].explanation
-            } else {
-                $step = $scenario.steps[$k]
-                $moving = $step.start[0] -ne $step.end[0] -or $step.start[1] -ne $step.end[1]
-                Draw-Label $step.tool_name 64 204 303 74 $gold
-                Draw-Stroke '#517074' 4 398 168 398 240
-                if ($moving) {
-                    $action = '把琥珀色球拖到青色圆环'
-                    $hint = $step.instruction + '。也可以直接点球。'
-                } else {
-                    $place = $step.instruction -replace '^在(.+?)按住.*$', '$1'
-                    $action = "点击${place}的琥珀色球"
-                    $hint = $step.explanation
-                }
-                Draw-Label $action 438 204 1000 84 $cream
-            }
-        }
-        Draw-Label $hint 64 298 1378 55 '#C6E4DF' -regular
-        Save-Panel ('Stage{0:00}_{1:00}' -f ($s+1), $k)
+# The dashboard and changeable legends share a 2100 x 300 layout grid.
+New-Panel 2100 300 $cream
+Draw-Disc $mint 145 150 82
+Draw-Shape $ink (138,191, 141,146, 163,128, 149,169, 152,191)
+Draw-Shape $ink (141,153, 138,125, 154,103, 195,94, 190,124, 168,148)
+Draw-Shape $ink (137,171, 112,164, 95,137, 125,141, 138,153)
+Draw-Label '随机 · 生态盒' 286 98 568 88 $ink
+Draw-Label '种子' 292 214 135 54 $ink -regular
+Draw-Stroke '#DFD7C5' 4 899 50 899 250
+Draw-Stroke '#DFD7C5' 4 1458 50 1458 250
+Draw-Label '拖动底座旋转' 1552 214 445 54 $ink -regular
+Save-Panel 'Header'
+
+# The ten digit faces are reused across all six positions.
+foreach ($d in 0..9) {
+    New-Panel 96 156 $cream
+    Draw-Label "$d" 22 78 53 99 $ink
+    Save-Panel "N$d"
+}
+$forms = @{canyon='双峰峡谷'; fjord='冰川峡湾'; terraces='层叠台地'; atoll='珊瑚环礁'; caldera='火山口湖'; delta='河口三角洲'}
+$biomes = @{rainforest='热带雨林'; temperate='温带林地'; arid='干旱荒漠'; alpine='高山草甸'; tundra='寒带苔原'}
+foreach ($key in $forms.Keys) {
+    New-Panel 486 124 $cream
+    Draw-Label $forms[$key] 30 62 426 78 $ink
+    Save-Panel $key
+}
+foreach ($key in $biomes.Keys) {
+    New-Panel 486 98 $cream
+    Draw-Label $biomes[$key] 30 49 426 54 $ink -regular
+    Save-Panel $key
+}
+$phases = [ordered]@{Phase0='萌发';Phase1='生长';Phase2='繁盛';Busy='生成中';Retry='请重试'}
+$phase = 0
+foreach ($key in $phases.Keys) {
+    New-Panel 510 124 $cream
+    Draw-Label $phases[$key] 30 62 244 74 $ink
+    for ($dot=0; $dot -lt 3; $dot++) {
+        $paint = if ($phase -ge 3) { '#CA9251' } elseif ($dot -le $phase) { '#508969' } else { '#D2DCCB' }
+        Draw-Disc $paint (337+57*$dot) 62 15
     }
+    Save-Panel $key
+    $phase++
 }
 
-New-Panel 750 290 $ink
-Draw-Stroke $mint 19 103 145 213 145
-Draw-Stroke $mint 19 103 145 156 92
-Draw-Stroke $mint 19 103 145 156 198
-Draw-Label '上一关' 275 145 390 122 $cream
-Save-Panel 'Previous'
+New-Panel 750 290 $gold
+Draw-Shape $ink (100,74, 233,74, 252,93, 252,198, 233,217, 100,217, 81,198, 81,93)
+Draw-Disc $gold 127 114 13
+Draw-Disc $gold 167 146 13
+Draw-Disc $gold 207 178 13
+Draw-Label '换一盒' 308 145 381 116 $ink
+Save-Panel 'Shuffle'
 
-New-Panel 750 290 $ink
-$arc = [Pen]::new([ColorTranslator]::FromHtml($gold), 18)
+New-Panel 750 290 $mint
+$arc = [Pen]::new([ColorTranslator]::FromHtml($ink), 18)
 $arc.EndCap = 'Round'
 $canvas.DrawArc($arc, 159, 86, 122, 122, 213, 297)
 $arc.Dispose()
-Draw-Shape $gold (145,70, 149,145, 221,129)
-Draw-Label '重置' 345 145 260 122 $cream
+Draw-Shape $ink (145,70, 149,145, 221,129)
+Draw-Label '重置' 345 145 260 122 $ink
 Save-Panel 'Reset'
 
-New-Panel 750 290 '#18594F'
-Draw-Label '下一关' 102 145 390 122 $cream
-Draw-Stroke $mint 19 537 145 647 145
-Draw-Stroke $mint 19 647 145 594 92
-Draw-Stroke $mint 19 647 145 594 198
-Save-Panel 'Next'
+$scales = @{M250='250 m'; M500='500 m'; M1000='1 km'}
+foreach ($key in $scales.Keys) {
+    New-Panel 750 290 $mint
+    Draw-Stroke $ink 11 64 178 219 178
+    foreach ($i in 0..4) {
+        $y = if ($i % 2) { 139 } else { 111 }
+        Draw-Stroke $ink 11 (64+$i*39) $y (64+$i*39) 178
+    }
+    Draw-Label $scales[$key] 282 145 402 117 $ink
+    Save-Panel $key
+}
+New-Panel 750 290 '#ACD5BE'
+Draw-Stroke $ink 33 184 90 184 200
+Draw-Stroke $ink 33 253 90 253 200
+Draw-Label '暂停' 345 145 260 122 $ink
+Save-Panel 'Pause'
+New-Panel 750 290 '#ACD5BE'
+Draw-Shape $ink (166,64, 166,226, 286,145)
+Draw-Label '继续' 345 145 260 122 $ink
+Save-Panel 'Play'
 $font.Dispose()
 $fonts.Dispose()
 Write-Output "PICO labels rendered with $family to $output"

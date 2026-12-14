@@ -1,7 +1,6 @@
-[gd_resource type="Resource" script_class="SpeciesDefinition" load_steps=3 format=3]
+[gd_resource type="Resource" script_class="SpeciesDefinition" load_steps=2 format=3]
 
 [ext_resource type="Script" path="res://Scripts/Data/SpeciesDefinition.cs" id="1_species"]
-[ext_resource type="ArrayMesh" path="res://Resources/Biota/flora/beech.res" id="2_mesh"]
 
 [resource]
 script = ExtResource("1_species")
@@ -9,7 +8,6 @@ Id = "core:beech"
 DisplayName = "水青冈"
 CategoryId = "plant"
 ProceduralModelId = "beech"
-CustomMesh = ExtResource("2_mesh")
 TemperatureRangeC = Vector4(5, 9, 20, 25)
 MoistureRange = Vector4(0.4, 0.52, 0.8, 0.92)
 WaterDepthRangeM = Vector4(-0.05, 0, 0.02, 0.06)
@@ -17,8 +15,9 @@ SalinityRange = Vector4(-0.05, 0, 0.06, 0.08)
 SlopeRangeDeg = Vector4(0, 0, 30, 30)
 MinSedimentMeters = 0.25
 InstancesPerCell = 1
-PrimaryColor = Color(0.5255, 0.6784, 0.298, 1)
+PrimaryColor = Color(0.32, 0.66, 0.24, 1)
 SecondaryColor = Color(0.6157, 0.5333, 0.4314, 1)
-AccentColor = Color(0.8275, 0.698, 0.3059, 1)
+AccentColor = Color(0.99, 0.61, 0.12, 1)
 BaseScale = 0.88
 SwayAmplitude = 0.042
+Stocking = 0.52

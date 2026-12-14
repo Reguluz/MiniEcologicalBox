@@ -1,7 +1,22 @@
-[gd_resource type="Resource" script_class="SpeciesDefinition" load_steps=3 format=3]
+[gd_resource type="Resource" script_class="SpeciesDefinition" load_steps=4 format=3]
 
 [ext_resource type="Script" path="res://Scripts/Data/SpeciesDefinition.cs" id="1_species"]
 [ext_resource type="ArrayMesh" path="res://Resources/Biota/flora/reed.res" id="2_mesh"]
+
+[sub_resource type="Resource" id="palm"]
+script = ExtResource("1_species")
+Id = "visual:palm"
+DisplayName = "palm"
+ProceduralModelId = "palm"
+TemperatureRangeC = Vector4(19, 24, 36, 42)
+MoistureRange = Vector4(0.58, 0.71, 1, 1)
+WaterDepthRangeM = Vector4(-0.05, 0, 0.04, 0.16)
+Stocking = 0.17
+BaseScale = 1
+PrimaryColor = Color(0.09, 0.51, 0.19, 1)
+SecondaryColor = Color(0.42, 0.28, 0.18, 1)
+AccentColor = Color(0.58, 0.82, 0.18, 1)
+SwayAmplitude = 0.034
 
 [resource]
 script = ExtResource("1_species")
@@ -22,3 +37,4 @@ SecondaryColor = Color(0.3843, 0.5176, 0.2588, 1)
 AccentColor = Color(1, 0.9098, 0.7098, 1)
 BaseScale = 0.86
 SwayAmplitude = 0.075
+CompanionForms = Array[ExtResource("1_species")]([SubResource("palm")])

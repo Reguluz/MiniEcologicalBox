@@ -78,6 +78,50 @@ float foothills(vec2 m, uint seed) {
     return h;
 }
 
+// One continuous landmark on the regional watershed. Distances are in
+// metres, independent of the solver window, atlas levels and UI scale.
+float landmark(vec2 q, uint seed, float region, float detail) {
+    float distance_m = length(q);
+    if (distance_m >= 410.0) return region;
+    vec2 warp = vec2(noise2d(q/49.0,seed+101u),noise2d(q/57.0,seed+102u))-0.5;
+    vec2 p = q + 23.0*warp + 4.0*vec2(sin(q.y/11.0),cos(q.x/13.0));
+    float r = length(p);
+    float ridge = 1.0-abs(2.0*noise2d(p/32.0,seed+103u)-1.0);
+    float grit = noise2d(p/11.0,seed+104u)-0.5;
+    float fold = 1.6*detail + 3.8*(ridge*ridge-0.32) + 2.1*grit;
+    float stream = p.y - 18.0*sin(p.x/39.0) - 6.0*sin(p.x/16.0);
+    float h;
+    int shape = int(uint(params.ScenarioParams.y)%6u);
+    if (shape == 0) {
+        float a = length((p-vec2(36,68))*vec2(0.8,1.1));
+        float b = length((p+vec2(52,62))*vec2(0.92,1.0));
+        float peak = max(47.0-0.61*a,39.0-0.50*b);
+        h = mix(-4.0+0.18*fold, 7.0+max(0.0,peak)+fold, smoothstep(5.0,33.0,abs(stream)));
+    } else if (shape == 1) {
+        float spur = sin(p.y/10.0 + 0.8*sin(p.x/32.0) + 0.006*p.x);
+        h = 5.0 - 0.112*p.x + 12.5*spur + 1.3*fold;
+        h -= 20.0*(1.0-smoothstep(4.0,23.0,abs(stream+34.0)));
+    } else if (shape == 2) {
+        float bench = (19.0 - 0.18*p.x + 0.84*fold + 3.0*sin(p.y/24.0))/7.0;
+        float step_h = 7.0*(floor(bench)+smoothstep(0.28,0.76,fract(bench)));
+        h = step_h + 0.32*fold - 6.0 - 10.0*(1.0-smoothstep(3.0,16.0,abs(stream)));
+    } else if (shape == 3) {
+        float shelf = abs(r-84.0+6.0*sin(p.x/17.0));
+        h = -8.0 + 19.0*(1.0-smoothstep(4.0,35.0,shelf)) + 0.92*fold;
+        h -= 14.0*smoothstep(0.1,0.8,p.x/90.0)*(1.0-smoothstep(4.0,24.0,abs(stream)));
+    } else if (shape == 4) {
+        float rim = 1.0-smoothstep(3.0,58.0,abs(r-68.0));
+        h = mix(-9.0,3.5,smoothstep(28.0,70.0,r)) + rim*(29.0+7.0*sin(p.y/14.0)) + fold;
+    } else {
+        float fan = smoothstep(-90.0,115.0,p.x);
+        float branch = min(abs(stream),min(abs(stream-88.0*fan),abs(stream+68.0*fan)));
+        h = 8.0 - 0.091*p.x + 0.82*fold - 16.0*(1.0-smoothstep(3.0,16.0,branch));
+        h += 6.0*fan*ridge;
+    }
+    float blend = smoothstep(126.0,342.0+64.0*warp.x,distance_m);
+    return mix(clamp(h,-17.0,65.0),region,blend);
+}
+
 void main() {
     ivec2 id = ivec2(gl_GlobalInvocationID.xy);
     vec2 m = (vec2(id)+0.5-4096.0)*2.0;
@@ -93,7 +137,7 @@ void main() {
         float local = foothills(q,seed);
         float coast = noise2d(q/460.0+2.5,seed+19u)-0.5;
         h = shelf + local*(0.55+0.55*smoothstep(-4.0,8.0,shelf)) + 13.0*coast;
-        imageStore(master,id,vec4(params.TimeAndScale.w+h));
+        imageStore(master,id,vec4(params.TimeAndScale.w+landmark(q,seed,h,local)));
         return;
     }
     // Preserve the full basin. Distance to its footprint rounds the

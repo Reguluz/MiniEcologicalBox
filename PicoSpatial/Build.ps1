@@ -53,14 +53,12 @@ try {
     if (!$SkipBake) {
         & dotnet build "$project\InModifiedYear.csproj" --nologo
         if ($LASTEXITCODE) { throw 'C# compilation failed.' }
-        $gpu = @('--path', '.', '--display-driver', 'windows', '--rendering-driver', 'vulkan', '--audio-driver', 'Dummy', '--minimize-window')
-        Invoke-SpatialGodot 'desktop-import' $project ($gpu + @('--editor', '--import'))
-        # Do not read or change the desktop player's save files.
+        # Bake only model arrays. The headset generates the terrain and vegetation.
         $env:APPDATA = (New-Item -ItemType Directory -Path "$build\bake-profile" -Force).FullName
-        Invoke-SpatialGodot 'bake' $project ($gpu + 'res://Scripts/PicoBake/BakeScenarios.tscn')
+        Invoke-SpatialGodot 'bake' $project @('--headless', '--path', '.', 'res://Scripts/PicoBake/BakeScenarios.tscn')
         $env:APPDATA = $oldAppData
         if (!(Select-String -LiteralPath "$logs\bake.log" -Pattern 'PICO bake complete' -Quiet)) {
-            throw 'Terrain bake did not finish.'
+            throw 'Species bake did not finish.'
         }
     }
     & "$PSScriptRoot\tools\DrawLabels.ps1"
@@ -88,11 +86,16 @@ try {
             if ($node.mesh.kind -eq 'glb' -and !$archive.GetEntry("assets/$($node.mesh.path)")) {
                 throw "Missing GLB for $($node.id)"
             }
+            if ($node.id -eq 'Tilt/Turntable/Landscape') {
+                [IO.Compression.ZipFileExtensions]::ExtractToFile($archive.GetEntry("assets/$($node.mesh.path)"), "$logs\initial.glb", $true)
+            }
         }
         if (!$archive.GetEntry('lib/arm64-v8a/libgodot_android.so')) { throw 'Missing ARM64 engine.' }
     }
     finally { $archive.Dispose() }
-    Invoke-SpatialGodot 'test' $logs @('--headless', '--main-pack', "$logs\spatial_runtime.pck", '--script', "$PSScriptRoot\tools\TestRuntime.gd", '--fixed-fps', '60', '--quit-after', '720', '--', "$logs\scene.json")
+    $env:APPDATA = (New-Item -ItemType Directory -Path "$build\test-profile" -Force).FullName
+    Invoke-SpatialGodot 'test' $logs @('--headless', '--main-pack', "$logs\spatial_runtime.pck", '--script', "$PSScriptRoot\tools\TestRuntime.gd", '--max-fps', '120', '--quit-after', '7200', '--', "$logs\scene.json", "$logs\initial.glb")
+    $env:APPDATA = $oldAppData
     if (!(Select-String -LiteralPath "$logs\test.log" -Pattern 'PICO_RUNTIME_PASS' -Quiet)) {
         throw 'Runtime test did not finish.'
     }

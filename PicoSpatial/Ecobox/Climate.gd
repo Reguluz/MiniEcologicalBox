@@ -1,0 +1,30 @@
+extends RefCounted
+## Reproduce the eight seeded System.Random draws in GameBootstrap.Roll.
+## Keeping the stream in sync makes the seed on the card portable to PC.
+const MODULUS := 2147483647
+
+
+static func roll(world_seed: int) -> Dictionary:
+	var state := PackedInt32Array()
+	state.resize(56)
+	var prev := 161803398 - absi(world_seed)
+	state[55] = prev
+	var next := 1
+	for i in range(1, 55):
+		var slot := (21 * i) % 55
+		state[slot] = next
+		next = posmod(prev - next, MODULUS)
+		prev = state[slot]
+	for pass_index in 4:
+		for i in range(1, 56):
+			state[i] = posmod(state[i] - state[1 + (i + 30) % 55], MODULUS)
+	var draws := PackedFloat64Array()
+	for i in range(1, 9):
+		draws.append(posmod(state[i] - state[i + 21], MODULUS) / float(MODULUS))
+	# Current heading, strength, sign and wind heading occupy draws 1 to 4.
+	return {
+		"latitude": floori(draws[0] * 161.0) - 80,
+		"wind": lerpf(0.15, 2.4, draws[5]),
+		"rainfall": 0.06 + 1.8 * draws[6] * draws[6],
+		"salinity": lerpf(0.24, 1.0, draws[7]),
+	}

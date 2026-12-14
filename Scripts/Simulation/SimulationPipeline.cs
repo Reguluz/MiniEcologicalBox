@@ -15,7 +15,7 @@ public partial class SimulationPipeline : Node
     [Export] public SimulationClock? Clock { get; set; }
 
     public const int MasterResolution = 8192;
-    public const float MinMeters = 250, MaxMeters = 4000, PixelMeters = 2, BasinMeters = 256;
+    public const float MinMeters = 250, MaxMeters = 1000, PixelMeters = 2, BasinMeters = 256;
     public float DomainMeters { get; private set; } = BasinMeters;
     public int ActivePixels => (int)(DomainMeters / PixelMeters);
     public float DisplayHeightScale => Config!.HeightScale * MathF.Pow(BasinMeters / DomainMeters, 0.13f);

@@ -26,7 +26,7 @@ import org.godotengine.godot.GodotHost
 class SpatialGodotService : Service(), GodotHost {
     private val main = Handler(Looper.getMainLooper())
     private val engine by lazy { Godot.getInstance(applicationContext) }
-    private val bridge by lazy { PicoSpatialBridge(engine, ::reply) }
+    private lateinit var bridge: PicoSpatialBridge
     @Volatile private var client: Messenger? = null
     private var initialized = false
     private var requestedActive = false
@@ -40,11 +40,13 @@ class SpatialGodotService : Service(), GodotHost {
         when (message.what) {
             BridgeMessage.OPEN -> if (client == null) {
                 client = message.replyTo
+                bridge = PicoSpatialBridge(engine, EcoboxCache(cacheDir, data.getLong("session")), ::reply)
                 requestedActive = data.getBoolean("active")
                 startEngine(data.getString("scene"))
             }
             BridgeMessage.ACTIVE -> { requestedActive = data.getBoolean("active"); updateLifecycle() }
             BridgeMessage.TAP -> data.getString("id")?.let(bridge::tap)
+            BridgeMessage.ECOBOX_RESULT -> bridge.published(data.getInt("revision"), data.getBoolean("success"))
             BridgeMessage.DRAG -> {
                 val id = data.getString("id")
                 val delta = data.getFloatArray("delta")
@@ -109,9 +111,15 @@ class SpatialGodotService : Service(), GodotHost {
         }
     }
 
-    private fun reply(what: Int, bundle: Bundle) {
-        try { client?.send(Message.obtain(null, what).also { it.data = bundle }) }
-        catch (e: RemoteException) { Log.w("GodotSpatial", "PICO window disconnected", e) }
+    private fun reply(what: Int, bundle: Bundle): Boolean {
+        val target = client ?: return false
+        return try {
+            target.send(Message.obtain(null, what).also { it.data = bundle })
+            true
+        } catch (e: RemoteException) {
+            Log.w("GodotSpatial", "PICO window disconnected", e)
+            false
+        }
     }
 
     private fun fail(reason: String) {
@@ -129,6 +137,7 @@ class SpatialGodotService : Service(), GodotHost {
         updateLifecycle()
         val shouldDestroy = initialized
         initialized = false
+        if (::bridge.isInitialized) bridge.close()
         client = null
         if (shouldDestroy) engine.onDestroy(this)
         presentation?.dismiss()

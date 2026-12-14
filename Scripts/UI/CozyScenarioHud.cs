@@ -126,10 +126,9 @@ public partial class CozyScenarioHud : Control
         BuildDayControls();
         var header = Row(Card("ChapterBar", 0.5f, 0, 22, 32));
         header.AddThemeConstantOverride("separation", 9);
-        int i = 0;
         foreach (var s in game.Scenarios.All)
         {
-            var tab = Chip(header, s.IsObservation ? s.DisplayName : s.IsCreative ? "创造 · 生态瓶" : $"Demo {++i:00}",
+            var tab = Chip(header, s.IsCreative ? "创造 · 生态瓶" : s.DisplayName,
                 () => { if (s.Id != Scenario.Id) game.SwitchScenario(s.Id); });
             tab.TooltipText = game.Climates.TryGet(s.TargetClimateId, out var profile)
                 ? $"{s.DisplayName}  ·  {profile.DisplayName}" : s.DisplayName;
@@ -179,7 +178,7 @@ public partial class CozyScenarioHud : Control
         _toast = Card("Toast", 0.5f, 0, 109);
         _notice = Text(_toast, "");
         _toast.Hide();
-        BuildTutorial();
+        if (game.Scenarios.All.Any(s => s.Tutorial.Length > 0)) BuildTutorial();
         BuildGuide();
         game.Goals.ScenarioCompleted += Celebrate;
         Pipeline.SimulationReset += Rebuild;
@@ -230,6 +229,7 @@ public partial class CozyScenarioHud : Control
 
     private void RestartTutorial()
     {
+        if (_tutorial == null) return;
         _tutorial.Visible = Scenario.Tutorial.Length > 0;
         _stepIndex = 0;
         _skipped = false;
@@ -307,9 +307,11 @@ public partial class CozyScenarioHud : Control
         var heading = Row(location);
         _span = Text(heading, "", 18, true);
         Text(heading, "主图 8192 × 8192", 14);
+        double octaves = Math.Log2(SimulationPipeline.MaxMeters / SimulationPipeline.MinMeters);
         _scale = Put(location, new HSlider
         {
-            Name = "TerrainScaleSlider", MinValue = 0, MaxValue = 4, Step = 0, TickCount = 5,
+            Name = "TerrainScaleSlider", MinValue = 0, MaxValue = octaves, Step = 0,
+            TickCount = (int)octaves + 1,
             CustomMinimumSize = new(292, 30), FocusMode = FocusModeEnum.None, Scrollable = false,
             TooltipText = "以盒心为原点，每格边长翻倍。新露出的土地会随时间长出植物。"
         });
@@ -322,7 +324,7 @@ public partial class CozyScenarioHud : Control
         Text(info, "250 m", 13);
         _pixels = Text(info, "", 13, true);
         _pixels.HorizontalAlignment = HorizontalAlignment.Center;
-        Text(info, "4.0 km", 13);
+        Text(info, $"{SimulationPipeline.MaxMeters / 1000:0.0} km", 13);
         Put(location, new HSeparator());
     }
 
@@ -917,7 +919,7 @@ public partial class CozyScenarioHud : Control
         Entry(terrain, "c89753", "棕黄  ·  含沙浊流", "流速放缓后泥沙沉降，形成沙洲和三角洲，也能为疏浚后的裸岩补土。");
         Entry(terrain, "826052", "四壁剖面  ·  地层", "从下往上看深褐基岩、浅灰硬岩、黄土，再到雪冠与青绿水体。沿边造山或疏浚能看到剖面变化。");
 
-        Entry(tools, "dfa56b", "左键施作  ·  Alt 反向  ·  Esc 收起", "用 [ ] 或 Ctrl + 滚轮调整半径。悬停右侧条件查看观测区，绿色达标、橙色待调。同一格需满足所有条件，达标面积需连续保持。");
+        Entry(tools, "dfa56b", "创造生态瓶  ·  左键施作  ·  Alt 反向", "用 [ ] 或 Ctrl + 滚轮调整半径，Esc 收起工具。随机生态盒仅供观察，可以调整尺度、重置当前种子或换一盒。");
         var controller = _game.ToolController!;
         foreach (var category in controller.Categories.All)
         {
@@ -933,7 +935,7 @@ public partial class CozyScenarioHud : Control
                 desc.AddThemeColorOverride("font_color", new Color("615b50"));
             }
         }
-        Entry(tools, "93bacc", "纬度与来风  ·  从哪里吹来", "仅创造生态瓶可迁移纬度。关卡纬度固定，随机盒随种子确定。沿罗盘拖 C，来自赤道的风偏暖，来自极地的风偏冷，南北半球相反。山地可冷到海平面温区以下。");
+        Entry(tools, "93bacc", "纬度与来风  ·  从哪里吹来", "仅创造生态瓶可迁移纬度，随机盒随种子确定。沿罗盘拖 C，来自赤道的风偏暖，来自极地的风偏冷，南北半球相反。山地可冷到海平面温区以下。");
         Entry(tools, "57afbf", "洋流  ·  暖橙与冷蓝", "G 从海平面下的水域起笔，拖向下游，Alt 选寒流。每次重设一处来源。筑堤或抬山可截流，开渠灌水后可复通。海风会把水汽和冷暖带上岸。");
         Entry(tools, "57afbf", "雪线供水与溢流", "山顶凝霜，雪底缓慢排水。下游遇堤先蓄湖，持续来水会漫顶并冲刷松土。闭环瓶的供水受瓶内水量限制。");
     }

@@ -4,7 +4,7 @@
 
 ## PICO 分支
 
-桌面工程仍从本目录打开。[PICO 空间沙盘](PicoSpatial/README.md) 位于独立的 Godot 子项目中。在 Windows PowerShell 中运行 `.\PicoSpatial\Build.ps1` 可以重新烘焙、测试并生成 `Export\InModifiedYear-PICO.apk`。
+本分支默认进入随机生态盒，暂时关闭五个演示关卡与引导，地形尺度上限为 1 km。根目录是桌面对照工程，仍保留创造模式。[PICO 随机生态盒](PicoSpatial/README.md) 是独立 Godot 子项目。在 Windows PowerShell 中运行 `.\PicoSpatial\Build.ps1` 可重新烘焙物种、运行测试并生成 `Export\InModifiedYear-PICO.apk`。
 
 ## 协作与目录规范
 - **规划与交接文档**：所有玩法设计、数值公式、系统架构与交接任务单均位于 `../docs/`，请勿在本工程内重复存放大型设计文档。

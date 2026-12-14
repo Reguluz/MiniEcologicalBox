@@ -1,74 +1,50 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
-using System.Text.Json;
-using System.Threading.Tasks;
 using Godot;
-using InModifiedYear.Core;
 using InModifiedYear.Data;
-using InModifiedYear.Simulation;
-using InModifiedYear.Tools;
+using InModifiedYear.Ecology;
+using Archive = Godot.Collections.Dictionary;
 
 namespace InModifiedYear.PicoBake;
 
-// Run as a separate scene with the desktop .NET editor and a Vulkan device.
-// Only the resulting self-contained ArrayMeshes are used by the spatial host.
+// Only species geometry is baked on the desktop. All terrain, succession
+// and habitat placement are generated from the current seed on the headset.
 public partial class BakeScenarios : Node
 {
     private const string Output = "res://PicoSpatial/Generated";
-    private const int Seed = 12467;
 
-    public override async void _Ready()
+    public override void _Ready()
     {
         try
         {
-            if (RenderingServer.GetRenderingDevice() == null)
-                throw new InvalidOperationException("The terrain baker requires Vulkan.");
-            GetViewport().Disable3D = true;
-            var stage = GD.Load<PackedScene>("res://Scenes/Main/DioramaStage.tscn").Instantiate<GameBootstrap>();
-            AddChild(stage);
-            var clock = stage.SimClock!;
-            clock.SetProcess(false);
-            var pipeline = stage.Pipeline!;
-            var scenarios = stage.Scenarios.All.ToArray();
-            if (scenarios.Length != 7) throw new InvalidOperationException($"Expected seven scenarios, got {scenarios.Length}.");
-            if (DirAccess.MakeDirRecursiveAbsolute(ProjectSettings.GlobalizePath(Output)) != Error.Ok)
-                throw new InvalidOperationException($"Cannot create {Output}.");
-            ToolDefinition Tool(TutorialStep step) => stage.ToolController!.Tools.GetOrDefault(step.ToolId)
-                ?? throw new InvalidOperationException($"Unknown tool {step.ToolId}.");
-            var index = scenarios.Select(board => new
+            const string source = "res://Resources/Species";
+            var models = new Archive();
+            foreach (string file in DirAccess.GetFilesAt(source).Order(StringComparer.Ordinal))
             {
-                name = board.DisplayName,
-                steps = board.Tutorial.Select(step => new
+                if (!file.EndsWith(".tres", StringComparison.Ordinal)) continue;
+                var species = GD.Load<SpeciesDefinition>($"{source}/{file}");
+                if (species == null) throw new InvalidOperationException($"Missing species {file}.");
+                if (!species.Validate(out var reason)) throw new InvalidOperationException($"{file}: {reason}");
+                foreach (var form in species.CompanionForms.Prepend(species))
                 {
-                    instruction = step.Instruction,
-                    explanation = step.Explanation,
-                    tool = step.ToolId,
-                    tool_name = Tool(step).DisplayName,
-                    start = new[] { step.StartUv.X, step.StartUv.Y },
-                    end = new[] { step.EndUv.X, step.EndUv.Y },
-                    seconds = step.Seconds, reverse = step.Reverse, radius = step.RadiusUv
-                })
-            });
-            for (int i = 0; i < scenarios.Length; i++)
-            {
-                var board = scenarios[i];
-                if (i > 0 && !stage.SwitchScenario(board.Id, Seed))
-                    throw new InvalidOperationException($"Cannot select {board.Id}.");
-                string name = $"Scenario{i + 1:00}";
-                await Advance(pipeline, 4);
-                Save(stage, name);
-                for (int j = 0; j < board.Tutorial.Length; j++)
-                {
-                    var step = board.Tutorial[j];
-                    await Advance(pipeline, board.RequiredStabilitySeconds, step, Tool(step));
-                    Save(stage, $"{name}_Step{j + 1:00}");
+                    string key = form.ProceduralModelId;
+                    if (key == "coastal_fish") continue; // The cutaway's sea surface is opaque.
+                    using var full = LowPolyBiotaMeshFactory.Create(form);
+                    models.Add(key, Capture(full, form));
+                    if (species.CategoryId != "plant") continue;
+                    using var distant = LowPolyBiotaMeshFactory.CreateDistantPlant(form, full.GetAabb());
+                    models.Add(key + "_small", Capture(distant, form));
                 }
             }
-            var options = new JsonSerializerOptions
-            {
-                WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping
-            };
-            System.IO.File.WriteAllText(ProjectSettings.GlobalizePath(Output + "/scenarios.json"), JsonSerializer.Serialize(index, options));
+            if (models.Count == 0) throw new InvalidOperationException("No PICO species were found.");
+            using var resource = new Resource();
+            resource.SetMeta("models", models);
+            if (DirAccess.MakeDirRecursiveAbsolute(ProjectSettings.GlobalizePath(Output)) != Error.Ok)
+                throw new InvalidOperationException($"Cannot create {Output}.");
+            var result = ResourceSaver.Save(resource, Output + "/Biota.res", ResourceSaver.SaverFlags.Compress);
+            if (result != Error.Ok) throw new InvalidOperationException($"Cannot bake Biota.res: {result}.");
+            GD.Print($"PICO species meshes: {models.Count}");
             GD.Print("PICO bake complete.");
             GetTree().Quit();
         }
@@ -79,54 +55,45 @@ public partial class BakeScenarios : Node
         }
     }
 
-    private async Task Advance(SimulationPipeline pipeline, float settleSeconds, TutorialStep? step = null, ToolDefinition? tool = null)
+    // Share only identical vertex attributes. Separate normals at hard edges
+    // and different colours on adjoining facets must survive the GLB export.
+    private static Archive Capture(Mesh mesh, SpeciesDefinition species)
     {
-        var clock = pipeline.Clock!;
-        float dt = clock.FixedTickInterval;
-        int interval = pipeline.Parameters!.ReadbackIntervalTicks;
-        // Match a complete directional gesture for a zero-duration wind or current.
-        int strokes = step == null ? 0 : Math.Max(1, Mathf.RoundToInt(step.Seconds / dt));
-        long first = clock.TotalTicks;
-        long end = first + strokes + Mathf.RoundToInt(settleSeconds / dt);
-        end = (end + interval - 1) / interval * interval;
-        ulong start = Time.GetTicksMsec();
-        while (pipeline.LatestSnapshot is not { } snapshot || snapshot.TickIndex < end)
+        using var arrays = mesh.SurfaceGetArrays(0);
+        var vertices = arrays[(int)Mesh.ArrayType.Vertex].AsVector3Array();
+        var normals = arrays[(int)Mesh.ArrayType.Normal].AsVector3Array();
+        var colors = arrays[(int)Mesh.ArrayType.Color].AsColorArray();
+        var indices = arrays[(int)Mesh.ArrayType.Index];
+        var order = indices.VariantType == Variant.Type.Nil
+            ? Enumerable.Range(0, vertices.Length).ToArray() : indices.AsInt32Array();
+        var bounds = mesh.GetAabb();
+        bool bird = species.LocomotionId == "fly";
+        float unit = bounds.Size[(int)bounds.Size.MaxAxisIndex()];
+        var center = bird ? new Vector3(0, 0.09f, 0) : Vector3.Zero;
+        var points = new List<Vector3>();
+        var directions = new List<Vector3>();
+        var paint = new List<Color>();
+        var corners = new List<int>();
+        var shared = new Dictionary<(Vector3 Point, Vector3 Normal, Color Color), int>();
+        foreach (int i in order)
         {
-            if (Time.GetTicksMsec() - start > 60000 || (!pipeline.IsInitializing && !pipeline.IsInitialized))
-                throw new InvalidOperationException("Timed out waiting for a GPU snapshot.");
-            if (pipeline.LatestSnapshot != null)
+            var point = (vertices[i] - center) / unit;
+            var vertex = (point, normals[i], colors[i]);
+            if (!shared.TryGetValue(vertex, out int index))
             {
-                for (int i = 0; i < 8 && clock.TotalTicks < end; i++)
-                {
-                    long tick = clock.TotalTicks - first;
-                    if (tick < strokes && step != null && tool != null)
-                    {
-                        float t = strokes == 1 ? 1 : tick / (strokes - 1f);
-                        var uv = step.StartUv.Lerp(step.EndUv, t);
-                        float strengthDt = tool.KernelOpId == "current" || tool.IsSinglePulse ? 1 :
-                            tool.KernelOpId == "wind" ? dt + 0.20f : dt;
-                        pipeline.EnqueueToolStroke(new ToolStrokeRequest(tool.KernelOpId, uv,
-                            tool.DefaultRadiusMeters, tool.StrengthPerSecond * strengthDt,
-                            (uv - step.StartUv) * pipeline.DomainMeters, step.Reverse, tool.IsSinglePulse,
-                            tool.FalloffExponent, tool.TargetHardness));
-                        if (tick + 1 == strokes) pipeline.FinishToolStroke();
-                    }
-                    clock._Process(dt);
-                }
+                index = points.Count;
+                shared.Add(vertex, index);
+                points.Add(point);
+                directions.Add(normals[i]);
+                paint.Add(colors[i]);
             }
-            await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+            corners.Add(index);
         }
-    }
-
-    private static void Save(GameBootstrap stage, string name)
-    {
-        var data = stage.Pipeline!.LatestSnapshot!;
-        var ecology = stage.Ecology!;
-        using var mesh = new SpatialTerrain(data, ecology).Build();
-        string path = $"{Output}/{name}.res";
-        var result = ResourceSaver.Save(mesh, path, ResourceSaver.SaverFlags.Compress);
-        if (result != Error.Ok) throw new InvalidOperationException($"Cannot save {path}: {result}.");
-        GD.Print($"{name} {stage.Scenario!.DisplayName} at {data.SimTime:F1}s H={data.MinElevation:F2}..{data.MaxElevation:F2} T={data.MeanTemperatureC:F1} " +
-            $"water={data.WetCellCount} snow={data.SnowCellCount} vertices={mesh.SurfaceGetArrayLen(0)} bounds={mesh.GetAabb().Size}");
+        return new Archive
+        {
+            ["points"] = points.ToArray(), ["normals"] = directions.ToArray(), ["indices"] = corners.ToArray(),
+            ["colors"] = paint.ToArray(), ["temperature"] = species.TemperatureRangeC,
+            ["moisture"] = species.MoistureRange, ["depth"] = species.WaterDepthRangeM
+        };
     }
 }

@@ -72,6 +72,7 @@ public partial class DioramaToolController : Node
         _mode = dock.GetNode<Button>("Mode");
         _mode.Pressed += ToggleMode;
         _pipeline.SimulationReset += ResetTools;
+        _dock.GetParent<Control>().Visible = !_pipeline.ObservationOnly;
         const string categories = "res://Resources/ToolCategories/";
         foreach (var file in ResourceLoader.ListDirectory(categories).Order(System.StringComparer.Ordinal))
         {

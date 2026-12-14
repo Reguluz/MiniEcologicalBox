@@ -1,18 +1,16 @@
 extends SceneTree
-## Create the editor scene and a mesh-free twin for the headless Android service.
-## Both have identical node paths so the plugin can address the native entities.
-
+## Produce one startup landscape and the matching lightweight runtime hierarchy.
 const Exporter = preload("res://addons/pico_spatial/scene_exporter.gd")
 const Runtime = preload("res://addons/pico_spatial/pico_spatial_runtime.gd")
 const Game = preload("res://Diorama.gd")
+const World = preload("res://Ecobox/World.gd")
 const GENERATED := "res://Generated/"
 const RUNTIME_SCENE := GENERATED + "Runtime.tscn"
-const TEAL := Color("123736")
-const HONEY := Color("ffaf2f")
-const JADE := Color("43f2c4")
-const FACE := Vector2(0.66, 0.132)
+const CREAM := Color("fff8ea")
 
 var stage := Node3D.new()
+var faces := {}
+var missing := false
 
 
 func _initialize() -> void:
@@ -22,65 +20,39 @@ func _initialize() -> void:
 
 
 func _compose() -> bool:
-	var data: Variant = JSON.parse_string(FileAccess.get_file_as_string(GENERATED + "scenarios.json"))
-	if not data is Array or data.is_empty():
-		push_error("Bake the project scenarios before composing the spatial scene.")
+	var first := World.new().prepare(World.START_SEED, World.SPANS[0], 0, false)
+	if first.is_empty():
 		return false
-	stage.name = "InModifiedYear"
+	stage.name = "Ecobox"
 	stage.set_script(Game)
 	stage.set_meta("pico_window_title", "InModifiedYear")
-	stage.set_meta("pico_window_size_m", Vector3(1.08, 0.8, 1.18))
+	stage.set_meta("pico_track_changes", true)
+	stage.set_meta("pico_window_size_m", Vector3(1.08, 0.88, 1.24))
 	var bridge := _add(stage, Node.new(), "PicoSpatialRuntime")
 	bridge.set_script(Runtime)
 	bridge.set_meta("pico_ignore", true)
-
-	var panel := _group(stage, "Panel", Vector3(0, 0.267, -0.392))
-	panel.rotation.x = -0.14
-	_box(panel, "Frame", Vector3(0.677, 0.149, 0.016), TEAL, Vector3(0, 0, -0.009))
-	var labels := _group(panel, "Labels")
-	for i in 3:
-		if not _button(["Previous", "Reset", "Next"][i], (i - 1) * 0.18):
-			return false
-
-	var tilt := _group(stage, "Tilt", Vector3(0, -0.112, -0.025))
-	tilt.rotation.x = 0.29
+	var tilt := _group(stage, "Tilt", Vector3(0, -0.087, -0.035))
+	tilt.rotation.x = Game.FIRST_TILT
 	var table := _group(tilt, "Turntable")
+	table.rotation.y = Game.FIRST_ROTATION
 	table.set_meta("pico_draggable", true)
-	_box(table, "Base", Vector3(0.664, 0.027, 0.664), TEAL, Vector3(0, -0.017, 0))
-	_box(table, "Rim", Vector3(0.653, 0.004, 0.653), Color("d8af65"), Vector3(0, -0.002, 0))
-	var maps := _group(table, "Maps")
-	# The two boxes provide the hit surface. Avoid building collisions on
-	# every tree, animal and triangle in all hidden versions of the map.
-	maps.set_meta("pico_draggable", false)
-	for index in data.size():
-		var scenario: Dictionary = data[index]
-		var board := _group(maps, "Scenario%02d" % (index + 1))
-		board.visible = index == 0
-		for step in range(scenario.steps.size() + 1):
-			var suffix := "" if step == 0 else "_Step%02d" % step
-			var mesh := load(GENERATED + board.name + suffix + ".res") as ArrayMesh
-			if not mesh or mesh.get_surface_count() == 0:
-				push_error("Missing terrain for %s%s." % [board.name, suffix])
-				return false
-			var key := "Stage%02d_%02d" % [index + 1, step]
-			var terrain := _mesh(board, key, mesh)
-			terrain.visible = step == 0
-			var label := _label(labels, key, FACE)
-			if not label:
-				return false
-			label.visible = board.visible and terrain.visible
-			if step < scenario.steps.size():
-				var stroke: Dictionary = scenario.steps[step]
-				var height := mesh.get_aabb().end.y + 0.045
-				terrain.set_meta("stroke_start", _point(stroke.start, height))
-				terrain.set_meta("stroke_end", _point(stroke.end, height))
-	_markers(table, maps.get_child(0).get_child(0))
+	_box(table, "Foot", Vector3(0.646, 0.012, 0.646), Color("986d50"), Vector3(0, -0.03, 0))
+	_box(table, "Tray", Vector3(0.672, 0.02, 0.672), Color("bb8961"), Vector3(0, -0.015, 0))
+	_box(table, "Inlay", Vector3(0.674, 0.002, 0.674), Color("cb9e77"), Vector3(0, -0.009, 0))
+	_box(table, "Rim", Vector3(0.658, 0.005, 0.658), Color("d9b18a"), Vector3(0, -0.0025, 0))
+	var landscape := _mesh(table, "Landscape", World.mesh_from(first.surfaces))
+	landscape.set_meta("pico_draggable", false)
+	first.erase("surfaces")
+	stage.set_meta("initial_world", first)
+	_header(first)
+	_controls()
+	_sky(table)
+	for moving in [tilt, table] + table.get_node("Birds").get_children() + stage.get_node("Sky").get_children():
+		moving.set_meta("pico_animated", true)
 	_desktop_preview()
-	if not _save(GENERATED + "Diorama.scn"):
+	if missing or not _save(GENERATED + "Diorama.scn"):
 		return false
 
-	# The native host loads all graphics from the GLBs, once. The PCK only
-	# needs the transforms, visibility, tutorial metadata and scripts.
 	stage.scene_file_path = RUNTIME_SCENE
 	var result := Exporter.export_scene(stage, "res://build/pico_spatial/scene.json")
 	if not result.ok:
@@ -99,10 +71,6 @@ func _save(path: String) -> bool:
 		push_error("Could not save " + path)
 		return false
 	return true
-
-
-func _point(uv: Array, height: float) -> Vector3:
-	return Vector3((uv[0] - 0.5) * 0.64, height, (uv[1] - 0.5) * 0.64)
 
 
 func _add(parent: Node, child: Node, id: String) -> Node:
@@ -125,75 +93,152 @@ func _mesh(parent: Node, id: String, mesh: Mesh, pos := Vector3.ZERO) -> MeshIns
 	return item
 
 
-func _material(color: Color) -> StandardMaterial3D:
-	var material := StandardMaterial3D.new()
-	material.albedo_color = color
-	return material
-
-
 func _box(parent: Node, id: String, size: Vector3, color: Color, pos: Vector3) -> void:
 	var box := BoxMesh.new()
 	box.size = size
-	box.material = _material(color)
+	var material := StandardMaterial3D.new()
+	material.albedo_color = color
+	box.material = material
 	_mesh(parent, id, box, pos)
 
 
-func _label(parent: Node, id: String, size: Vector2) -> MeshInstance3D:
-	var material := _material(Color.WHITE)
-	# Load source pixels so the first build works before an editor import.
-	var image := Image.new()
-	var png := FileAccess.get_file_as_bytes(GENERATED + "Labels/" + id + ".png")
-	if image.load_png_from_buffer(png) != OK:
-		push_error("Missing label " + id)
-		return null
-	image.generate_mipmaps()
-	material.albedo_texture = ImageTexture.create_from_image(image)
-	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	var quad := QuadMesh.new()
-	quad.size = size
-	quad.material = material
-	return _mesh(parent, id, quad)
+# Opaque, rounded geometry keeps the PC card silhouette without relying on
+# transparent texture sorting in the shared space. Frames are also hit targets.
+func _card(size: Vector2, depth: float, material: StandardMaterial3D) -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	st.set_material(material)
+	var edge := PackedVector3Array()
+	var r := size.y * 0.45
+	for corner in 4:
+		var angle := PI * 0.5 * corner
+		var center := Vector2.from_angle(angle + PI * 0.25).sign() * (size * 0.5 - Vector2.ONE * r)
+		for step in 9:
+			var point := center + Vector2.from_angle(angle + PI * step / 16) * r
+			edge.append(Vector3(point.x, point.y, 0))
+	for i in edge.size():
+		var a := edge[i]
+		var b := edge[(i + 1) % edge.size()]
+		for p: Vector3 in [Vector3.ZERO, b, a]:
+			st.set_uv(Vector2(p.x, -p.y) / size + Vector2(0.5, 0.5))
+			st.set_normal(Vector3.BACK)
+			st.add_vertex(p)
+		if depth > 0:
+			var back := Vector3.FORWARD * depth
+			var outward := (b - a).cross(Vector3.BACK).normalized()
+			for p: Vector3 in [a, b, b + back, b + back, a + back, a]:
+				st.set_normal(outward)
+				st.add_vertex(p)
+			for p: Vector3 in [back, a + back, b + back]:
+				st.set_normal(Vector3.FORWARD)
+				st.add_vertex(p)
+	return st.commit()
 
 
-func _button(id: String, x: float) -> bool:
-	var button := _group(stage, id, Vector3(x, -0.317, 0.475))
-	button.rotation.x = -0.66
-	button.set_meta("pico_selectable", true)
-	_box(button, "Frame", Vector3(0.158, 0.066, 0.016), TEAL, Vector3(0, 0, -0.009))
-	var label := _label(button, id, Vector2(0.15, 0.058))
-	if label:
-		# Only the solid button underneath needs a collision shape.
-		label.set_meta("pico_selectable", false)
-	return label != null
+func _frame(parent: Node3D, size: Vector2) -> void:
+	var material := StandardMaterial3D.new()
+	material.albedo_color = CREAM
+	_mesh(parent, "Frame", _card(size, 0.012, material), Vector3(0, 0, -0.001))
 
 
-func _sphere(radius: float, color: Color) -> SphereMesh:
-	var ball := SphereMesh.new()
-	ball.radius = radius
-	ball.height = radius * 2
-	ball.radial_segments = 24
-	ball.rings = 12
-	ball.material = _material(color)
-	return ball
+func _face(parent: Node, id: String, size: Vector2, pos := Vector3.ZERO) -> MeshInstance3D:
+	if not faces.has(id):
+		var png := FileAccess.get_file_as_bytes(GENERATED + "EcoLabels/" + id + ".png")
+		var image := Image.new()
+		if image.load_png_from_buffer(png) != OK:
+			missing = true
+			push_error("Missing ecobox label " + id)
+			return null
+		image.generate_mipmaps()
+		var material := StandardMaterial3D.new()
+		material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		material.albedo_texture = ImageTexture.create_from_image(image)
+		if id == "Header" or is_equal_approx(size.x, 0.15):
+			faces[id] = _card(size, 0, material)
+		else:
+			var quad := QuadMesh.new()
+			quad.size = size
+			quad.material = material
+			faces[id] = quad
+	return _mesh(parent, id, faces[id], pos)
 
 
-func _markers(table: Node3D, first: Node3D) -> void:
-	var start: Vector3 = first.get_meta("stroke_start")
-	var end: Vector3 = first.get_meta("stroke_end")
-	var grip := _mesh(table, "Grip", _sphere(0.029, HONEY), start)
-	grip.set_meta("pico_selectable", true)
-	grip.set_meta("pico_draggable", true)
-	var guide := _group(table, "Guide")
-	guide.set_meta("pico_draggable", false)
-	var ring := TorusMesh.new()
-	ring.inner_radius = 0.028
-	ring.outer_radius = 0.039
-	ring.material = _material(JADE)
-	_mesh(guide, "Destination", ring, end)
-	var dot := _sphere(0.005, Color("f9edcc"))
-	var dots := _group(guide, "Dots")
-	for i in 5:
-		_mesh(dots, "Dot%d" % i, dot, start.lerp(end, (i + 1) / 6.0))
+func _legend(parent: Node, id: String, keys: Array, active: String, at: Vector2, size: Vector2) -> void:
+	var group := _group(parent, id, Vector3(at.x - 1050, 150 - at.y, 5) / 3000.0)
+	for key in keys:
+		_face(group, key, size / 3000.0).visible = key == active
+
+
+func _header(first: Dictionary) -> void:
+	var header := _group(stage, "Header", Vector3(0, 0.334, -0.352))
+	header.rotation.x = -0.18
+	_frame(header, Vector2(0.708, 0.108))
+	_face(header, "Header", Vector2(0.7, 0.1))
+	_legend(header, "Landforms", World.FORMS, first.landform, Vector2(1195, 98), Vector2(486, 124))
+	_legend(header, "Biomes", World.BIOMES, first.biome, Vector2(1195, 214), Vector2(486, 98))
+	_legend(header, "Status", ["Phase0", "Phase1", "Phase2", "Busy", "Retry"], "Phase0",
+			Vector2(1777, 98), Vector2(510, 124))
+	var digits := "%06d" % first.world_seed
+	var slots := _group(header, "Seed")
+	var glyphs := range(10).map(func(n): return "N%d" % n)
+	for i in 6:
+		_legend(slots, "Digit%d" % i, glyphs, "N" + digits[i], Vector2(481 + i * 51, 214), Vector2(46, 75))
+
+
+func _controls() -> void:
+	var controls := _group(stage, "Controls", Vector3(0, -0.318, 0.482))
+	controls.rotation.x = -0.65
+	for id: String in ["Shuffle", "Reset", "Scale", "Pause"]:
+		var x := (controls.get_child_count() - 1.5) * 0.17
+		var button := _group(controls, id, Vector3(x, 0, 0))
+		button.set_meta("pico_selectable", true)
+		_frame(button, Vector2(0.158, 0.066))
+		var labels := _group(button, "Faces")
+		labels.set_meta("pico_selectable", false)
+		var keys := [id]
+		if id == "Scale":
+			keys = World.SPANS.map(func(span): return "M%d" % span)
+		elif id == "Pause":
+			keys.append("Play")
+		for key in keys:
+			_face(labels, key, Vector2(0.15, 0.058)).visible = key == keys[0]
+
+
+func _sky(table: Node3D) -> void:
+	var birds := _group(table, "Birds")
+	birds.set_meta("pico_draggable", false)
+	var gull := World.Habitat.bird_mesh(false)
+	for i in 4:
+		var bird := _mesh(birds, "Bird%d" % i, World.Habitat.bird_mesh(true) if i == 0 else gull,
+				Vector3(-0.15 + 0.09 * i, 0.286, 0.08))
+		bird.scale = Vector3.ONE * (1.15 if i == 0 else 0.69)
+	var sky := _group(stage, "Sky")
+	var cloud := _cloud_mesh()
+	_mesh(sky, "West", cloud, Vector3(-0.34, 0.14, -0.15))
+	_mesh(sky, "East", cloud, Vector3(0.33, 0.13, -0.08)).scale = Vector3(0.77, 0.72, 0.67)
+
+
+func _cloud_mesh() -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var puff := SphereMesh.new()
+	puff.radius = 1.0
+	puff.height = 2.0
+	puff.radial_segments = 12
+	puff.rings = 6
+	var data := puff.get_mesh_arrays()
+	for center: Vector4 in [Vector4(0, 0.007, 0, 0.045), Vector4(-0.038, 0, 0.005, 0.031),
+			Vector4(0.032, 0, 0.007, 0.034), Vector4(0.058, -0.004, 0, 0.02)]:
+		for i in data[Mesh.ARRAY_INDEX]:
+			var normal: Vector3 = data[Mesh.ARRAY_NORMAL][i]
+			var p := Vector3(center.x, center.y, center.z) + normal * Vector3(1, 0.56, 0.75) * center.w
+			st.set_normal((normal / Vector3(1, 0.56, 0.75)).normalized())
+			st.set_color(Color("accada").lerp(Color("fff9eb"), smoothstep(-0.018, 0.012, p.y)).srgb_to_linear())
+			st.add_vertex(p)
+	var material := StandardMaterial3D.new()
+	material.vertex_color_use_as_albedo = true
+	st.set_material(material)
+	return st.commit()
 
 
 func _desktop_preview() -> void:
@@ -201,16 +246,27 @@ func _desktop_preview() -> void:
 	preview.set_meta("pico_ignore", true)
 	var camera := _add(preview, Camera3D.new(), "Camera") as Camera3D
 	camera.position = Vector3(0, 0.73, 1.52)
-	camera.rotation.x = -0.5
+	camera.rotation.x = -0.492
 	camera.fov = 41
 	camera.current = true
 	var light := _add(preview, DirectionalLight3D.new(), "Sun") as DirectionalLight3D
 	light.rotation = Vector3(-1, -0.65, 0)
-	light.light_energy = 0.96
-	var environment := Environment.new()
-	environment.background_mode = Environment.BG_COLOR
-	environment.background_color = Color("d8e4df")
-	environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	environment.ambient_light_color = Color.WHITE
-	environment.ambient_light_energy = 0.45
-	camera.environment = environment
+	# Noon phase of Resources/Configs/CartoonDay.tres.
+	light.light_color = Color(1.0, 0.9529, 0.8471)
+	light.light_energy = 1.13
+	light.shadow_enabled = true
+	light.directional_shadow_max_distance = 3.0
+	light.shadow_bias = 0.025
+	light.shadow_normal_bias = 0.5
+	var env := Environment.new()
+	env.background_mode = Environment.BG_COLOR
+	env.background_color = Color("9cc9da")
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	env.ambient_light_color = Color(0.8157, 0.9059, 1.0)
+	env.ambient_light_energy = 0.48
+	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+	env.tonemap_white = 5.0
+	env.adjustment_enabled = true
+	env.adjustment_contrast = 1.075
+	env.adjustment_saturation = 1.04
+	camera.environment = env

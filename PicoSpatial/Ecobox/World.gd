@@ -1,0 +1,54 @@
+extends RefCounted
+## One generator per box. Only the worker accesses the cached, unshaded ground.
+const LandscapeGlb = preload("res://Ecobox/LandscapeGlb.gd")
+const Terrain = preload("res://Ecobox/Terrain.gd")
+const Habitat = preload("res://Ecobox/Habitat.gd")
+const FORMS := Terrain.FORMS
+const BIOMES := ["rainforest", "temperate", "arid", "alpine", "tundra"]
+const SPANS := Terrain.SPANS
+const START_SEED := 7
+
+var _seed := -1
+var _span := 0
+var _land: Terrain
+var _ground: Array
+
+
+func prepare(world_seed: int, meters: int, age: int, native: bool) -> Dictionary:
+	meters = Terrain.valid_span(meters)
+	if world_seed != _seed or meters != _span:
+		_land = Terrain.new()
+		_ground = _land.generate(world_seed, meters)
+		_seed = world_seed
+		_span = meters
+	var surfaces := Habitat.populate(_land, _ground, world_seed, meters, age)
+	var summit := Terrain.SEA
+	for surface: Array in surfaces:
+		for point: Vector3 in surface[Mesh.ARRAY_VERTEX]:
+			summit = maxf(summit, point.y)
+	var result := {
+		"world_seed": world_seed, "meters": meters, "age": age, "landform": _land.landform,
+		"biome": _land.biome, "latitude": _land.latitude, "temperature": _land.temperature,
+		"rainfall": _land.rainfall, "wind": _land.wind, "salinity": _land.salinity, "summit": summit,
+	}
+	if native:
+		result["model"] = LandscapeGlb.encode(surfaces)
+	else:
+		result["surfaces"] = surfaces
+	return result
+
+
+# Only the desktop preview and initial plugin export need a Godot mesh.
+static func mesh_from(surfaces: Array) -> ArrayMesh:
+	var mesh := ArrayMesh.new()
+	var ground := StandardMaterial3D.new()
+	ground.vertex_color_use_as_albedo = true
+	ground.roughness = 0.83
+	for surface: Array in surfaces:
+		mesh.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES, surface)
+		var material := ground
+		if mesh.get_surface_count() == 3:
+			material = ground.duplicate()
+			material.roughness = 0.89
+		mesh.surface_set_material(mesh.get_surface_count() - 1, material)
+	return mesh

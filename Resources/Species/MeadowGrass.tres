@@ -1,6 +1,36 @@
-[gd_resource type="Resource" script_class="SpeciesDefinition" load_steps=2 format=3]
+[gd_resource type="Resource" script_class="SpeciesDefinition" load_steps=4 format=3]
 
 [ext_resource type="Script" path="res://Scripts/Data/SpeciesDefinition.cs" id="1_species"]
+
+[sub_resource type="Resource" id="emergent"]
+script = ExtResource("1_species")
+Id = "visual:emergent"
+DisplayName = "emergent"
+ProceduralModelId = "emergent"
+TemperatureRangeC = Vector4(20, 24, 38, 45)
+MoistureRange = Vector4(0.42, 0.56, 1, 1)
+WaterDepthRangeM = Vector4(-0.05, 0, 0.04, 0.16)
+Stocking = 0.21
+BaseScale = 1.05
+PrimaryColor = Color(0.08, 0.44, 0.28, 1)
+SecondaryColor = Color(0.42, 0.28, 0.18, 1)
+AccentColor = Color(0.38, 0.72, 0.19, 1)
+SwayAmplitude = 0.034
+
+[sub_resource type="Resource" id="acacia"]
+script = ExtResource("1_species")
+Id = "visual:acacia"
+DisplayName = "acacia"
+ProceduralModelId = "acacia"
+TemperatureRangeC = Vector4(18, 23, 38, 45)
+MoistureRange = Vector4(0.17, 0.26, 0.42, 0.54)
+WaterDepthRangeM = Vector4(-0.05, 0, 0.04, 0.16)
+Stocking = 0.115
+BaseScale = 0.92
+PrimaryColor = Color(0.38, 0.52, 0.12, 1)
+SecondaryColor = Color(0.42, 0.28, 0.18, 1)
+AccentColor = Color(0.76, 0.76, 0.23, 1)
+SwayAmplitude = 0.034
 
 [resource]
 script = ExtResource("1_species")
@@ -20,3 +50,4 @@ SecondaryColor = Color(0.66, 0.81, 0.32, 1)
 AccentColor = Color(1, 0.97, 0.84, 1)
 BaseScale = 0.72
 SwayAmplitude = 0.055
+CompanionForms = Array[ExtResource("1_species")]([SubResource("emergent"), SubResource("acacia")])

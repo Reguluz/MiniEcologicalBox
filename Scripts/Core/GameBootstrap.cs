@@ -67,17 +67,25 @@ public partial class GameBootstrap : Node3D
         {
             if (!file.EndsWith(".tres")) continue;
             var scenario = GD.Load<ScenarioDefinition>(folder + file);
-            if (scenario != null && scenario.TargetClimateId.Length > 0 && !Climates.TryGet(scenario.TargetClimateId, out _))
+            // Keep the puzzle resources for other branches, outside the PICO mode list.
+            if (scenario == null || scenario.HasGoals) continue;
+            if (scenario.TargetClimateId.Length > 0 && !Climates.TryGet(scenario.TargetClimateId, out _))
             {
                 GD.PushWarning($"Skipping {file}: unknown climate {scenario.TargetClimateId}");
                 continue;
             }
-            if (scenario != null && !Scenarios.Register(scenario, out string error))
+            if (!Scenarios.Register(scenario, out string error))
                 GD.PushWarning($"Skipping {file}: {error}");
         }
         Lighting = GetNode<TimeOfDay>("TimeOfDay");
         Lighting.BindLatitude(Pipeline!);
-        Scenario = Scenarios.All.FirstOrDefault();
+        Scenario = Scenarios.All.FirstOrDefault(s => s.IsObservation) ?? Scenarios.All.FirstOrDefault();
+        if (Scenario?.IsObservation == true && Pipeline != null)
+        {
+            Pipeline.ObservationOnly = true;
+            Pipeline.TerrainSeed = System.Random.Shared.Next(1, 1000000000);
+            Scenario = Roll(Scenario, Pipeline.TerrainSeed);
+        }
         ApplyClimate();
     }
 

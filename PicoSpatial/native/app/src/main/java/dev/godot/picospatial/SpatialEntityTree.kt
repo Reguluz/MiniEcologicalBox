@@ -27,6 +27,8 @@ internal class SpatialEntityTree : Closeable {
     private val hitIds = mutableMapOf<Long, String>()
     private val dragIds = mutableMapOf<Long, String>()
     private val anchors = mutableMapOf<String, Entity>()
+    private val landscapeId = "Tilt/Turntable/Landscape"
+    private var landscape: Entity? = null
     private val surfaces = mutableMapOf<String, MutableList<Surface>>()
     private var selected: String? = null
     private var loggedRuntimeTransform = false
@@ -69,8 +71,22 @@ internal class SpatialEntityTree : Closeable {
                 null -> continue
             }
             attach(anchor, visual)
+            if (node.id == landscapeId) {
+                require(owner == null && dragOwner == null) { "Landscape input must be on the turntable base" }
+                landscape = visual
+            }
             if (owner != null || dragOwner != null) makeInteractive(visual, owner, dragOwner)
         }
+    }
+
+    /** Keep the anchor's current rotation, scale and visibility. The caller owns
+     * the replacement until both operations have succeeded on this frame. */
+    fun replaceLandscape(replacement: Entity) {
+        val anchor = anchors.getValue(landscapeId)
+        val previous = checkNotNull(landscape)
+        check(anchor.valid && anchor.addChild(replacement)) { "Cannot attach new landscape" }
+        check(!previous.valid || previous.destroy()) { "Cannot retire previous landscape" }
+        landscape = replacement
     }
 
     private fun attach(parent: Entity, child: Entity) {
@@ -194,6 +210,7 @@ internal class SpatialEntityTree : Closeable {
         hitIds.clear()
         dragIds.clear()
         anchors.clear()
+        landscape = null
         surfaces.clear()
         ownedResources.reversed().forEach { if (it.valid) it.close() }
         ownedResources.clear()
