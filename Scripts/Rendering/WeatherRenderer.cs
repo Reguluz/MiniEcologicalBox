@@ -25,7 +25,7 @@ public partial class WeatherRenderer : Node3D
             var mesh = new MultiMesh
             {
                 TransformFormat = MultiMesh.TransformFormatEnum.Transform3D,
-                UseCustomData = !mist,
+                UseCustomData = true,
                 Mesh = mist ? new PlaneMesh { Size = new(size, size), SubdivideWidth = 191, SubdivideDepth = 191 } : new QuadMesh(),
                 InstanceCount = mist ? 4 : 61440,
                 CustomAabb = new(new(-size / 2 - 3, -config.BaseThickness, -size / 2 - 3),
@@ -33,7 +33,12 @@ public partial class WeatherRenderer : Node3D
             };
             if (mist)
             {
-                for (int j = 0; j < mesh.InstanceCount; j++) mesh.SetInstanceTransform(j, Transform3D.Identity);
+                for (int j = 0; j < mesh.InstanceCount; j++)
+                {
+                    mesh.SetInstanceTransform(j, Transform3D.Identity);
+                    var axis = Vector2.FromAngle(0.39f + j * 2.3999632f);
+                    mesh.SetInstanceCustomData(j, new Color(axis.X, axis.Y, 37.73f * j, -61.21f * j));
+                }
             }
             else
             {
@@ -71,7 +76,7 @@ public partial class WeatherRenderer : Node3D
     private readonly System.Random _random = new(927);
     private MeshInstance3D _bolt = null!;
     private ShaderMaterial _boltMaterial = null!;
-    private double _fogX, _fogZ, _cloudX, _cloudZ;
+    private double _fogX, _fogZ;
     private Vector2 _front, _targetFront, _strike;
     private Vector3 _charge;
     private float _frontCover;
@@ -88,12 +93,15 @@ public partial class WeatherRenderer : Node3D
         {
             var material = new ShaderMaterial { Shader = shader, RenderPriority = 4 };
             material.SetShaderParameter("density_map", density);
+            float phase = 2.3999632f * i;
+            material.SetShaderParameter("billow", new Vector4(0.38f * Mathf.Cos(phase), 0.31f * Mathf.Sin(phase),
+                0.16f * Mathf.Sin(phase * 1.414214f), 0.115f * Mathf.Cos(phase * 1.732051f)));
             AddChild(_clouds[i] = new MeshInstance3D
             {
                 Name = $"Cumulus{i}",
                 Mesh = box,
                 MaterialOverride = material,
-                Rotation = new(0, i * 1.95f, 0),
+                Rotation = new(0, phase, 0),
                 CastShadow = GeometryInstance3D.ShadowCastingSetting.Off
             });
         }
@@ -117,7 +125,7 @@ public partial class WeatherRenderer : Node3D
 
     private void ResetSky()
     {
-        _fogX = _fogZ = _cloudX = _cloudZ = 0;
+        _fogX = _fogZ = 0;
         _front = _targetFront = _strike = Vector2.Zero;
         _cover = _snow = _storm = _targetCover = _targetSnow = _targetStorm = 0;
         _frontCover = 0;
@@ -225,14 +233,11 @@ public partial class WeatherRenderer : Node3D
         _storm = Mathf.Lerp(_storm, _targetStorm, blend);
         Vector2 wind = p.GetNormalizedWindDirection() * p.WindSpeed;
         float size = Pipeline.Config!.WorldSize;
-        _cloudX = (_cloudX + wind.X * delta * .46) % size;
-        _cloudZ = (_cloudZ + wind.Y * delta * .46) % size;
-        var drift = new Vector2((float)_cloudX, (float)_cloudZ);
         _front = _front.Lerp(_targetFront, 1 - Mathf.Exp(-dt * 3));
         float blizzard = _snow * Mathf.SmoothStep(0.85f, 2.35f, p.WindSpeed);
-        // Each mist lattice repeats after 128 cells of 42 metres.
-        _fogX = (_fogX + wind.X * delta * 1.6) % (128 * 42);
-        _fogZ = (_fogZ + wind.Y * delta * 1.6) % (128 * 42);
+        // Independent octave axes have no shared wrap distance.
+        _fogX += wind.X * delta * 1.6;
+        _fogZ += wind.Y * delta * 1.6;
         _materials[0].SetShaderParameter("wind", wind);
         _materials[1].SetShaderParameter("advection", new Vector2((float)_fogX, (float)_fogZ));
         foreach (var material in _materials) material.SetShaderParameter("blizzard", blizzard);
@@ -249,10 +254,14 @@ public partial class WeatherRenderer : Node3D
             // directly over the front, so the channel always starts inside it.
             var node = _clouds[i];
             float scale = 0.93f + 0.18f * Mathf.Sin(i * 17 + 1);
-            Vector2 pos = new Vector2(i * 0.382f + 0.18f, i * 0.237f + 0.27f) * size + drift;
+            // Faster, smaller banks overtake the heavy ones. Wrap each
+            // independently in double precision while its edge is invisible.
+            double speed = (0.46 / 1.6) / scale;
+            var drift = new Vector2((float)(_fogX * speed % size), (float)(_fogZ * speed % size));
+            Vector2 pos = new Vector2(i * 0.381966f + 0.18f, i * 0.236068f + 0.27f + 0.064f * Mathf.Sin(i * 3.87f)) * size + drift;
             pos = pos.PosMod(size) - Vector2.One * (size / 2);
             float fade = 1 - Mathf.SmoothStep(0.36f, 0.5f, Mathf.Max(Mathf.Abs(pos.X), Mathf.Abs(pos.Y)) / size);
-            node.Position = i == 0 ? origin : new(pos.X, 12 + 3.3f * (i % 3), pos.Y);
+            node.Position = i == 0 ? origin : new(pos.X, 15.4f + 3.4f * Mathf.Sin(i * 1.732051f), pos.Y);
             node.Scale = new Vector3(20 + 13 * _cover, 8 + 6 * _cover, 13 + 11 * _cover) * (i == 0 ? 1.0f : scale);
             // Keep fair-weather cumuli light. Rain clouds and their shadows
             // are driven by the actual footprint underneath each volume.

@@ -30,6 +30,7 @@ const BUSES := ["Master", "Weather", "Water", "Biota", "Sfx"]
 const MIX := "user://audio_settings.cfg"
 var offline
 var checked_surf := false
+var checked_swells := false
 
 
 class CoastProbe:
@@ -73,6 +74,8 @@ func _check_desktop_reference() -> void:
 			return
 		var h: float = field.heights[(field.ATLAS >> 1) * (field.ATLAS + 1)]
 		_check(absf(h - reference[i]) < 0.05, "Terrain drifted from PC seed %d" % (40 + i))
+	_check(field.generate(0) and absf(field.heights[(field.ATLAS >> 1) * (field.ATLAS + 1)] + 4.296875) < 0.005,
+			"Missing or incorrect preset 4 lake basin")
 	var climate: Dictionary = load("res://Ecobox/Climate.gd").roll(7)
 	_check(climate.latitude == -19 and absf(climate.wind - 1.671381) < 0.00001 and
 			absf(climate.rainfall - 0.06324) < 0.00001 and absf(climate.salinity - 0.965016) < 0.00001,
@@ -169,6 +172,11 @@ func _check_sound_gates() -> void:
 		audio.set_world({"acoustics": sites, "temperature": 19.0, "wind": 0.24,
 				"age": 2, "meters": 500, "summit": 0.13})
 		audio._process(0.6)
+		for player in audio.get_children():
+			if player is AudioStreamPlayer3D:
+				var units := 34.0 if player.name == &"shore" else (28.0 if player.name == &"current" else 39.0)
+				_check(player.max_db <= 0 and player.max_db <= player.volume_db + linear_to_db(units / 18.0) + 0.001,
+						"Near-field audio gain escaped the envelope on " + str(player.name))
 		_check(audio.get_node("shore").playing == land.wet, "Incorrect shore sound on " + state)
 		_check(audio.get_node("rain").playing == (state == "rain"), "Incorrect rain sound on " + state)
 		if not land.wet:
@@ -202,6 +210,29 @@ func _check_surf() -> void:
 	checked_surf = true
 
 
+func _check_swells() -> void:
+	var group: Node3D = game.table.get_node("Swells")
+	for patch: Node3D in group.get_children():
+		if patch.get_index() >= game.current.swells.size():
+			_check(not patch.visible, "A swell survived a change to dry land or closed water")
+	if checked_swells or game.current.swells.is_empty():
+		return
+	var first: Node3D = group.get_node("Swell0")
+	var old_time: float = game.sound.surf_time
+	game.sound.surf_time = 1.0
+	game._animate_swells()
+	var start := first.position
+	_check(first.visible and first.transform.basis.determinant() > 0.0, "Invalid swell orientation")
+	game.sound.surf_time = 1.4
+	game._animate_swells()
+	var direction := (first.position - start).normalized()
+	var axis: Vector2 = game.current.wave_axis
+	_check(first.visible and direction.dot(Vector3(axis.x, 0, axis.y)) > 0.999, "Swell drifted off the main wave axis")
+	game.sound.surf_time = old_time
+	game._animate_swells()
+	checked_swells = true
+
+
 func _check_materials(document: GLTFDocument, state: GLTFState) -> void:
 	var scene := document.generate_scene(state)
 	var model := scene as MeshInstance3D
@@ -221,9 +252,10 @@ func _check_materials(document: GLTFDocument, state: GLTFState) -> void:
 			for p: Vector3 in model.mesh.surface_get_arrays(i)[Mesh.ARRAY_VERTEX]:
 				radius = maxf(radius, p.length_squared())
 		if game:
-			var panel: Node3D = game.get_node("Mixer")
-			var distance := panel.global_basis.z.dot(panel.global_position - game.table.global_position)
-			_check(sqrt(radius) < distance - 0.013, "Rotated landscape could intersect mixer")
+			for key in ["Mixer", "Latitude"]:
+				var panel: Node3D = game.get_node(key)
+				var distance := panel.global_basis.z.dot(panel.global_position - game.table.global_position)
+				_check(sqrt(radius) < distance - 0.013, "Rotated landscape could intersect " + key)
 	scene.free()
 
 
@@ -261,6 +293,7 @@ func _receive(accept := true) -> int:
 	await process_frame
 	_check(not game.busy, "Controls did not recover after publication")
 	_check_surf()
+	_check_swells()
 	for prefix in ["Header/Landforms/", "Header/Biomes/", "Header/Status/", "Controls/Scale/Faces/"]:
 		var visible := 0
 		for id: String in bridge.states:
@@ -272,9 +305,71 @@ func _receive(accept := true) -> int:
 	_check(bridge.states["Header/Landforms/" + game.current.landform].visible and
 			bridge.states["Header/Biomes/" + game.current.biome].visible, "Stale landscape labels")
 	var digits := "%06d" % game.current.world_seed
+	var basin: bool = game.current.world_seed == 0
+	_check(bridge.states["Header/BasinTitle"].visible == basin, "Incorrect sandbox title")
 	for i in 6:
-		_check(bridge.states["Header/Seed/Digit%d/N%s" % [i, digits[i]]].visible, "Stale seed digit")
+		_check(bridge.states["Header/Seed/Digit%d/N%s" % [i, digits[i]]].visible != basin, "Stale seed digit")
+	if not game.current.dominant_current.is_zero_approx():
+		_check(game.current.wave_axis.dot(game.current.dominant_current.normalized()) > 0.999,
+				"Ocean normals lost upstream direction")
 	return hash(bytes)
+
+
+func _check_view_mode() -> void:
+	bridge.entity_tapped.emit("Controls/Volume")
+	bridge.entity_tapped.emit("Header/Hide")
+	await process_frame
+	for id: String in bridge.states:
+		if id.get_slice("/", 0) in ["Header", "Controls", "Latitude", "Mixer"] or id.begins_with("Tilt/Turntable/Bands"):
+			_check(not bridge.states[id].visible, "Hidden interface leaked " + id)
+	bridge.entity_tapped.emit("Controls/Shuffle")
+	bridge.entity_tapped.emit("Header/Latitude")
+	game._scale_world(1)
+	_check(not game.busy and not game.get_node("Latitude").visible, "Hidden controls still received taps")
+	bridge.entity_dragged.emit("Tilt/Turntable", PackedFloat32Array([0.02, 0.0, 0]))
+	_check(not game.get_node("Header").visible, "Rotation reopened the interface")
+	bridge.entity_tapped.emit("Tilt/Turntable")
+	await process_frame
+	_check(bridge.states["Controls/Default/Frame"].visible and bridge.states["Header/Hide/Frame"].visible and
+			not bridge.states["Mixer"].visible, "Tray tap did not restore interface")
+
+
+func _check_sandbox() -> void:
+	var last_world: Dictionary = game.current.duplicate()
+	var yaw: float = game.table.rotation.y
+	bridge.entity_tapped.emit("Controls/Default")
+	await _receive(false)
+	_check(last_world == game.current and is_equal_approx(yaw, game.table.rotation.y), "Rejected basin changed pose")
+	bridge.entity_tapped.emit("Controls/Default")
+	var original := await _receive()
+	_check(game.current.world_seed == 0 and game.current.meters == 250 and game.current.age == 0 and
+			game.current.latitude == 38 and game.current.landform == "basin" and game.current.surf.is_empty() and
+			game.current.dominant_current.is_zero_approx() and not game.sound.get_node("shore").playing,
+			"Starter lake inherited ocean or random settings")
+	bridge.entity_tapped.emit("Header/Latitude")
+	await process_frame
+	_check(bridge.states["Latitude/Track/Rail"].visible and bridge.states["Tilt/Turntable/Bands/Active"].visible,
+			"Missing latitude dial or slice")
+	bridge.entity_dragged.emit("Latitude/Track", PackedFloat32Array([1.0, 0.7, 0.4]))
+	game.dial.advance(0.04)
+	_check(game.dial.value() == 80 and game.dial._display > 38 and game.dial._display < 80 and
+			game.get_node("Latitude/Track").position.is_zero_approx(), "Latitude upper stop or easing failed")
+	bridge.entity_tapped.emit("Latitude/Cancel")
+	_check(not game.busy and game.current.latitude == 38, "Cancel applied a latitude")
+	bridge.entity_tapped.emit("Header/Latitude")
+	bridge.entity_dragged.emit("Latitude/Track", PackedFloat32Array([-0.8, 0, 0]))
+	bridge.entity_tapped.emit("Latitude/LatMore")
+	_check(game.dial.value() == -79 and not game.busy, "Dial triggered a premature regeneration")
+	bridge.entity_tapped.emit("Latitude/Apply")
+	var polar := await _receive()
+	_check(game.current.latitude == -79 and game.current.world_seed == 0 and polar != original,
+			"Latitude change lost the basin")
+	bridge.entity_tapped.emit("Controls/Scale")
+	await _receive()
+	_check(game.current.latitude == -79 and game.current.meters == 500, "Scale lost latitude")
+	bridge.entity_tapped.emit("Controls/Default")
+	var restored := await _receive()
+	_check(game.current.latitude == 38 and restored == original, "Basin restoration was not reproducible")
 
 
 func _run() -> void:
@@ -320,13 +415,17 @@ func _run() -> void:
 			drags.append(entity.id)
 		for obsolete in ["Scenario", "Stage0", "Previous", "Next", "Grip", "Guide", "Tutorial", "M2000", "M4000"]:
 			_check(obsolete not in entity.id, "Demo node still packaged: " + entity.id)
-	var buttons := ["Controls/Shuffle", "Controls/Reset", "Controls/Scale", "Controls/Pause", "Controls/Volume"]
+	var buttons := ["Tilt/Turntable", "Header/Latitude", "Header/Hide", "Controls/Shuffle",
+			"Controls/Default", "Controls/Reset", "Controls/Scale", "Controls/Pause", "Controls/Volume"]
 	var tracks := ["Tilt/Turntable"]
 	for bus in BUSES:
 		tracks.append("Mixer/" + bus + "/Track")
 		for key in ["Less", "More", "Toggle"]:
 			buttons.append("Mixer/" + bus + "/" + key)
+	buttons.append_array(["Latitude/LatLess","Latitude/LatMore","Latitude/Cancel","Latitude/Apply"])
+	tracks.append("Latitude/Track")
 	_check(selectors == buttons and drags == tracks, "Incorrect controls")
+	_check(game.get_node("Sky").get_child_count() == 9, "Missing independent cloud banks")
 	_check(bridge.states.has("Tilt/Turntable/Landscape"), "Missing native landscape anchor")
 	var initial := await _receive()
 	var first: Dictionary = game.current.duplicate()
@@ -335,6 +434,7 @@ func _run() -> void:
 	_check(first.world_seed != game.get_meta("initial_world").world_seed, "Boot did not roll a fresh box")
 	await _test_mixer()
 	_check_sound_gates()
+	await _check_view_mode()
 	bridge.entity_dragged.emit("Tilt/Turntable", PackedFloat32Array([0.11, 0.05, 0]))
 	_check(game.table.position.is_zero_approx() and game.table.rotation.y > game.FIRST_ROTATION + 0.1, "Drag should rotate in place")
 	bridge.entity_tapped.emit("Controls/Pause")
@@ -369,7 +469,9 @@ func _run() -> void:
 	var replacement := await _receive()
 	_check(game.current.landform != first.landform and game.current.world_seed != first.world_seed and
 			replacement != initial, "Shuffle repeated the old box")
+	await _check_sandbox()
 	_check(checked_surf, "Probes did not exercise a breaking wave")
+	_check(checked_swells, "Probes did not exercise open water")
 	if not failed:
 		print("PICO_RUNTIME_PASS models=", last_revision, " entities=", bridge.states.size(), " max_bytes=", peak_size)
 	game.free()

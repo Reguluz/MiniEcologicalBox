@@ -23,6 +23,7 @@ layout(rgba32f, set = 0, binding = 7) uniform writeonly image2D out_weather;
 
 layout(rgba32f, set = 0, binding = 8) uniform readonly image2D in_offsets;
 layout(rgba32f, set = 0, binding = 9) uniform writeonly image2D out_offsets;
+layout(rgba32f, set = 0, binding = 10) uniform readonly image2D in_current;
 
 float surface_height(vec4 geo) {
     return geo.r + geo.g + 0.35 * geo.a;
@@ -53,13 +54,23 @@ void main() {
     vec4 b = vec4(0.0);
     vec4 offsets = vec4(0.0);
     vec4 weather = vec4(0.0);
+    vec3 strongest = vec3(0.0);
+    float peak = -1e20;
     for (int y = start.y; y < end.y; ++y) {
         for (int x = start.x; x < end.x; ++x) {
             ivec2 p = ivec2(x, y);
             vec4 geo = imageLoad(in_geo, p);
             vec4 climate = imageLoad(in_climate, p);
             vec4 water = imageLoad(in_water, p);
-            a += vec4(surface_height(geo), geo.g, water.r, slope_degrees(p));
+            float ground = surface_height(geo);
+            peak = max(peak, ground + water.r);
+            if (ground < params.TimeAndScale.w && water.r >= 0.08) {
+                vec3 flow = imageLoad(in_current, p).xyz;
+                // The sign encodes water temperature, never travel direction.
+                if (abs(flow.z) > strongest.z && dot(flow.xy,flow.xy) > 0.5)
+                    strongest = vec3(flow.xy, abs(flow.z));
+            }
+            a += vec4(ground, geo.g, water.r, slope_degrees(p));
             offsets += imageLoad(in_offsets, p);
             // Only the CPU summary reuses the tide slot. Ignore fast rain
             // films and average the speed of moving water, not its direction.
@@ -72,5 +83,7 @@ void main() {
     imageStore(out_summary_a, cell, a / count);
     imageStore(out_summary_b, cell, b / count);
     imageStore(out_offsets, cell, offsets / count);
+    // Append extrema below the averages in the existing summary readback.
+    imageStore(out_offsets, cell + ivec2(0, resolution), vec4(strongest, peak));
     imageStore(out_weather, cell, weather / count);
 }

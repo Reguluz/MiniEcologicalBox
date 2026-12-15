@@ -40,7 +40,7 @@ CurrentStrength = 0.9
 [resource]
 script = ExtResource("1_scenario")
 Id = "core:creative_terrarium"
-DisplayName = "自制生态瓶创造沙盒"
+DisplayName = "沙盒 · 生态盒"
 ModeId = "core:creative_terrarium"
 TerrainPresetCode = 4
 DefaultContainerStyleId = "core:glass_terrarium_cube"

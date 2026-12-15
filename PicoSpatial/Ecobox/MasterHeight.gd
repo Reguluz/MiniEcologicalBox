@@ -16,6 +16,10 @@ const ATLAS_USAGE := RenderingDevice.TEXTURE_USAGE_STORAGE_BIT | RenderingDevice
 
 
 func generate(world_seed: int) -> bool:
+	# Preset 4 is the authored basin, independent of random geology and
+	# climate. Decode its baked master only when switching to this world.
+	if world_seed == 0:
+		return decode_atlas(FileAccess.get_file_as_bytes("res://Generated/Sandbox.r16"))
 	_rd = RenderingServer.create_local_rendering_device()
 	if not _rd:
 		push_error("PICO watershed needs a Vulkan rendering device.")

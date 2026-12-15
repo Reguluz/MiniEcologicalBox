@@ -106,12 +106,60 @@ Draw-Disc $mint 145 150 82
 Draw-Shape $ink (138,191, 141,146, 163,128, 149,169, 152,191)
 Draw-Shape $ink (141,153, 138,125, 154,103, 195,94, 190,124, 168,148)
 Draw-Shape $ink (137,171, 112,164, 95,137, 125,141, 138,153)
-Draw-Label '随机 · 生态盒' 286 98 568 88 $ink
+Draw-Label '沙盒 · 生态盒' 286 98 568 88 $ink
 Draw-Label '种子' 292 214 135 54 $ink -regular
 Draw-Stroke '#DFD7C5' 4 899 50 899 250
 Draw-Stroke '#DFD7C5' 4 1458 50 1458 250
 Draw-Label '拖动底座旋转' 1552 214 445 54 $ink -regular
 Save-Panel 'Header'
+
+New-Panel 540 84 $cream
+Draw-Label '默认生态' 25 42 480 52 $ink -regular
+Save-Panel 'BasinTitle'
+
+New-Panel 750 340 '#D6E7F0'
+$orbit = [Pen]::new([ColorTranslator]::FromHtml($ink), 12)
+$canvas.DrawEllipse($orbit, 98, 86, 168, 168)
+$canvas.DrawEllipse($orbit, 148, 86, 68, 168)
+$orbit.Dispose()
+Draw-Stroke $ink 12 98 170 266 170
+Draw-Label '纬度' 348 170 265 121 $ink
+Save-Panel 'Latitude'
+New-Panel 750 340 $mint
+Draw-Label '隐藏界面' 174 112 425 99 $ink
+Draw-Label '点底座恢复' 205 243 355 68 $ink -regular
+Save-Panel 'Hide'
+
+foreach ($side in @(@('North','北纬'), @('South','南纬'), @('Equator','赤道'))) {
+    New-Panel 336 192 $cream
+    Draw-Label $side[1] 38 96 266 119 $ink
+    Save-Panel $side[0]
+}
+New-Panel 96 168 $cream
+$ring = [Pen]::new([ColorTranslator]::FromHtml($ink), 10)
+$canvas.DrawEllipse($ring, 21, 32, 41, 41)
+$ring.Dispose()
+Save-Panel 'Degree'
+foreach ($i in 0..16) {
+    New-Panel 366 162 $cream
+    $degrees = [math]::Abs(($i-8)*10)
+    $label = if ($i -eq 8) { '0°' } elseif ($i -lt 8) { "$degrees°S" } else { "$degrees°N" }
+    Draw-Label $label 75 81 252 93 '#7F9D91' -regular
+    Save-Panel "Tick$i"
+}
+New-Panel 1200 195 $cream
+Draw-Label '拖动滑块调整纬度' 162 97 900 109 $ink -regular
+Save-Panel 'LatHelp'
+foreach ($move in @(@('LatLess','南'), @('LatMore','北'))) {
+    New-Panel 310 225 $mint
+    Draw-Label $move[1] 96 112 135 122 $ink
+    Save-Panel $move[0]
+}
+foreach ($action in @(@('Cancel','取消',$mint), @('Apply','应用',$gold))) {
+    New-Panel 580 210 $action[2]
+    Draw-Label $action[1] 185 105 215 105 $ink
+    Save-Panel $action[0]
+}
 
 # The ten digit faces are reused across all six positions.
 foreach ($d in 0..9) {
@@ -119,7 +167,7 @@ foreach ($d in 0..9) {
     Draw-Label "$d" 22 78 53 99 $ink
     Save-Panel "N$d"
 }
-$forms = @{valley='河谷山地'; fault='断层山地'; uplifts='群峰盆地'; shoals='海峡浅滩'; caldera='火山口湖'; cape='滨海岬角'; plateau='侵蚀台地'; blocks='断块山脊'}
+$forms = @{basin='湖盆丘陵'; valley='河谷山地'; fault='断层山地'; uplifts='群峰盆地'; shoals='海峡浅滩'; caldera='火山口湖'; cape='滨海岬角'; plateau='侵蚀台地'; blocks='断块山脊'}
 $biomes = @{rainforest='热带雨林'; temperate='温带林地'; arid='干旱荒漠'; alpine='高山草甸'; tundra='寒带苔原'}
 foreach ($key in $forms.Keys) {
     New-Panel 486 124 $cream
@@ -151,6 +199,11 @@ Draw-Disc $gold 167 146 13
 Draw-Disc $gold 207 178 13
 Draw-Label '换一盒' 308 145 381 116 $ink
 Save-Panel 'Shuffle'
+
+New-Panel 750 290 '#F3E7CC'
+Draw-Shape $ink (68,151, 163,65, 258,151, 226,151, 226,220, 185,220, 185,160, 141,160, 141,220, 100,220, 100,151)
+Draw-Label '默认生态' 292 145 410 99 $ink
+Save-Panel 'Default'
 
 New-Panel 750 290 $mint
 $arc = [Pen]::new([ColorTranslator]::FromHtml($ink), 18)

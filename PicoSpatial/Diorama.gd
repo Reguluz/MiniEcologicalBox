@@ -2,6 +2,8 @@ extends Node3D
 ## The last complete box stays visible until PICO acknowledges its replacement.
 const World = preload("res://Ecobox/World.gd")
 const Soundscape = preload("res://Ecobox/Soundscape.gd")
+const Dial = preload("res://Ecobox/LatitudeDial.gd")
+const CloudBanks = preload("res://Ecobox/Sky.gd")
 const TRACK_X := 0.018
 const TRACK_LENGTH := 0.16
 const SETTINGS := "user://ecobox.cfg"
@@ -16,6 +18,7 @@ const BREAKERS := [Vector2(-3.51, 0.64), Vector2(1.10, 0.94), Vector2(3.62, 0.53
 
 @onready var table: Node3D = $Tilt/Turntable
 @onready var landscape: MeshInstance3D = $Tilt/Turntable/Landscape
+@onready var dial := Dial.new($Latitude, $Tilt/Turntable/Bands)
 
 var current: Dictionary
 var paused := false
@@ -32,6 +35,9 @@ var _waiting := 0.0
 var _failed := false
 var _dragging := false
 var _slider := -1
+var _reset_view := false
+var _dial_drag := false
+var _hidden_press := false
 @onready var sound := Soundscape.new()
 var _rng := RandomNumberGenerator.new()
 
@@ -65,19 +71,20 @@ func _start_world() -> void:
 func _roll() -> int:
 	var value := _rng.randi_range(100000, 999999)
 	# Adjacent rolls have a different silhouette, even within the same climate.
-	while value % World.FORMS.size() == current.world_seed % World.FORMS.size():
+	while current.world_seed != 0 and value % World.FORMS.size() == current.world_seed % World.FORMS.size():
 		value = _rng.randi_range(100000, 999999)
 	return value
 
 
-func _request(world_seed: int, meters: int, age: int) -> void:
+func _request(world_seed: int, meters: int, age: int, latitude := 999, reset_view := false) -> void:
 	if busy:
 		return
 	busy = true
+	_reset_view = reset_view
 	_failed = false
 	_revision += 1
 	_refresh()
-	if _worker.start(_world.prepare.bind(world_seed, meters, age, _bridge != null)) != OK:
+	if _worker.start(_world.prepare.bind(world_seed, meters, age, _bridge != null, latitude)) != OK:
 		_fail()
 
 
@@ -92,12 +99,13 @@ func _process(delta: float) -> void:
 		_waiting -= delta
 		if _waiting <= 0:
 			_fail()
+	dial.advance(delta)
 	if paused:
 		return
-	if not busy and not _failed and current.age < 2:
+	if not busy and not _failed and not $Latitude.visible and current.age < 2:
 		_age_time += delta
 		if _age_time >= STAGE_SECONDS:
-			_request(current.world_seed, current.meters, current.age + 1)
+			_request(current.world_seed, current.meters, current.age + 1, current.latitude)
 	_flight_time += delta
 	_anim_time += delta
 	if _anim_time >= 1.0 / 30.0:
@@ -138,6 +146,10 @@ func _published(revision: int, success: bool) -> void:
 	var old_span: int = current.meters
 	var advanced: bool = _pending.age > current.age
 	current = _pending
+	if _reset_view:
+		table.rotation.y = FIRST_ROTATION
+		$Tilt.rotation.x = FIRST_TILT
+		_reset_view = false
 	sound.set_world(current)
 	if advanced and not paused:
 		sound.touch("complete" if current.age == 2 else "step")
@@ -156,6 +168,7 @@ func _published(revision: int, success: bool) -> void:
 
 
 func _fail() -> void:
+	_reset_view = false
 	_pending = {}
 	_waiting = 0
 	busy = false
@@ -167,6 +180,8 @@ func _fail() -> void:
 func _refresh() -> void:
 	_only($Header/Landforms, current.landform)
 	_only($Header/Biomes, current.biome)
+	$Header/Seed.visible = current.world_seed != 0
+	$Header/BasinTitle.visible = current.world_seed == 0
 	var digits := "%06d" % current.world_seed
 	for slot in $Header/Seed.get_children():
 		_only(slot, "N" + digits[slot.get_index()])
@@ -183,10 +198,56 @@ func _only(group: Node, active: String) -> void:
 		item.visible = item.name == active
 
 
+func _close_panels() -> void:
+	dial.close()
+	_dial_drag = false
+	_slider = -1
+	$Mixer.hide()
+	_refresh_mix()
+
+
+func _set_ui(visible_ui: bool) -> void:
+	_close_panels()
+	$Header.visible = visible_ui
+	$Controls.visible = visible_ui
+	_hidden_press = false
+	sound.touch()
+
+
 func _tap(target: Node3D) -> void:
 	if not target.is_visible_in_tree():
 		return
+	if target == table:
+		if not $Header.visible:
+			_set_ui(true)
+		return
+	if target == $Header/Hide:
+		_set_ui(false)
+		return
+	if target == $Header/Latitude:
+		if busy:
+			return
+		var opening: bool = not $Latitude.visible
+		_close_panels()
+		if opening:
+			dial.open(current.latitude)
+		sound.touch()
+		return
+	if $Latitude.is_ancestor_of(target):
+		sound.touch()
+		match target.name:
+			&"LatLess": dial.step(-1)
+			&"LatMore": dial.step(1)
+			&"Cancel": _close_panels()
+			&"Apply":
+				var degrees := dial.value()
+				_close_panels()
+				if degrees != current.latitude:
+					_request(current.world_seed, current.meters, current.age, degrees)
+		return
 	if target == $Controls/Volume:
+		dial.close()
+		_dial_drag = false
 		$Mixer.visible = not $Mixer.visible
 		_slider = -1
 		_refresh_mix()
@@ -209,12 +270,13 @@ func _tap(target: Node3D) -> void:
 		_refresh()
 	elif not busy:
 		sound.touch()
+		_close_panels()
 		if target == $Controls/Shuffle:
 			_request(_roll(), current.meters, 0)
+		elif target == $Controls/Default:
+			_request(0, World.SPANS[0], 0, 999, true)
 		elif target == $Controls/Reset:
-			table.rotation.y = FIRST_ROTATION
-			$Tilt.rotation.x = FIRST_TILT
-			_request(current.world_seed, current.meters, 0)
+			_request(current.world_seed, current.meters, 0, 999, true)
 		elif target == $Controls/Scale:
 			_scale_world(1)
 
@@ -233,12 +295,19 @@ func _refresh_mix() -> void:
 
 
 func _scale_world(direction: int) -> void:
+	if busy or $Latitude.visible or not $Header.visible:
+		return
 	var index := World.SPANS.find(current.meters)
 	var span: int = World.SPANS[wrapi(index + direction, 0, World.SPANS.size())]
-	_request(current.world_seed, span, current.age)
+	_request(current.world_seed, span, current.age, current.latitude)
 
 
 func _drag(target: Node3D, delta: Vector3) -> void:
+	if target == $Latitude/Track:
+		target.position = Vector3.ZERO
+		if target.is_visible_in_tree():
+			dial.drag(delta.x)
+		return
 	if target.name == &"Track" and $Mixer.is_ancestor_of(target):
 		target.position = Vector3(TRACK_X, 0, 0)
 		var i := Soundscape.BUSES.find(target.get_parent().name)
@@ -248,7 +317,7 @@ func _drag(target: Node3D, delta: Vector3) -> void:
 		return
 	if target == table:
 		table.position = Vector3.ZERO
-		if $Mixer.visible:
+		if $Mixer.visible or $Latitude.visible:
 			return
 		table.rotate_y(delta.x * 5.0)
 		$Tilt.rotation.x = clampf($Tilt.rotation.x - delta.y * 2.0, 0.08, 0.46)
@@ -268,6 +337,7 @@ static func breaker_phase(seconds: float) -> Vector2:
 
 
 func _animate_surf() -> void:
+	_animate_swells()
 	var zones: Array = current.surf
 	var surf := breaker_phase(sound.surf_time)
 	var wind := smoothstep(0.0, 2.5, current.wind)
@@ -278,7 +348,8 @@ func _animate_surf() -> void:
 			continue
 		var zone: Transform3D = zones[i]
 		# Different points along the same shore break a little apart.
-		var u := fposmod(surf.x + 0.7 + 0.096 * sin(i * 2.34), 1.0)
+		var downwind := Vector2(zone.origin.x, zone.origin.z).dot(current.wave_axis)
+		var u := fposmod(surf.x + 0.7 - 0.19 * downwind, 1.0)
 		var foam := smoothstep(0.0, 0.55, u) * (1.0 - smoothstep(0.72, 1.0, u))
 		wave.visible = foam > 0.04
 		if not wave.visible:
@@ -289,6 +360,28 @@ func _animate_surf() -> void:
 		var pos := zone * Vector3(along, 0.00052, advance)
 		var axes := Basis(zone.basis.x * (0.24 + strength * 0.64), Vector3.UP, zone.basis.z * strength)
 		wave.transform = Transform3D(axes, pos)
+
+
+func _animate_swells() -> void:
+	var centres: PackedVector3Array = current.swells
+	var axis: Vector2 = current.wave_axis
+	var front := Vector3(axis.x, 0, axis.y)
+	var across := Vector3.UP.cross(front)
+	# Match the PC primary phase speed (0.92 rad/s) and the baked
+	# wavelength. Move the normals themselves instead of drawing tracers.
+	var length_m := TAU * 0.01 / (1.113 * pow(current.meters / 256.0, 0.23))
+	for patch: Node3D in $Tilt/Turntable/Swells.get_children():
+		var i := patch.get_index()
+		if i >= centres.size():
+			patch.hide()
+			continue
+		var u := fposmod(sound.surf_time * 0.92 / TAU + i * 0.618034, 1.0)
+		var strength := sin(PI * u)
+		patch.visible = strength > 0.08
+		if not patch.visible:
+			continue
+		var origin := centres[i] + Vector3.UP * 0.0005 + front * ((u - 0.5) * length_m)
+		patch.transform = Transform3D(Basis(across, Vector3.UP, front).scaled(Vector3.ONE * strength), origin)
 
 
 func _animate_sky() -> void:
@@ -304,12 +397,7 @@ func _animate_sky() -> void:
 		var heading := atan2(-rz * cos(angle), -rx * sin(angle))
 		bird.rotation = Vector3(0.17 * sin(angle), heading + (PI if i else 0.0), 0.04 * cos(t + i))
 		bird.visible = i < 3 or current.rainfall < 0.8
-	for cloud: Node3D in $Sky.get_children():
-		var i := cloud.get_index()
-		var phi: float = t * (0.055 + 0.025 * current.wind) + i * PI + current.latitude * 0.02
-		cloud.position = Vector3((0.381 + 0.034 * sin(phi)) * (-1 if i == 0 else 1),
-				0.203 + 0.02 * cos(phi), -0.105 + 0.084 * sin(phi))
-		cloud.visible = current.biome != "arid" and (i == 0 or current.rainfall > 0.36)
+	CloudBanks.animate($Sky, current, t)
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -317,35 +405,55 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	if event is InputEventKey and event.pressed and not event.echo:
 		match event.keycode:
+			KEY_F1: _set_ui(not $Header.visible)
+			KEY_HOME: _tap($Controls/Default)
+			KEY_L: _tap($Header/Latitude)
 			KEY_N: _tap($Controls/Shuffle)
 			KEY_R: _tap($Controls/Reset)
 			KEY_M: _tap($Controls/Volume)
 			KEY_ESCAPE:
-				if $Mixer.visible:
-					_tap($Controls/Volume)
+				if not $Header.visible:
+					_set_ui(true)
+				else:
+					_close_panels()
 			KEY_SPACE: _tap($Controls/Pause)
 			KEY_S: _scale_world(1)
-			KEY_A: table.rotate_y(-PI / 8)
-			KEY_D: table.rotate_y(PI / 8)
+			KEY_A, KEY_D:
+				if not $Latitude.visible and not $Mixer.visible:
+					table.rotate_y((-PI if event.keycode == KEY_A else PI) / 8)
+	elif event is InputEventMouseMotion and _dial_drag:
+		_desktop_latitude(event.position)
 	elif event is InputEventMouseMotion and _slider >= 0:
 		_desktop_mixer(event.position)
 	elif event is InputEventMouseMotion and _dragging:
+		_hidden_press = false
 		_drag(table, Vector3(event.relative.x, -event.relative.y, 0) * 0.001)
 	elif event is InputEventMouseButton:
 		if event.pressed and event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
-			_scale_world(-1 if event.button_index == MOUSE_BUTTON_WHEEL_UP else 1)
+			if $Latitude.visible:
+				dial.step(1 if event.button_index == MOUSE_BUTTON_WHEEL_UP else -1)
+			elif $Header.visible:
+				_scale_world(-1 if event.button_index == MOUSE_BUTTON_WHEEL_UP else 1)
 		if event.button_index == MOUSE_BUTTON_LEFT:
 			_slider = -1
+			_dial_drag = false
+			if not event.pressed and _hidden_press:
+				_set_ui(true)
+			_hidden_press = event.pressed and not $Header.visible
 			_dragging = event.pressed and not _desktop_button(event.position)
 
 
 func _desktop_button(point: Vector2) -> bool:
+	if not $Header.visible:
+		return false
+	if $Latitude.visible and _desktop_latitude(point):
+		return true
 	if $Mixer.visible and _desktop_mixer(point):
 		return true
 	var camera := get_viewport().get_camera_3d()
 	if not camera:
 		return false
-	for button: Node3D in $Controls.get_children():
+	for button: Node3D in $Controls.get_children() + [$Header/Latitude, $Header/Hide]:
 		var ray := camera.project_ray_normal(point)
 		var hit: Variant = Plane(button.global_basis.z, button.global_position).intersects_ray(
 				camera.project_ray_origin(point), ray)
@@ -355,6 +463,29 @@ func _desktop_button(point: Vector2) -> bool:
 				_tap(button)
 				return true
 	return false
+
+
+func _desktop_latitude(point: Vector2) -> bool:
+	var camera := get_viewport().get_camera_3d()
+	if not camera:
+		return false
+	var panel: Node3D = $Latitude
+	var hit: Variant = Plane(panel.global_basis.z, panel.global_position).intersects_ray(
+			camera.project_ray_origin(point), camera.project_ray_normal(point))
+	if hit == null:
+		return false
+	var local := panel.to_local(hit)
+	if _dial_drag or (absf(local.y) < 0.023 and absf(local.x) < Dial.LENGTH * 0.54):
+		_dial_drag = true
+		dial.step(roundi(local.x / Dial.LENGTH * 2 * Dial.LIMIT) - dial.value())
+		return true
+	for key in ["LatLess", "LatMore", "Cancel", "Apply"]:
+		var button: Node3D = panel.get_node(key)
+		if absf(local.y - button.position.y) < 0.026 and absf(local.x - button.position.x) < (
+				0.036 if key.begins_with("Lat") else 0.062):
+			_tap(button)
+			return true
+	return absf(local.x) < 0.285 and absf(local.y) < 0.093
 
 
 func _desktop_mixer(point: Vector2) -> bool:

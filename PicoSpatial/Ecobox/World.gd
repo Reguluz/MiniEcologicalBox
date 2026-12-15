@@ -16,13 +16,14 @@ var _land: Terrain
 var _ground: Array
 
 
-func prepare(world_seed: int, meters: int, age: int, native: bool) -> Dictionary:
+func prepare(world_seed: int, meters: int, age: int, native: bool, latitude_override := 999) -> Dictionary:
 	meters = Terrain.valid_span(meters)
-	if world_seed != _seed or meters != _span:
+	var latitude: int = Terrain.Climate.roll(world_seed).latitude if latitude_override == 999 else latitude_override
+	if world_seed != _seed or meters != _span or _land.latitude != latitude:
 		if world_seed != _seed and not _atlas.generate(world_seed):
 			return {}
 		_land = Terrain.new()
-		_ground = _land.generate(world_seed, meters, _atlas)
+		_ground = _land.generate(world_seed, meters, _atlas, latitude)
 		_seed = world_seed
 		_span = meters
 	var species := {}
@@ -33,7 +34,8 @@ func prepare(world_seed: int, meters: int, age: int, native: bool) -> Dictionary
 			summit = maxf(summit, point.y)
 	var result := {
 		"acoustics": Soundscape.scan(_land, species, world_seed),
-		"surf": _land.surf_zones(),
+		"surf": _land.surf_zones(), "swells": _land.swells,
+		"wave_axis": _land.wave_axis, "dominant_current": _land.dominant_current,
 		"world_seed": world_seed, "meters": meters, "age": age, "landform": _land.landform,
 		"biome": _land.biome, "latitude": _land.latitude, "temperature": _land.temperature,
 		"rainfall": _land.rainfall, "wind": _land.wind, "salinity": _land.salinity, "summit": summit,

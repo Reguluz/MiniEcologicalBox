@@ -11,11 +11,21 @@ func _initialize() -> void:
 	var out_dir := OS.get_cmdline_user_args()[1]
 	var asset := Resource.new()
 	var directory := ProjectSettings.globalize_path("res://").path_join("../Shaders/Compute")
-	for key in ["master", "watershed"]:
-		var path := directory.path_join("sim_" + key + ".glsl")
+	var sources := {"master": "master", "watershed": "watershed",
+			"sandbox_init": "init_terrain", "sandbox_master": "master"}
+	for key: String in sources:
+		var path := directory.path_join("sim_" + sources[key] + ".glsl")
 		var source := FileAccess.get_file_as_string(path).replace("\r", "").trim_prefix("#[compute]\n")
-		if key == "master":
-			# No authored basin on PICO. Crop the atlas around the same odd-metre samples.
+		if key == "sandbox_init":
+			source = _basin_only(source)
+		elif key == "sandbox_master":
+			# Reuse the solver's image slots. The master still averages the
+			# basin's 4 x 4 hydraulic cells for each central two-metre sample.
+			source = source.replace("binding=1) uniform readonly", "binding=2) uniform readonly")
+			source = source.replace("binding=2) uniform writeonly", "binding=1) uniform writeonly")
+			source = source.replace("4096.0", "(0.5 * vec2(imageSize(master)))")
+		elif key == "master":
+			# Random worlds need no basin. Centre on the same odd-metre samples.
 			source = source.get_slice("void main()", 0).replace(
 					"layout(rgba32f, set=0, binding=1) uniform readonly image2D basin;", "")
 			source = source.replace("binding=2", "binding=1")
@@ -39,7 +49,8 @@ void main() {
 				push_error(path + " " + str(log))
 				quit(1)
 				return
-			asset.set_meta(key + suffix, FileAccess.get_file_as_bytes(file + ".spv"))
+			if not key.begins_with("sandbox_"):
+				asset.set_meta(key + suffix, FileAccess.get_file_as_bytes(file + ".spv"))
 	if ResourceSaver.save(asset, OUTPUT, ResourceSaver.FLAG_COMPRESS) != OK:
 		quit(1)
 		return
@@ -50,6 +61,19 @@ void main() {
 		params.store_buffer(offline.parameters(world_seed))
 		params.close()
 	quit()
+
+
+func _basin_only(source: String) -> String:
+	# Only Geo is read back by sim_master. Discard the other simulation
+	# outputs while keeping the authored presets and their arithmetic intact.
+	var lines := PackedStringArray()
+	for line in source.split("\n"):
+		if line.contains("image2D out_") or line.contains("imageStore(out_"):
+			if not line.contains("out_geo"):
+				continue
+			line = line.replace("binding = 1", "binding = 2")
+		lines.append(line.replace("binding=6", "binding=1"))
+	return "\n".join(lines)
 
 
 func _wide_storage(source: String) -> String:
@@ -63,5 +87,8 @@ void store_height(ivec2 p, vec4 value) {
 	imageStore(master, p, vec4(rounded));
 }
 """
-	return source.replace("layout(r16f,", "layout(r32f,").replace(
+	source = source.replace("layout(r16f,", "layout(r32f,")
+	if not source.contains("imageStore(master,"):
+		return source
+	return source.replace(
 			"imageStore(master,", "store_height(").replace("void main()", store + "void main()")

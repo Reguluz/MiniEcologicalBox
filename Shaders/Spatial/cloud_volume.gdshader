@@ -7,15 +7,20 @@ uniform sampler3D density_map : filter_linear, repeat_disable;
 uniform vec3 source_dir;
 uniform vec4 weather; // overcast, snow, sheet, opacity
 uniform vec3 charge;
+uniform vec4 billow; // height shear XZ, crown tilt XZ
 varying vec3 entry;
 varying vec3 eye;
 varying vec3 sun_step;
+
+vec3 bank_space(vec3 p) {
+    return p + vec3(billow.x*p.y, dot(billow.zw,p.xz), billow.y*p.y);
+}
 
 void vertex() {
     entry = VERTEX;
     mat4 local = inverse(MODEL_MATRIX);
     eye = (local*vec4(CAMERA_POSITION_WORLD,1.0)).xyz;
-    sun_step = normalize(mat3(local)*source_dir);
+    sun_step = bank_space(normalize(mat3(local)*source_dir));
 }
 
 float density(vec3 uv) {
@@ -33,6 +38,10 @@ void fragment() {
     int steps = int(clamp(ceil(path*28.0), 8.0, 32.0));
     float ds = path / float(steps);
     vec3 p = entry+0.5+ray*ds*0.5;
+    // Affine drift through the shared volume, including the light probes.
+    // Compute the transformed step once, outside the integration loop.
+    vec3 sample_pos = bank_space(p-0.5)+0.5;
+    vec3 sample_step = bank_space(ray)*ds;
     float overcast = weather.x;
     float night = tod_mist.a;
     vec3 view_ray = mat3(INV_VIEW_MATRIX)*(-VIEW);
@@ -46,10 +55,10 @@ void fragment() {
     float trans = 1.0;
     vec3 sum = vec3(0.0);
     for (int i=0;i<steps;i++) {
-        float rho = density(p);
+        float rho = density(sample_pos);
         if (rho>0.001) {
-            float tau = 0.82*density(p+sun_step*0.061)+1.16*density(p+sun_step*0.147)
-                      + 1.48*density(p+sun_step*0.277);
+            float tau = 0.82*density(sample_pos+sun_step*0.061)+1.16*density(sample_pos+sun_step*0.147)
+                      + 1.48*density(sample_pos+sun_step*0.277);
             float beam = exp(-tau*(0.91+overcast*0.64));
             float scatter = (0.53+0.86*p.y)*(1.0-0.48*overcast);
             vec3 lit = base*(0.52+p.y*0.91) + silver*(scatter+0.22*hg)*beam*1.65;
@@ -63,7 +72,9 @@ void fragment() {
             if (trans<0.01) break;
         }
         p += ds*ray;
+        sample_pos += sample_step;
     }
+    if (trans >= 1.0) discard;
     ALBEDO = sum / max(0.0001,1.0-trans);
     ALPHA = clamp((1.0-trans)*weather.w,0.0,1.0);
 }

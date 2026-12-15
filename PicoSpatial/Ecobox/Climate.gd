@@ -10,6 +10,14 @@ static func _single(value: float) -> float:
 
 
 static func roll(world_seed: int) -> Dictionary:
+	if world_seed == 0:
+		# Scenario06_CreativeTerrarium is the closed starter basin. Keep its
+		# boundary salinity distinct from the initial lake water in preset 4.
+		return {
+			"latitude": 38, "current_angle": PI, "current_strength": 0.0,
+			"wind_angle": Vector2(0.85, 0.52).angle(), "wind": 0.95,
+			"rainfall": 0.55, "salinity": 1.0, "open_sea": false,
+		}
 	var state := PackedInt32Array()
 	state.resize(56)
 	var prev := 161803398 - absi(world_seed)
@@ -37,4 +45,5 @@ static func roll(world_seed: int) -> Dictionary:
 		"wind": lerpf(0.15, 2.4, draws[5]),
 		"rainfall": precipitation * 1000.0,
 		"salinity": lerpf(0.24, 1.0, draws[7]),
+		"open_sea": true,
 	}

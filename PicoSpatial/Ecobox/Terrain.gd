@@ -11,6 +11,7 @@ const STRIDE := CELLS + 1
 const WIDTH := 0.64
 const SEA := 0.060
 const MAX_SURF := 12
+const MAX_SWELLS := 5
 const PITCH := WIDTH / CELLS
 const FORMS := ["valley", "fault", "uplifts", "shoals", "caldera", "cape", "plateau", "blocks"]
 const SUN := Vector3(-0.51, 0.77, 0.38)
@@ -20,6 +21,8 @@ var temperature: float
 var rainfall: float
 var wind: float
 var salinity: float
+var dominant_current := Vector2.ZERO
+var wave_axis := Vector2.RIGHT
 var biome: String
 var landform: String
 
@@ -41,6 +44,7 @@ var _paint := PackedColorArray()
 var _coast: Dictionary[int, int] = {}
 var _ocean := PackedByteArray()
 var _surf: Array[Transform3D] = []
+var swells := PackedVector3Array()
 
 
 static func valid_span(meters: int) -> int:
@@ -49,13 +53,13 @@ static func valid_span(meters: int) -> int:
 	return meters if meters in SPANS else SPANS[0]
 
 
-func generate(seed_value: int, meters: int, field: MasterHeight) -> Array:
+func generate(seed_value: int, meters: int, field: MasterHeight, latitude_override: int = 999) -> Array:
 	_size = valid_span(meters)
 	# Same 64-unit tray, 6-unit base and 0.25 vertical scale as the PC scene.
 	_extent = 256.0 / _size
 	_relief = 0.0025 * pow(_extent, 0.13)
-	_climate(seed_value)
-	_water = Water.new(_size, STRIDE, salinity, wind)
+	var climate := Climate.roll(seed_value)
+	_climate(seed_value, climate, latitude_override)
 	_height.resize(STRIDE * STRIDE)
 	_top.resize(_height.size())
 	_samples.resize(_height.size())
@@ -70,9 +74,16 @@ func generate(seed_value: int, meters: int, field: MasterHeight) -> Array:
 			_height[i] = h
 			_top[i] = Vector3(uv.x * WIDTH, SEA + maxf(0, h) * _height_scale(uv), uv.y * WIDTH)
 	var mesh := []
-	_trace_sea()
+	_trace_sea(climate)
+	swells.clear()
+	if climate.open_sea:
+		_find_swells(seed_value)
+	_water = Water.new(_size, STRIDE, salinity if climate.open_sea else 0.06, wind, wave_axis)
 	_surface(mesh)
-	_find_surf()
+	if climate.open_sea:
+		_find_surf()
+	else:
+		_surf.clear()
 	_walls(mesh)
 	# The returned surfaces own the vertex buffers. Drop only scratch data.
 	_height.clear()
@@ -82,11 +93,28 @@ func generate(seed_value: int, meters: int, field: MasterHeight) -> Array:
 
 # Trace only submerged neighbours from the open edges. Inland hollows and
 # disconnected pools retain their optical depth without coastal breakers.
-func _trace_sea() -> void:
+func _trace_sea(climate: Dictionary) -> void:
 	_ocean.resize(STRIDE * STRIDE)
 	_ocean.fill(0)
+	dominant_current = Vector2.ZERO
+	wave_axis = Vector2.from_angle(climate.wind_angle) if is_finite(climate.wind_angle) else Vector2.RIGHT
+	if not climate.open_sea:
+		return
+	# sim_current has only boundary inlets in this brush-free runtime.
+	# Every inlet has reach 1 and the source tangent, while every interior
+	# path loses strength. Find the global maximum during the edge scan.
+	# The sign of current_strength encodes temperature, never direction.
+	var direction := Vector2.from_angle(climate.current_angle)
+	var active := absf(climate.current_strength) > 0.001 and direction.is_finite()
 	var queue := PackedInt32Array()
 	for k in STRIDE:
+		if active and ((direction.x > 0.05 and _height[k * STRIDE] <= -0.08)
+				or (direction.x < -0.05 and _height[k * STRIDE + CELLS] <= -0.08)
+				or (direction.y > 0.05 and _height[k] <= -0.08)
+				or (direction.y < -0.05 and _height[CELLS * STRIDE + k] <= -0.08)):
+			dominant_current = direction
+			wave_axis = direction
+			active = false
 		for i: int in [k, CELLS * STRIDE + k, k * STRIDE, k * STRIDE + CELLS]:
 			if not _ocean[i] and _height[i] < -0.06:
 				_ocean[i] = 1
@@ -115,6 +143,40 @@ func open_sea(uv: Vector2) -> bool:
 # to an unobstructed strip. Local X follows the coast, +Z travels shoreward.
 func surf_zones() -> Array[Transform3D]:
 	return _surf
+
+
+func _find_swells(seed_value: int) -> void:
+	# A crest travels at most 29 mm from its centre, with a 20 x 9 mm
+	# half-footprint. Certify the swept area once, never in the frame loop.
+	const PAD := 14
+	var rng := RandomNumberGenerator.new()
+	rng.seed = seed_value ^ 0x71a3
+	for attempt in 64:
+		var x := rng.randi_range(PAD, CELLS - PAD)
+		var z := rng.randi_range(PAD, CELLS - PAD)
+		var i := z * STRIDE + x
+		if not _ocean[i] or _height[i] > -1.5:
+			continue
+		var point := _top[i]
+		var clear := true
+		for other: Vector3 in swells:
+			if other.distance_squared_to(point) < 0.0121:
+				clear = false
+				break
+		if not clear:
+			continue
+		for row in range(z - PAD, z + PAD + 1):
+			var first := row * STRIDE + x - PAD
+			for j in range(first, first + PAD * 2 + 1):
+				if _height[j] > -1.16:
+					clear = false
+					break
+			if not clear:
+				break
+		if clear:
+			swells.append(point)
+			if swells.size() == MAX_SWELLS:
+				return
 
 
 func _find_surf() -> void:
@@ -221,14 +283,13 @@ func local_temperature(surface_y: float, uv: Vector2) -> float:
 	return temperature - 0.65 * (surface_y - SEA) / _height_scale(uv - Vector2(0.5, 0.5))
 
 
-func _climate(seed_value: int) -> void:
-	var climate := Climate.roll(seed_value)
-	latitude = climate.latitude
+func _climate(seed_value: int, climate: Dictionary, latitude_override: int) -> void:
+	latitude = climate.latitude if latitude_override == 999 else clampi(latitude_override, -80, 80)
 	temperature = 29.0 - 52.0 * (1.0 - cos(deg_to_rad(latitude)))
 	wind = climate.wind
 	rainfall = climate.rainfall
 	salinity = climate.salinity
-	landform = FORMS[posmod(seed_value, FORMS.size())]
+	landform = "basin" if seed_value == 0 else FORMS[posmod(seed_value, FORMS.size())]
 	_noise.seed = seed_value & 0x7fffffff
 	_noise.frequency = 1.0
 	_noise.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH

@@ -9,9 +9,9 @@ const SCREE := Vector3(0.32, 0.285, 0.25)
 const ROCK := Vector3(0.32, 0.383, 0.408)
 const SKY := Vector3(0.45, 0.70, 0.91)
 const WHITE := Vector3(0.90, 0.99, 1.0)
-const WAVE_A := Vector2(0.64, 0.91)
-const WAVE_B := Vector2(-1.37, 0.57)
-const WAVE_C := Vector2(1.85, -2.04)
+const WAVE_A := Vector2(1.113, 0.0)
+const WAVE_B := Vector2(1.125, 0.972)
+const WAVE_C := Vector2(1.64, -2.214)
 
 # Read immediately after surface() to use the same waves for normals and light.
 var normal := Vector3.UP
@@ -20,6 +20,7 @@ var _stride: int
 var _pitch: float
 var _salinity: float
 var _wave_scale: float
+var _frame: Transform2D
 var _air: float
 var _slope_a: Vector2
 var _slope_b: Vector2
@@ -29,7 +30,7 @@ var _shoal_gain: float
 var _caustic_gain: float
 
 
-func _init(meters: float, stride: int, salinity: float, wind: float) -> void:
+func _init(meters: float, stride: int, salinity: float, wind: float, axis := Vector2.RIGHT) -> void:
 	_size = meters
 	_stride = stride
 	_pitch = meters / (stride - 1)
@@ -38,10 +39,12 @@ func _init(meters: float, stride: int, salinity: float, wind: float) -> void:
 	_wave_scale = 64.0 / meters * scale
 	_air = smoothstep(0.0, 2.5, wind)
 	var gain := (0.78 + 0.32 * _air) * scale
-	# The vertex spacing replaces fwidth. Filter each band independently.
-	_slope_a = _slope_wave(WAVE_A, 0.074 * gain)
-	_slope_b = _slope_wave(WAVE_B, 0.041 * gain)
-	_slope_c = _slope_wave(WAVE_C, 0.018 * gain)
+	# Local +X follows the strongest current, or the wind in sheltered
+	# basins. Rotate the three gradients into tray space once before baking.
+	_frame = Transform2D(axis, Vector2(-axis.y, axis.x), Vector2.ZERO)
+	_slope_a = _slope_wave(_frame.basis_xform(WAVE_A), 0.074 * gain)
+	_slope_b = _slope_wave(_frame.basis_xform(WAVE_B), 0.041 * gain)
+	_slope_c = _slope_wave(_frame.basis_xform(WAVE_C), 0.018 * gain)
 	_wash_gain = 1.0 - smoothstep(0.28, 0.89, _pitch * 0.176 * sqrt(2.0))
 	_shoal_gain = 1.0 - smoothstep(0.28, 0.89, _pitch * Vector2(0.049, 0.088).length())
 	_caustic_gain = 0.36 * (1.0 - smoothstep(0.55, 1.95, _pitch))
@@ -88,7 +91,7 @@ func surface(h: PackedFloat32Array, i: int, p: Vector2, gradient: Vector2,
 
 	# Keep the water plane flush with the cut faces and moving foam.
 	# Bake the three cross-swells as normals, including the sharper lip.
-	var q := p * _wave_scale
+	var q := _frame.basis_xform_inv(p) * _wave_scale
 	var a := q.dot(WAVE_A)
 	var b := q.dot(WAVE_B)
 	var c := q.dot(WAVE_C)

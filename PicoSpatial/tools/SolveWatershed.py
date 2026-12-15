@@ -2,6 +2,7 @@
 
 Requires Python 3.9+ and vulkan==1.3.275.1. Input DIR contains SPIR-V modules
 and a 144-byte std140 SEED.params file per seed. Output SEED.bin is R16F.
+--sandbox bakes the PC's authored basin and its outer hills into a separate R16F atlas.
 """
 import argparse
 import struct
@@ -13,6 +14,7 @@ import vulkan as vk
 ATLAS = 736
 SIZE = 704
 STEPS = 48
+GRID = 512  # DefaultDioramaConfig.tres, 256 m basin at 0.5 m per hydraulic cell
 PARAMS = 144
 COMPUTE = vk.VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT
 SHADER = vk.VK_SHADER_STAGE_COMPUTE_BIT
@@ -21,7 +23,7 @@ SUBRESOURCE = vk.VkImageSubresourceRange(
     aspectMask=vk.VK_IMAGE_ASPECT_COLOR_BIT, levelCount=1, layerCount=1)
 
 
-def solve(directory, seeds, wide, stack):
+def solve(directory, seeds, wide, stack, sandbox=None):
     app = vk.VkApplicationInfo(pApplicationName="PICO watershed", apiVersion=vk.VK_MAKE_VERSION(1, 1, 0))
     instance = vk.vkCreateInstance(vk.VkInstanceCreateInfo(pApplicationInfo=app), None)
     stack.callback(vk.vkDestroyInstance, instance, None)
@@ -112,54 +114,80 @@ def solve(directory, seeds, wide, stack):
         stack.callback(vk.vkDestroyPipeline, device, obj, None)
         return obj
 
-    geology = pipeline("master")
-    erosion = pipeline("watershed")
     commands = own("CommandPool", vk.VkCommandPoolCreateInfo(queueFamilyIndex=family))
-    cmd = vk.vkAllocateCommandBuffers(device, vk.VkCommandBufferAllocateInfo(
-        commandPool=commands, level=vk.VK_COMMAND_BUFFER_LEVEL_PRIMARY, commandBufferCount=1))[0]
-    vk.vkBeginCommandBuffer(cmd, vk.VkCommandBufferBeginInfo())
     read_write = vk.VK_ACCESS_SHADER_READ_BIT | vk.VK_ACCESS_SHADER_WRITE_BIT
     transitions = [vk.VkImageMemoryBarrier(image=obj, oldLayout=vk.VK_IMAGE_LAYOUT_UNDEFINED,
                    newLayout=GENERAL, dstAccessMask=read_write, subresourceRange=SUBRESOURCE,
                    srcQueueFamilyIndex=vk.VK_QUEUE_FAMILY_IGNORED, dstQueueFamilyIndex=vk.VK_QUEUE_FAMILY_IGNORED)
                    for obj, _ in images]
-    vk.vkCmdPipelineBarrier(cmd, vk.VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, COMPUTE, 0,
-                            0, None, 0, None, len(transitions), transitions)
+    point = vk.VK_PIPELINE_BIND_POINT_COMPUTE
 
-    def barrier(src, dst, src_access, dst_access):
+    def begin():
+        cmd = vk.vkAllocateCommandBuffers(device, vk.VkCommandBufferAllocateInfo(
+            commandPool=commands, level=vk.VK_COMMAND_BUFFER_LEVEL_PRIMARY, commandBufferCount=1))[0]
+        vk.vkBeginCommandBuffer(cmd, vk.VkCommandBufferBeginInfo())
+        vk.vkCmdPipelineBarrier(cmd, vk.VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, COMPUTE, 0,
+                                0, None, 0, None, len(transitions), transitions)
+        vk.vkCmdBindDescriptorSets(cmd, point, layout, 0, 1, [descriptor], 0, None)
+        return cmd
+
+    def barrier(cmd, src, dst, src_access, dst_access):
         dependency = vk.VkMemoryBarrier(srcAccessMask=src_access, dstAccessMask=dst_access)
         vk.vkCmdPipelineBarrier(cmd, src, dst, 0, 1, [dependency], 0, None, 0, None)
 
-    point = vk.VK_PIPELINE_BIND_POINT_COMPUTE
-    vk.vkCmdBindDescriptorSets(cmd, point, layout, 0, 1, [descriptor], 0, None)
-    vk.vkCmdBindPipeline(cmd, point, geology)
-    vk.vkCmdDispatch(cmd, ATLAS // 16, ATLAS // 8, 1)
-    vk.vkCmdBindPipeline(cmd, point, erosion)
-    for phase in [0] + [1, 2] * STEPS + [3]:
-        barrier(COMPUTE, COMPUTE, vk.VK_ACCESS_SHADER_WRITE_BIT, read_write)
-        vk.vkCmdPushConstants(cmd, layout, SHADER, 0, 4, vk.ffi.new("uint32_t *", phase))
-        vk.vkCmdDispatch(cmd, SIZE // 16, SIZE // 8, 1)
-    barrier(COMPUTE, vk.VK_PIPELINE_STAGE_TRANSFER_BIT, vk.VK_ACCESS_SHADER_WRITE_BIT, vk.VK_ACCESS_TRANSFER_READ_BIT)
-    region = vk.VkBufferImageCopy(imageSubresource=vk.VkImageSubresourceLayers(
-        aspectMask=vk.VK_IMAGE_ASPECT_COLOR_BIT, layerCount=1),
-        imageExtent=vk.VkExtent3D(width=ATLAS, height=ATLAS, depth=1))
-    vk.vkCmdCopyImageToBuffer(cmd, master[0], GENERAL, output, 1, [region])
-    barrier(vk.VK_PIPELINE_STAGE_TRANSFER_BIT, vk.VK_PIPELINE_STAGE_HOST_BIT,
-            vk.VK_ACCESS_TRANSFER_WRITE_BIT, vk.VK_ACCESS_HOST_READ_BIT)
-    vk.vkEndCommandBuffer(cmd)
-    submit = vk.VkSubmitInfo(pCommandBuffers=[cmd])
-    for seed in seeds:
-        raw = (directory / f"{seed}.params").read_bytes()
-        if len(raw) != PARAMS or struct.unpack_from("<ii", raw, 128) != (7, seed):
-            raise ValueError(f"Invalid parameters for seed {seed}")
+    def finish(cmd):
+        barrier(cmd, COMPUTE, vk.VK_PIPELINE_STAGE_TRANSFER_BIT,
+                vk.VK_ACCESS_SHADER_WRITE_BIT, vk.VK_ACCESS_TRANSFER_READ_BIT)
+        region = vk.VkBufferImageCopy(imageSubresource=vk.VkImageSubresourceLayers(
+            aspectMask=vk.VK_IMAGE_ASPECT_COLOR_BIT, layerCount=1),
+            imageExtent=vk.VkExtent3D(width=ATLAS, height=ATLAS, depth=1))
+        vk.vkCmdCopyImageToBuffer(cmd, master[0], GENERAL, output, 1, [region])
+        barrier(cmd, vk.VK_PIPELINE_STAGE_TRANSFER_BIT, vk.VK_PIPELINE_STAGE_HOST_BIT,
+                vk.VK_ACCESS_TRANSFER_WRITE_BIT, vk.VK_ACCESS_HOST_READ_BIT)
+        vk.vkEndCommandBuffer(cmd)
+        return vk.VkSubmitInfo(pCommandBuffers=[cmd])
+
+    def bake(submit, raw, destination):
         upload[:] = raw
         vk.vkQueueSubmit(queue, 1, [submit], None)
         vk.vkQueueWaitIdle(queue)
         heights = download[:]
         if wide:
             heights = struct.pack(f"<{ATLAS * ATLAS}e", *struct.unpack(f"<{ATLAS * ATLAS}f", heights))
-        (directory / f"{seed}.bin").write_bytes(heights)
-        print(seed, struct.unpack_from("<e", heights, (ATLAS + 1) * ATLAS)[0], flush=True)
+        destination.write_bytes(heights)
+        print(destination.stem, struct.unpack_from("<e", heights, (ATLAS + 1) * ATLAS)[0], flush=True)
+
+    if sandbox is not None:
+        # Preset 4 runs Init -> Master, without the random-world erosion pass.
+        # The existing RGBA32F scratch image is large enough for the 512² basin.
+        if GRID > SIZE:
+            raise ValueError("Authored basin no longer fits in the scratch image")
+        cmd = begin()
+        vk.vkCmdBindPipeline(cmd, point, pipeline("sandbox_init"))
+        vk.vkCmdDispatch(cmd, GRID // 16, GRID // 8, 1)
+        barrier(cmd, COMPUTE, COMPUTE, vk.VK_ACCESS_SHADER_WRITE_BIT, read_write)
+        vk.vkCmdBindPipeline(cmd, point, pipeline("sandbox_master"))
+        vk.vkCmdDispatch(cmd, ATLAS // 16, ATLAS // 8, 1)
+        raw = bytearray(PARAMS)
+        struct.pack_into("<iiii", raw, 0, GRID, 64, 1, 0)
+        struct.pack_into("<ff", raw, 24, 256.0, 0.0)
+        struct.pack_into("<ii", raw, 128, 4, 0)
+        bake(finish(cmd), raw, sandbox)
+
+    cmd = begin()
+    vk.vkCmdBindPipeline(cmd, point, pipeline("master"))
+    vk.vkCmdDispatch(cmd, ATLAS // 16, ATLAS // 8, 1)
+    vk.vkCmdBindPipeline(cmd, point, pipeline("watershed"))
+    for phase in [0] + [1, 2] * STEPS + [3]:
+        barrier(cmd, COMPUTE, COMPUTE, vk.VK_ACCESS_SHADER_WRITE_BIT, read_write)
+        vk.vkCmdPushConstants(cmd, layout, SHADER, 0, 4, vk.ffi.new("uint32_t *", phase))
+        vk.vkCmdDispatch(cmd, SIZE // 16, SIZE // 8, 1)
+    submit = finish(cmd)
+    for seed in seeds:
+        raw = (directory / f"{seed}.params").read_bytes()
+        if len(raw) != PARAMS or struct.unpack_from("<ii", raw, 128) != (7, seed):
+            raise ValueError(f"Invalid parameters for seed {seed}")
+        bake(submit, raw, directory / f"{seed}.bin")
 
 
 if __name__ == "__main__":
@@ -167,9 +195,10 @@ if __name__ == "__main__":
     parser.add_argument("directory", type=Path)
     parser.add_argument("seeds", nargs="*", type=int)
     parser.add_argument("--wide", action="store_true")
+    parser.add_argument("--sandbox", type=Path)
     args = parser.parse_args()
     targets = args.seeds or sorted(int(p.stem) for p in args.directory.glob("*.params"))
     if not targets:
         parser.error("No .params files")
     with ExitStack() as resources:
-        solve(args.directory, targets, args.wide, resources)
+        solve(args.directory, targets, args.wide, resources, args.sandbox)

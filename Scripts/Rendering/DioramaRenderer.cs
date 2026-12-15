@@ -24,6 +24,14 @@ public partial class DioramaRenderer : Node3D
     private static readonly string[] OverlayNames = ["纯净视图", "湿度与盐度", "气温分布", "坡度与高程"];
     public int CurrentOverlayMode { get; private set; }
     public string CurrentOverlayName => OverlayNames[CurrentOverlayMode];
+    private bool _overlayVisible = true;
+
+    internal void SetOverlayVisible(bool visible)
+    {
+        _overlayVisible = visible;
+        _terrain?.SetShaderParameter("overlay_mode", visible ? CurrentOverlayMode : 0);
+    }
+
     public ModRegistry<ContainerStyleDefinition> ContainerStyles { get; } = new();
 
     private MeshInstance3D? _tray;
@@ -275,7 +283,7 @@ public partial class DioramaRenderer : Node3D
         _terrain.SetShaderParameter("sea_level", Config.SeaLevel);
         if (Pipeline.PlantCover is { } cover) _terrain.SetShaderParameter("plant_cover", cover);
         _terrain.SetShaderParameter("substrates", TerrainDetail.Create());
-        _terrain.SetShaderParameter("overlay_mode", CurrentOverlayMode);
+        SetOverlayVisible(_overlayVisible);
         // The ground wash is hidden by mature tree crowns. Trace its boundary
         // again above the canopy and water only while a row is hovered.
         _contour = new ShaderMaterial
@@ -359,6 +367,20 @@ public partial class DioramaRenderer : Node3D
     }
 
     private double _reefSeconds;
+    private Vector2 _waveAxis;
+    private bool _showCurrent;
+
+    private static Vector2 WaveAxis(Vector2 previous, Vector2 current, Vector2 wind, float dt)
+    {
+        static bool Valid(Vector2 v) => v.LengthSquared() is > 1e-6f and < float.PositiveInfinity;
+        Vector2 target = Valid(current) ? current.Normalized() :
+            Valid(wind) ? wind.Normalized() : Vector2.Right;
+        if (!Valid(previous)) return target;
+        // Turn through 180 degrees without interpolating through a zero vector.
+        float angle = previous.AngleTo(target);
+        float step = Mathf.Min(1.4f * dt, Mathf.Abs(angle) * (1 - Mathf.Exp(-5 * dt)));
+        return Mathf.Abs(angle) < 0.0001f ? target : previous.Rotated(Mathf.Sign(angle) * step).Normalized();
+    }
 
     // Collapse times and strengths in render_foley.py, bracketed by the
     // last and first breakers of the neighbouring 26-second loops.
@@ -387,6 +409,17 @@ public partial class DioramaRenderer : Node3D
         SelectGeometry();
         if (_water != null && Pipeline?.Parameters is { } climate && GetParent() is GameBootstrap game)
         {
+            bool showCurrent = _overlayVisible && (game.Scenario?.IsCreative == false ||
+                game.ToolController?.ActiveTool?.KernelOpId == "current");
+            if (_showCurrent != showCurrent)
+            {
+                _showCurrent = showCurrent;
+                _water.SetShaderParameter("show_current", showCurrent);
+            }
+            Vector2 current = Mathf.Abs(Pipeline.CurrentStrength) > 0.001f
+                ? Pipeline.LatestSnapshot?.DominantCurrent ?? Vector2.Zero : Vector2.Zero;
+            _waveAxis = WaveAxis(_waveAxis, current, climate.WindDirection, (float)delta);
+            _water.SetShaderParameter("wave_axis", _waveAxis);
             var wave = BreakerPhase(game.SurfTime);
             _water.SetShaderParameter("surf", new Vector4(wave.X, wave.Y,
                 Mathf.SmoothStep(0, 2.5f, climate.WindSpeed), climate.BoundaryPolicyId == "core:open_sea" ? 1 : 0));
@@ -406,7 +439,7 @@ public partial class DioramaRenderer : Node3D
 
     public override void _UnhandledInput(InputEvent @event)
     {
-        if (@event is not InputEventKey { Pressed: true, Echo: false, Keycode: Key.Tab or Key.F3 })
+        if (!_overlayVisible || @event is not InputEventKey { Pressed: true, Echo: false, Keycode: Key.Tab or Key.F3 })
             return;
 
         CurrentOverlayMode = (CurrentOverlayMode + 1) % OverlayNames.Length;

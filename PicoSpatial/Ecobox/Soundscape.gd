@@ -23,6 +23,7 @@ class Voice:
 	var delay: float
 	var level: float
 	var target: float
+	var near_gain_db: float
 	var pitch := 1.0
 	var point: Vector3
 	var bird: Node3D
@@ -281,12 +282,16 @@ func _ready() -> void:
 		player.bus = bus
 		player.stream = wave
 		player.unit_size = scale_m
-		player.max_db = 0.0
+		player.max_db = -90.0
 		player.volume_db = -90.0
 		player.panning_strength = 1.65
 		if id == "shore" or id == "current":
 			player.unit_size *= (34.0 if id == "shore" else 28.0) / 39.0
 			player.panning_strength = 1.1 if id == "shore" else 0.8
+		# The reference listening distance maps to 39 desktop units.
+		# Keep the same 18-unit near limit for every source, including
+		# marine beds whose reference levels use smaller unit sizes.
+		voice.near_gain_db = linear_to_db(player.unit_size / (scale_m * 18.0 / 39.0))
 		player.attenuation_filter_db = -18.0
 		add_child(player)
 
@@ -445,6 +450,7 @@ func set_world(world: Dictionary) -> void:
 		if voice.target == 0.0 and (player.bus == &"Water" or id == "otter"):
 			# A newly published dry box must be dry on the very first frame.
 			player.stop()
+			player.max_db = -90.0
 			player.volume_db = -90.0
 			voice.level = 0.0
 
@@ -456,6 +462,12 @@ func _place(id: String, point: Variant, amount: float, pitch := 1.0) -> void:
 	voice.point = point
 	voice.target = minf(1.0, amount) * voice.gain
 	voice.pitch = pitch
+
+
+static func _set_spatial_level(voice: Voice) -> void:
+	var db := linear_to_db(maxf(0.00003, voice.level))
+	voice.player.max_db = minf(0.0, db + voice.near_gain_db)
+	voice.player.volume_db = db
 
 
 func _process(dt: float) -> void:
@@ -482,6 +494,7 @@ func _process(dt: float) -> void:
 				voice.level = target
 				voice.delay = voice.interval * _rng.randf_range(0.75, 1.6) / maxf(0.5, target / voice.gain)
 				player.pitch_scale = _rng.randf_range(0.928, 1.072)
+				_set_spatial_level(voice)
 				player.play()
 			player.position = to_local(voice.bird.global_position) if voice.bird else voice.point
 		else:
@@ -491,6 +504,8 @@ func _process(dt: float) -> void:
 				if target <= 0.0:
 					continue
 				voice.level = 0.0
+				player.max_db = -90.0
+				player.volume_db = -90.0
 				player.position = voice.point
 				var length := player.stream.get_length()
 				player.play(fmod(surf_time, length) if id == "shore" else _rng.randf() * length)
@@ -502,4 +517,4 @@ func _process(dt: float) -> void:
 		if target == 0.0 and voice.level < 0.0001:
 			player.stop()
 		else:
-			player.volume_db = linear_to_db(maxf(0.00003, voice.level))
+			_set_spatial_level(voice)

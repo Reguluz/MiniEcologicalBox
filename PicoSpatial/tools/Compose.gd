@@ -3,6 +3,7 @@ extends SceneTree
 const Exporter = preload("res://addons/pico_spatial/scene_exporter.gd")
 const Runtime = preload("res://addons/pico_spatial/pico_spatial_runtime.gd")
 const Game = preload("res://Diorama.gd")
+const CloudBanks = preload("res://Ecobox/Sky.gd")
 const World = preload("res://Ecobox/World.gd")
 const GENERATED := "res://Generated/"
 const RUNTIME_SCENE := GENERATED + "Runtime.tscn"
@@ -38,20 +39,25 @@ func _compose() -> bool:
 	var table := _group(tilt, "Turntable")
 	table.rotation.y = Game.FIRST_ROTATION
 	table.set_meta("pico_draggable", true)
+	table.set_meta("pico_selectable", true)
 	_box(table, "Foot", Vector3(0.646, 0.012, 0.646), Color("986d50"), Vector3(0, -0.03, 0))
 	_box(table, "Tray", Vector3(0.672, 0.02, 0.672), Color("bb8961"), Vector3(0, -0.015, 0))
 	_box(table, "Inlay", Vector3(0.674, 0.002, 0.674), Color("cb9e77"), Vector3(0, -0.009, 0))
 	_box(table, "Rim", Vector3(0.658, 0.005, 0.658), Color("d9b18a"), Vector3(0, -0.0025, 0))
 	var landscape := _mesh(table, "Landscape", World.mesh_from(first.surfaces))
 	landscape.set_meta("pico_draggable", false)
+	landscape.set_meta("pico_selectable", false)
 	first.erase("surfaces")
 	stage.set_meta("initial_world", first)
 	_header(first)
 	_controls()
 	_mixer()
-	_sky(table)
+	_latitude(table)
+	_birds(table)
+	CloudBanks.compose(stage)
 	_breakers(table)
-	for moving in [tilt, table] + table.get_node("Birds").get_children() + stage.get_node("Sky").get_children():
+	_swells(table)
+	for moving in [tilt, table] + table.get_node("Birds").get_children():
 		moving.set_meta("pico_animated", true)
 	_desktop_preview()
 	if missing or not _save(GENERATED + "Diorama.scn"):
@@ -102,6 +108,8 @@ func _box(parent: Node, id: String, size: Vector3, color: Color, pos: Vector3) -
 	box.size = size
 	var material := StandardMaterial3D.new()
 	material.albedo_color = color
+	if color.a < 1.0:
+		material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	box.material = material
 	_mesh(parent, id, box, pos)
 
@@ -158,7 +166,7 @@ func _face(parent: Node, id: String, size: Vector2, pos := Vector3.ZERO) -> Mesh
 		var material := StandardMaterial3D.new()
 		material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 		material.albedo_texture = ImageTexture.create_from_image(image)
-		if id in ["Header", "MixPanel", "Less", "More", "Mute", "Unmute"] or is_equal_approx(size.x, 0.15):
+		if id in ["Header", "MixPanel", "Less", "More", "Mute", "Unmute", "Apply", "Cancel", "LatLess", "LatMore"] or is_equal_approx(size.x, 0.15):
 			faces[id] = _card(size, 0, material)
 		else:
 			var quad := QuadMesh.new()
@@ -179,7 +187,7 @@ func _header(first: Dictionary) -> void:
 	header.rotation.x = -0.18
 	_frame(header, Vector2(0.708, 0.108))
 	_face(header, "Header", Vector2(0.7, 0.1))
-	_legend(header, "Landforms", World.FORMS, first.landform, Vector2(1195, 98), Vector2(486, 124))
+	_legend(header, "Landforms", World.FORMS + ["basin"], first.landform, Vector2(1195, 98), Vector2(486, 124))
 	_legend(header, "Biomes", World.BIOMES, first.biome, Vector2(1195, 214), Vector2(486, 98))
 	_legend(header, "Status", ["Phase0", "Phase1", "Phase2", "Busy", "Retry"], "Phase0",
 			Vector2(1777, 98), Vector2(510, 124))
@@ -188,13 +196,24 @@ func _header(first: Dictionary) -> void:
 	var glyphs := range(10).map(func(n): return "N%d" % n)
 	for i in 6:
 		_legend(slots, "Digit%d" % i, glyphs, "N" + digits[i], Vector2(481 + i * 51, 214), Vector2(46, 75))
+	_face(header, "BasinTitle", Vector2(0.18, 0.028), Vector3(-0.166, -0.021, 0.002)).hide()
+	_button(header, "Latitude", Vector3(-0.446, 0, 0.002), Vector2(0.15, 0.068))
+	_button(header, "Hide", Vector3(0.446, 0, 0.002), Vector2(0.15, 0.068))
+
+
+func _button(parent: Node3D, key: String, at: Vector3, size: Vector2) -> void:
+	var button := _group(parent, key, at)
+	button.set_meta("pico_selectable", true)
+	_frame(button, size + Vector2(0.008, 0.008))
+	var label := _face(button, key, size)
+	label.set_meta("pico_selectable", false)
 
 
 func _controls() -> void:
 	var controls := _group(stage, "Controls", Vector3(0, -0.318, 0.482))
 	controls.rotation.x = -0.65
-	for id: String in ["Shuffle", "Reset", "Scale", "Pause", "Volume"]:
-		var x := (controls.get_child_count() - 2.0) * 0.17
+	for id: String in ["Shuffle", "Default", "Reset", "Scale", "Pause", "Volume"]:
+		var x := (controls.get_child_count() - 2.5) * 0.17
 		var button := _group(controls, id, Vector3(x, 0, 0))
 		button.set_meta("pico_selectable", true)
 		_frame(button, Vector2(0.158, 0.066))
@@ -251,6 +270,7 @@ func _breakers(table: Node3D) -> void:
 	# to leave the underlying water visible without sorted transparency.
 	var group := _group(table, "Surf")
 	group.set_meta("pico_draggable", false)
+	group.set_meta("pico_selectable", false)
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_TRIANGLES)
 	var mat := StandardMaterial3D.new()
@@ -282,41 +302,89 @@ func _breakers(table: Node3D) -> void:
 		instance.hide()
 
 
-func _sky(table: Node3D) -> void:
+func _swells(table: Node3D) -> void:
+	# Shallow, smooth specular lobes with feathered edges. The same
+	# translucent mesh travels over open water without a screen texture.
+	var group := _group(table, "Swells")
+	group.set_meta("pico_draggable", false)
+	group.set_meta("pico_selectable", false)
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var mat := StandardMaterial3D.new()
+	mat.vertex_color_use_as_albedo = true
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mat.roughness = 0.24
+	st.set_material(mat)
+	for z in 7:
+		for x in 11:
+			var u := (x - 5) / 5.0
+			var v := (z - 3) / 3.0
+			var weight := (1.0 - u * u) * (1.0 - v * v)
+			var bend := 0.0014 * sin(5.4 * u)
+			st.set_color(Color(0.65, 0.91, 1.0, 0.19 * weight * weight))
+			st.set_normal(Vector3(0.065 * u, 1.0, 0.21 * v).normalized())
+			st.add_vertex(Vector3(0.02 * u, 0.00055 * weight, 0.0075 * v + bend))
+			if x > 0 and z > 0:
+				var a := z * 11 + x - 12
+				for k in [a, a+1, a+11, a+11, a+1, a+12]:
+					st.add_index(k)
+	var model := st.commit()
+	for i in World.Terrain.MAX_SWELLS:
+		var patch := _mesh(group, "Swell%d" % i, model)
+		patch.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		patch.set_meta("pico_animated", true)
+		patch.hide()
+
+
+func _latitude(table: Node3D) -> void:
+	var panel := _group(stage, "Latitude", Vector3(0, -0.09, 0.557))
+	panel.rotation.x = -0.30
+	_frame(panel, Vector2(0.57, 0.186))
+	# The exact value stays centred. Muted geographic ticks glide past it.
+	var reading := _group(panel, "Reading", Vector3(0, 0.053, 0.003))
+	var side := _group(reading, "Side", Vector3(-0.031, 0, 0))
+	for key in ["North", "South", "Equator"]:
+		_face(side, key, Vector2(0.056, 0.032))
+	for i in 2:
+		var slot := _group(reading, "Digit%d" % i, Vector3(0.012 + i * 0.019, 0, 0))
+		for digit in 10:
+			_face(slot, "N%d" % digit, Vector2(0.019, 0.031)).scale = Vector3.ONE * 1.2
+	_face(reading, "Degree", Vector2(0.016, 0.028), Vector3(0.05, 0, 0))
+	var ticks := _group(panel, "Ticks")
+	for i in 17:
+		_face(ticks, "Tick%d" % i, Vector2(0.061, 0.027)).set_meta("pico_animated", true)
+	var track := _group(panel, "Track")
+	track.set_meta("pico_draggable", true)
+	_box(track, "Rail", Vector3(Game.Dial.LENGTH, 0.025, 0.005), Color("c8d9cb"), Vector3.ZERO)
+	var marker := _group(track, "Marker")
+	marker.set_meta("pico_animated", true)
+	_frame(marker, Vector2(0.028, 0.047), Color("336150"))
+	_button(panel, "LatLess", Vector3(-0.23, 0, 0.003), Vector2(0.062, 0.045))
+	_button(panel, "LatMore", Vector3(0.23, 0, 0.003), Vector2(0.062, 0.045))
+	_button(panel, "Cancel", Vector3(-0.201, -0.055, 0.002), Vector2(0.116, 0.042))
+	_button(panel, "Apply", Vector3(0.201, -0.055, 0.002), Vector2(0.116, 0.042))
+	_face(panel, "LatHelp", Vector2(0.24, 0.039), Vector3(0, -0.055, 0.002))
+	panel.hide()
+	# Thin translucent boxes map directly to Spatial SDK materials.
+	var planes := _group(table, "Bands", Vector3(0, 0.119, 0))
+	planes.set_meta("pico_draggable", false)
+	planes.set_meta("pico_selectable", false)
+	_box(planes, "Active", Vector3(0.62, 0.118, 0.001), Color("ffbf5366"), Vector3.ZERO)
+	for i in 6:
+		_box(planes, "Slice%d" % i, Vector3(0.60, 0.106, 0.001), Color("77bec93c"), Vector3.ZERO)
+		planes.get_child(-1).set_meta("pico_animated", true)
+	planes.hide()
+
+
+func _birds(table: Node3D) -> void:
 	var birds := _group(table, "Birds")
 	birds.set_meta("pico_draggable", false)
+	birds.set_meta("pico_selectable", false)
 	var gull := World.Habitat.bird_mesh(false)
 	for i in 4:
 		var bird := _mesh(birds, "Bird%d" % i, World.Habitat.bird_mesh(true) if i == 0 else gull,
 				Vector3(-0.15 + 0.09 * i, 0.286, 0.08))
 		bird.scale = Vector3.ONE * (1.15 if i == 0 else 0.69)
-	var sky := _group(stage, "Sky")
-	var cloud := _cloud_mesh()
-	_mesh(sky, "West", cloud, Vector3(-0.34, 0.14, -0.15))
-	_mesh(sky, "East", cloud, Vector3(0.33, 0.13, -0.08)).scale = Vector3(0.77, 0.72, 0.67)
-
-
-func _cloud_mesh() -> ArrayMesh:
-	var st := SurfaceTool.new()
-	st.begin(Mesh.PRIMITIVE_TRIANGLES)
-	var puff := SphereMesh.new()
-	puff.radius = 1.0
-	puff.height = 2.0
-	puff.radial_segments = 12
-	puff.rings = 6
-	var data := puff.get_mesh_arrays()
-	for center: Vector4 in [Vector4(0, 0.007, 0, 0.045), Vector4(-0.038, 0, 0.005, 0.031),
-			Vector4(0.032, 0, 0.007, 0.034), Vector4(0.058, -0.004, 0, 0.02)]:
-		for i in data[Mesh.ARRAY_INDEX]:
-			var normal: Vector3 = data[Mesh.ARRAY_NORMAL][i]
-			var p := Vector3(center.x, center.y, center.z) + normal * Vector3(1, 0.56, 0.75) * center.w
-			st.set_normal((normal / Vector3(1, 0.56, 0.75)).normalized())
-			st.set_color(Color("accada").lerp(Color("fff9eb"), smoothstep(-0.018, 0.012, p.y)).srgb_to_linear())
-			st.add_vertex(p)
-	var material := StandardMaterial3D.new()
-	material.vertex_color_use_as_albedo = true
-	st.set_material(material)
-	return st.commit()
 
 
 func _desktop_preview() -> void:

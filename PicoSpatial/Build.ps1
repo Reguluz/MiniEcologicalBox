@@ -105,7 +105,7 @@ try {
     & "$PSScriptRoot\tools\DrawLabels.ps1"
     $cli = @('--path', '.')
     Invoke-SpatialGodot 'watershed' $PSScriptRoot ($cli + @('--script', 'res://tools/BakeWatershed.gd', '--', $Glslang, $solver))
-    & $Python tools\SolveWatershed.py $solver
+    & $Python tools\SolveWatershed.py $solver --sandbox "$generated\Sandbox.r16"
     if ($LASTEXITCODE) { throw 'Offline terrain compute failed. Check Vulkan and the Python vulkan module.' }
     Invoke-SpatialGodot 'compose' $PSScriptRoot ($cli + @('--script', 'res://tools/Compose.gd', '--', $solver))
     Invoke-SpatialGodot 'import' $PSScriptRoot ($cli + @('--editor', '--import'))

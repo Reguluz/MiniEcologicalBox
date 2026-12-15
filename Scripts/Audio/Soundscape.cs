@@ -194,7 +194,7 @@ public partial class Soundscape : Node3D
         p.GlobalPosition = point;
         p.Bus = cue.Bus;
         p.Stream = cue.Stream;
-        p.VolumeDb = Mathf.LinearToDb(shot.Level);
+        SetSpatialLevel(p, shot.Level);
         p.PitchScale = pitch * (.928f + .144f * _rng.NextSingle());
         p.Play();
     }
@@ -295,7 +295,7 @@ public partial class Soundscape : Node3D
             {
                 if (bed.Target <= 0) continue;
                 p.GlobalPosition = bed.Point;
-                p.VolumeDb = -90;
+                p.MaxDb = p.VolumeDb = -90;
                 p.Play(bed.Breaker ? (float)(_game.SurfTime % p.Stream.GetLength())
                                : _rng.NextSingle() * (float)p.Stream.GetLength());
             }
@@ -325,7 +325,15 @@ public partial class Soundscape : Node3D
         p.AttenuationFilterCutoffHz = voice.Marine
             ? Mathf.Lerp(voice.Breaker ? 4700 : 2200, voice.Breaker ? 1550 : 850, distance)
             : Mathf.Lerp(7800, 1900, distance);
-        p.VolumeDb = Mathf.LinearToDb(Mathf.Max(.00003f, voice.Level));
+        SetSpatialLevel(p, voice.Level);
+    }
+
+    private static void SetSpatialLevel(AudioStreamPlayer3D player, float level)
+    {
+        // Cap inverse-distance gain at the former closest orbit. Quiet beds
+        // retain their envelope even if the listener passes through a source.
+        player.VolumeDb = Mathf.LinearToDb(Mathf.Max(.00003f, level));
+        player.MaxDb = Mathf.Min(0, player.VolumeDb + Mathf.LinearToDb(player.UnitSize / 18f));
     }
 
     public override void _ExitTree()

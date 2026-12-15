@@ -31,6 +31,7 @@ public partial class GameBootstrap : Node3D
     public ModRegistry<ClimateDefinition> Climates { get; } = new();
     public ModRegistry<ScenarioDefinition> Scenarios { get; } = new();
     public ScenarioDefinition? Scenario { get; private set; }
+    private ScenarioDefinition? _randomTemplate;
     public GoalEvaluator Goals { get; private set; } = null!;
     public LatitudeCompass Compass { get; private set; } = null!;
     public TimeOfDay Lighting { get; private set; } = null!;
@@ -51,6 +52,8 @@ public partial class GameBootstrap : Node3D
     private Camera3D? _lens;
     private CameraAttributesPractical? _focus;
     internal float FocusDistance { get; private set; }
+    internal float FocusWidth { get; set; }
+    private float _focusWidth;
     private double _seconds;
     // Five four-second breakers in shore.wav, independent of simulation speed.
     internal const double SurfPeriod = 4;
@@ -83,16 +86,27 @@ public partial class GameBootstrap : Node3D
             DioramaRayPicker.TryPick(_lens, center, config, snapshot, true, out var hit, out _,
                 pipe.DisplayHeightScale, pipe.DomainMeters))
             target = _lens.ProjectRayOrigin(center).DistanceTo(hit);
-        target = Mathf.Max(1, target);
-        FocusDistance = FocusDistance == 0 ? target :
-            Mathf.Lerp(FocusDistance, target, 1 - Mathf.Exp(-10 * (float)delta));
+        target = Mathf.Max(2 * _lens.Near, target);
+        float macro = 1 - Mathf.SmoothStep(4, 18, target);
+        float smooth = FocusDistance == 0 ? target :
+            Mathf.Lerp(FocusDistance, target, 1 - Mathf.Exp(-(10 + 10 * macro) * (float)delta));
+        // Keep the centre inside the sharp band even during a fast approach to a ridge.
+        float tolerance = Mathf.Max(0.2f, target * 0.1f);
+        FocusDistance = Mathf.Clamp(smooth, target - tolerance, target + tolerance);
         float edit = ToolController?.ActiveTool != null ? 1 : 0;
-        float band = Mathf.Max(2.4f, FocusDistance * Mathf.Lerp(0.115f, 0.32f, edit));
-        _focus.DofBlurNearDistance = Mathf.Max(0.1f, FocusDistance - band);
-        _focus.DofBlurFarDistance = FocusDistance + band;
-        _focus.DofBlurNearTransition = Mathf.Max(3, FocusDistance * 0.29f);
-        _focus.DofBlurFarTransition = Mathf.Max(4, FocusDistance * 0.32f);
-        _focus.DofBlurAmount = Mathf.Lerp(_focus.DofBlurAmount, Mathf.Lerp(0.032f, 0.009f, edit),
+        float band = Mathf.Max(Mathf.Lerp(2.4f, 0.55f, macro), FocusDistance * Mathf.Lerp(0.115f, 0.32f, edit));
+        // Keep fine control at the miniature end. At full width the entire
+        // frustum is sharp, even with the focus point on the nearest wave.
+        _focusWidth = Mathf.Lerp(_focusWidth, FocusWidth, 1 - Mathf.Exp(-14 * (float)delta));
+        float width = _focusWidth;
+        float near = Mathf.Max(_lens.Near, FocusDistance - band);
+        float far = FocusDistance + band;
+        _focus.DofBlurNearDistance = _lens.Near + (near - _lens.Near) * (1 - Mathf.SmoothStep(0, 1, width));
+        _focus.DofBlurFarDistance = far * Mathf.Pow(Mathf.Max(1, _lens.Far / far), width * width);
+        _focus.DofBlurNearTransition = Mathf.Max(Mathf.Lerp(3, 0.85f, macro), FocusDistance * 0.29f);
+        _focus.DofBlurFarTransition = Mathf.Max(Mathf.Lerp(4, 1.2f, macro), FocusDistance * 0.32f);
+        float strength = Mathf.Lerp(0.032f, 0.009f, edit) * (1 - 0.45f * macro);
+        _focus.DofBlurAmount = Mathf.Lerp(_focus.DofBlurAmount, strength * (1 - Mathf.SmoothStep(0.64f, 1, width)),
             1 - Mathf.Exp(-12 * (float)delta));
     }
 
@@ -115,8 +129,12 @@ public partial class GameBootstrap : Node3D
         {
             if (!file.EndsWith(".tres")) continue;
             var scenario = GD.Load<ScenarioDefinition>(folder + file);
-            // Keep the puzzle resources for other branches, outside the PICO mode list.
             if (scenario == null || scenario.HasGoals) continue;
+            if (scenario.Id == ScenarioDefinition.LegacyRandomId)
+            {
+                _randomTemplate = scenario;
+                continue;
+            }
             if (scenario.TargetClimateId.Length > 0 && !Climates.TryGet(scenario.TargetClimateId, out _))
             {
                 GD.PushWarning($"Skipping {file}: unknown climate {scenario.TargetClimateId}");
@@ -127,12 +145,11 @@ public partial class GameBootstrap : Node3D
         }
         Lighting = GetNode<TimeOfDay>("TimeOfDay");
         Lighting.BindLatitude(Pipeline!);
-        Scenario = Scenarios.All.FirstOrDefault(s => s.IsObservation) ?? Scenarios.All.FirstOrDefault();
-        if (Scenario?.IsObservation == true && Pipeline != null)
+        Scenario = Scenarios.All.FirstOrDefault(s => s.Id == ScenarioDefinition.SandboxId);
+        if (Scenario != null && _randomTemplate != null && Pipeline != null)
         {
-            Pipeline.ObservationOnly = true;
-            Pipeline.TerrainSeed = System.Random.Shared.Next(1, 1000000000);
-            Scenario = Roll(Scenario, Pipeline.TerrainSeed);
+            Pipeline.TerrainSeed = System.Random.Shared.Next(100000, 1000000);
+            Scenario = Roll(Scenario, _randomTemplate, Pipeline.TerrainSeed);
         }
         ApplyClimate();
     }
@@ -154,11 +171,14 @@ public partial class GameBootstrap : Node3D
 
     // Keep the registered resource immutable. Climate and GPU topography
     // are regenerated from the same seed, independent of simulation time.
-    private ScenarioDefinition Roll(ScenarioDefinition template, int seed)
+    private static ScenarioDefinition Roll(ScenarioDefinition template, ScenarioDefinition random, int seed)
     {
         var rng = new System.Random(seed);
         float Range(float low, float high) => Mathf.Lerp(low, high, rng.NextSingle());
         var scenario = (ScenarioDefinition)template.Duplicate();
+        scenario.TerrainPresetCode = random.TerrainPresetCode;
+        scenario.DefaultContainerStyleId = random.DefaultContainerStyleId;
+        scenario.DefaultBoundaryPolicyId = random.DefaultBoundaryPolicyId;
         scenario.LatitudeDegrees = rng.Next(-80, 81);
         scenario.CurrentDirection = Vector2.FromAngle(Range(0, Mathf.Tau));
         scenario.CurrentStrength = Range(0.35f, 1) * (rng.Next(2) == 0 ? -1 : 1);
@@ -169,23 +189,33 @@ public partial class GameBootstrap : Node3D
         return scenario;
     }
 
-    public bool SwitchScenario(string id, int seed = 0)
+    public bool SwitchScenario(string id, int seed = 0) => SelectScenario(id, seed, false);
+
+    internal void RestoreSandbox() => SelectScenario(ScenarioDefinition.SandboxId, 0, true);
+
+    internal void RandomizeSandbox() => SwitchScenario(ScenarioDefinition.LegacyRandomId);
+
+    private bool SelectScenario(string id, int seed, bool restoreScale)
     {
-        if (Pipeline == null || !Scenarios.TryGet(id, out var scenario) ||
-            Renderer?.ContainerStyles.GetOrDefault(scenario.DefaultContainerStyleId) == null) return false;
-        ToolController?.SelectTool(null);
-        if (scenario.IsObservation)
+        bool legacy = id == ScenarioDefinition.LegacyRandomId;
+        if (legacy) id = ScenarioDefinition.SandboxId;
+        if (Pipeline == null || !Scenarios.TryGet(id, out var scenario)) return false;
+        if (id == ScenarioDefinition.SandboxId && (legacy || seed > 0))
         {
+            if (_randomTemplate == null) return false;
             if (seed <= 0)
             {
-                do seed = System.Random.Shared.Next(1, 1000000000);
+                do seed = System.Random.Shared.Next(100000, 1000000);
                 while (seed == Pipeline.TerrainSeed);
             }
-            scenario = Roll(scenario, seed);
+            scenario = Roll(scenario, _randomTemplate, seed);
         }
-        Pipeline.TerrainSeed = scenario.IsObservation ? seed : 0;
-        Pipeline.ObservationOnly = scenario.IsObservation;
+        else seed = 0;
+        if (Renderer?.ContainerStyles.GetOrDefault(scenario.DefaultContainerStyleId) == null) return false;
+        ToolController?.SelectTool(null);
+        Pipeline.TerrainSeed = seed;
         Scenario = scenario;
+        if (restoreScale) Pipeline.RememberEcoboxScale(SimulationPipeline.BasinMeters);
         // SimulationReset synchronously clears ecology, then applies this
         // scenario in OnSimulationReset before the pipeline queues GPU init.
         Pipeline.ResetSimulation();
@@ -204,7 +234,10 @@ public partial class GameBootstrap : Node3D
         }
 
         if (CameraController != null)
+        {
             CameraController.Config = ActiveConfig;
+            CameraController.Pipeline = Pipeline;
+        }
 
         if (Pipeline != null)
         {
@@ -377,7 +410,7 @@ public partial class GameBootstrap : Node3D
             _weather + wind + _lifeSummary +
             "空格 暂停    1–3 变速    R 复位\n" +
             "右键 旋转    中键 平移    滚轮 缩放\n" +
-            (Scenario?.IsObservation == true ? "F2 详情    Backspace 重置当前生态盒\n纯观察 · 笔刷与纬度已锁定" : "F2 详情    Backspace 重置地形与气候");
+            (Scenario?.IsCreative == true ? "F2 详情    Backspace 重置当前盒\n保留种子与尺度" : "F2 详情    Backspace 重置地形与气候");
         if (DebugPanel?.Visible == true)
             StatusLabel.Text += $"\n距离 {CameraController.Distance:F1} m  ·  俯角 {CameraController.PitchDeg:F1}°\n{gpu}\n{_lifeDetails}";
         else if (Pipeline?.IsInitialized != true)

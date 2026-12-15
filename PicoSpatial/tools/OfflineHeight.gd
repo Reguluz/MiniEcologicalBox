@@ -14,6 +14,8 @@ static func probes() -> Array:
 
 
 func generate(world_seed: int) -> bool:
+	if world_seed == 0:
+		return super.generate(world_seed)
 	var path := OS.get_cmdline_user_args()[-1].path_join(str(world_seed))
 	if FileAccess.get_file_as_bytes(path + ".params") != parameters(world_seed):
 		push_error("Missing or stale watershed parameters for seed %d" % world_seed)

@@ -9,6 +9,8 @@ global uniform vec4 light_phase;
 #include "toy_light.gdshaderinc"
 
 uniform sampler2D current_tex : filter_linear, repeat_disable;
+uniform bool show_current = false;
+uniform vec2 wave_axis = vec2(1.0, 0.0);
 uniform sampler2D state_climate_tex : filter_linear, repeat_disable;
 uniform sampler2D state_water_tex : filter_linear, repeat_disable;
 uniform sampler2D state_env_tex : filter_linear, repeat_disable;
@@ -25,9 +27,15 @@ varying flat float v_top;
 // Phase in cycles, breaker energy, wind response and open-sea flag.
 uniform vec4 surf = vec4(0.0, 0.8, 0.5, 1.0);
 
-const vec2 PRIMARY = vec2(0.64, 0.91);
-const vec2 CROSS_SEA = vec2(-1.37, 0.57);
-const vec2 CHOP = vec2(1.85, -2.04);
+// Local +X is downstream. All phases advance with positive longitudinal
+// velocity. Opposing lateral slopes keep the two crossing trains in balance.
+const vec2 PRIMARY = vec2(1.113, 0.0);
+const vec2 CROSS_SEA = vec2(1.125, 0.972);
+const vec2 CHOP = vec2(1.64, -2.214);
+
+mat2 wave_frame() {
+    return mat2(wave_axis, vec2(-wave_axis.y, wave_axis.x));
+}
 
 vec3 swell_phase_at(vec2 p) {
     return vec3(dot(p,PRIMARY), dot(p,CROSS_SEA), dot(p,CHOP))
@@ -88,7 +96,7 @@ void vertex() {
     v_top = COLOR.r;
     if (COLOR.r > 0.5) {
         float edge = 0.5 * world_size - max(abs(VERTEX.x), abs(VERTEX.z));
-        vec2 q = v_xz * pow(domain_m/256.0,0.23);
+        vec2 q = (v_xz * wave_frame()) * pow(domain_m/256.0,0.23);
         float gain = wave_gain(depth,scale,abs(h+depth-water_datum));
         VERTEX.y = level + swell(q)*gain*smoothstep(0.0,1.0,edge);
     } else {
@@ -143,18 +151,21 @@ void fragment() {
         float min_d = mix(mix(0.022,0.14,smoothstep(18.0,36.0,incline)),0.013,rapid);
         float aa = min(min_d,0.5*fwidth(depth));
         edge_fade = smoothstep(-aa,mix(0.065,0.012,rapid)+aa,depth-min_d);
-        vec3 phases = swell_phase_at(p);
+        mat2 frame = wave_frame();
+        vec2 local_p = p * frame;
+        vec3 phases = swell_phase_at(local_p);
         vec3 w = sin(phases);
         vec3 visibility = 1.0-smoothstep(vec3(0.45),vec3(1.8),fwidth(phases));
         vec3 slopes = swell_amplitude()*cos(phases)*visibility*wave_scale;
         vec2 slope = PRIMARY*slopes.x*(1.0+0.38*w.x) + CROSS_SEA*slopes.y + CHOP*slopes.z;
         float deep_water = smoothstep(0.04,0.85,depth);
         slope *= wave_gain(depth,relief(UV),abs(bed_m+depth-water_datum));
-        vec2 q = p + vec2(0.36,-0.25)*w.y + vec2(-0.14,0.19)*w.z;
-        vec2 facets = slope_wave(q,vec2(-2.71,5.11),wave_phase.x,0.006)
+        vec2 q = local_p + vec2(0.36,-0.25)*w.y + vec2(-0.14,0.19)*w.z;
+        vec2 facets = slope_wave(q,vec2(5.79,0.0),-wave_phase.x,0.006)
                     + slope_wave(q,vec2(7.15,3.8),-wave_phase.y,0.0045)
-                    + slope_wave(q,vec2(-4.2,-10.1),wave_phase.w,0.0018);
-        slope += facets*(0.38+0.82*surf.z)*(0.45+0.55*deep_water);
+                    + slope_wave(q,vec2(5.41,-9.5),-wave_phase.w,0.0018);
+        facets = frame * facets;
+        slope = frame * slope + facets*(0.38+0.82*surf.z)*(0.45+0.55*deep_water);
         // Uphill water follows the bed normal. Capillary glints use a
         // sub-metre wavelength and disappear below the pixel footprint.
         vec2 metres = (UV-0.5)*domain_m;
@@ -281,7 +292,7 @@ void fragment() {
     if (top) EMISSION += (1.0-brush)*spring_light(texture(state_env_tex,UV).r);
     // Sparse travelling flecks restricted to the surface. Keep the
     // transmitted bed, polished cross section and coverage unchanged.
-    if (top) {
+    if (top && show_current) {
         vec3 flow = texture(current_tex, UV).rgb;
         vec2 axis = flow.xy / max(length(flow.xy),0.001);
         float lane = dot(v_xz, vec2(-axis.y, axis.x)) * 0.28;
