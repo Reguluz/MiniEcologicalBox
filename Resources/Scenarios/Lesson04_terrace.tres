@@ -1,0 +1,31 @@
+[gd_resource type="Resource" script_class="TeachingScenario" format=3]
+
+[ext_resource type="Script" path="res://Scripts/Data/TeachingScenario.cs" id="1"]
+[ext_resource type="Script" path="res://Scripts/Data/TutorialStep.cs" id="2"]
+
+[sub_resource type="Resource" id="gesture"]
+script = ExtResource("2")
+ToolId = "core:terrace"
+Instruction = "在圈心按住左键"
+Explanation = "梯田让水更容易渗进土里，也会减缓蒸发。把圈内土湿与北边 64 米处的邻坡比较，看看几秒后谁更湿。"
+StartUv = Vector2(0.5, 0.5)
+EndUv = Vector2(0.5, 0.5)
+RadiusUv = 0.05
+Seconds = 1
+
+[resource]
+script = ExtResource("1")
+Id = "core:observe_terrace"
+ModeId = "core:observation"
+DisplayName = "坡地留水"
+Section = "水文"
+Description = "下着同一场雨，哪块坡地能留下更多水？"
+TerrainPresetCode = 6
+LatitudeDegrees = 37
+WindDirection = Vector2(1, 0)
+WindSpeed = 0.25
+BasePrecipitation = 0.0023
+SeaSalinity = 0.85
+Readings = PackedStringArray("moisture", "neighbor")
+Tutorial = [SubResource("gesture")]
+GuideHint = "再试一次，先按空格让雨落几秒，观察未整坡时的差距。"

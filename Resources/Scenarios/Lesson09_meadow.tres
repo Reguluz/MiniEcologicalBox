@@ -1,0 +1,31 @@
+[gd_resource type="Resource" script_class="TeachingScenario" format=3]
+
+[ext_resource type="Script" path="res://Scripts/Data/TeachingScenario.cs" id="1"]
+[ext_resource type="Script" path="res://Scripts/Data/TutorialStep.cs" id="2"]
+
+[sub_resource type="Resource" id="gesture"]
+script = ExtResource("2")
+ToolId = "core:front"
+Instruction = "在圈心按住左键"
+Explanation = "土湿回升后，野花草甸才有机会生长。生物量表示草甸积累了多少，长到一定程度才看得见。水积得太深，草也长不好。"
+StartUv = Vector2(0.5, 0.5)
+EndUv = Vector2(0.5, 0.5)
+RadiusUv = 0.065
+Seconds = 1
+
+[resource]
+script = ExtResource("1")
+Id = "core:observe_meadow"
+ModeId = "core:observation"
+DisplayName = "草甸返青"
+Section = "生态"
+Description = "干谷得到雨水后，草会马上长满吗？"
+TerrainPresetCode = 5
+LatitudeDegrees = 38
+WindDirection = Vector2(1, 0)
+WindSpeed = 0.25
+BasePrecipitation = 0
+SeaSalinity = 0.85
+Readings = PackedStringArray("moisture", "meadow")
+Tutorial = [SubResource("gesture")]
+GuideHint = "打开图鉴查野花草甸的土湿和水深，再试 H 高压干晴。"

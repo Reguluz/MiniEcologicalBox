@@ -1,0 +1,31 @@
+[gd_resource type="Resource" script_class="TeachingScenario" format=3]
+
+[ext_resource type="Script" path="res://Scripts/Data/TeachingScenario.cs" id="1"]
+[ext_resource type="Script" path="res://Scripts/Data/TutorialStep.cs" id="2"]
+
+[sub_resource type="Resource" id="gesture"]
+script = ExtResource("2")
+ToolId = "core:tectonic_shift"
+Instruction = "在圈心按住左键"
+Explanation = "地面升高后，山顶的空气会变冷。沙盘把高度差放大了，地面每升高 1 米，气温就会下调约 0.65 °C。风和云雨也会影响最终温度。"
+StartUv = Vector2(0.5, 0.5)
+EndUv = Vector2(0.5, 0.5)
+RadiusUv = 0.055
+Seconds = 1
+
+[resource]
+script = ExtResource("1")
+Id = "core:observe_uplift"
+ModeId = "core:observation"
+DisplayName = "抬高山脊"
+Section = "地形与地质"
+Description = "把谷底抬高，同一片地的空气会变冷吗？"
+TerrainPresetCode = 5
+LatitudeDegrees = 36
+WindDirection = Vector2(1, 0)
+WindSpeed = 0.25
+BasePrecipitation = 0.00004
+SeaSalinity = 0.85
+Readings = PackedStringArray("elevation", "temperature")
+Tutorial = [SubResource("gesture")]
+GuideHint = "按住 Alt 在原地往下挖，再看温度。"

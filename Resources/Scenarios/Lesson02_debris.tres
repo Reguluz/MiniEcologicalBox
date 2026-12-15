@@ -1,0 +1,31 @@
+[gd_resource type="Resource" script_class="TeachingScenario" format=3]
+
+[ext_resource type="Script" path="res://Scripts/Data/TeachingScenario.cs" id="1"]
+[ext_resource type="Script" path="res://Scripts/Data/TutorialStep.cs" id="2"]
+
+[sub_resource type="Resource" id="gesture"]
+script = ExtResource("2")
+ToolId = "core:seismic_tremor"
+Instruction = "在圈心单击左键"
+Explanation = "地震把一部分基岩变成松散的碎屑。岩层变薄、土层变厚，地面起初几乎一样高。碎屑还能顺陡坡滑走。"
+StartUv = Vector2(0.36, 0.5)
+EndUv = Vector2(0.36, 0.5)
+RadiusUv = 0.045
+Seconds = 0
+
+[resource]
+script = ExtResource("1")
+Id = "core:observe_debris"
+ModeId = "core:observation"
+DisplayName = "碎岩成土"
+Section = "地形与地质"
+Description = "震碎山岩，会把整座山抬高吗？"
+TerrainPresetCode = 3
+LatitudeDegrees = 34
+WindDirection = Vector2(1, 0)
+WindSpeed = 0.25
+BasePrecipitation = 0.00003
+SeaSalinity = 0.85
+Readings = PackedStringArray("sediment", "elevation")
+Tutorial = [SubResource("gesture")]
+GuideHint = "再点一次，比较土层和地面各变了多少。"

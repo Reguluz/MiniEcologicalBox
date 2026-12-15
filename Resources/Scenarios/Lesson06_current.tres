@@ -1,0 +1,31 @@
+[gd_resource type="Resource" script_class="TeachingScenario" format=3]
+
+[ext_resource type="Script" path="res://Scripts/Data/TeachingScenario.cs" id="1"]
+[ext_resource type="Script" path="res://Scripts/Data/TutorialStep.cs" id="2"]
+
+[sub_resource type="Resource" id="gesture"]
+script = ExtResource("2")
+ToolId = "core:ocean_current"
+Instruction = "从水中圈心按住左键，沿箭头拖入湾内"
+Explanation = "暖流沿相通的水域传播，也会加热水面附近的空气。看圈内的洋流温差，就知道这股水流让当地暖了多少。"
+StartUv = Vector2(0.79, 0.5)
+EndUv = Vector2(0.51, 0.5)
+RadiusUv = 0.031
+Seconds = 0
+
+[resource]
+script = ExtResource("1")
+Id = "core:observe_current"
+ModeId = "core:observation"
+DisplayName = "暖流入湾"
+Section = "气象"
+Description = "向湾里引一股暖流，水面上的空气也会变暖吗？"
+TerrainPresetCode = 1
+LatitudeDegrees = 35
+WindDirection = Vector2(1, 0)
+WindSpeed = 0.25
+BasePrecipitation = 0.00003
+SeaSalinity = 0.85
+Readings = PackedStringArray("current", "temperature")
+Tutorial = [SubResource("gesture")]
+GuideHint = "按住 Alt 沿原路拖出寒流，对照气温。"

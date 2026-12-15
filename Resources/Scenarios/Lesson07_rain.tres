@@ -1,0 +1,31 @@
+[gd_resource type="Resource" script_class="TeachingScenario" format=3]
+
+[ext_resource type="Script" path="res://Scripts/Data/TeachingScenario.cs" id="1"]
+[ext_resource type="Script" path="res://Scripts/Data/TutorialStep.cs" id="2"]
+
+[sub_resource type="Resource" id="gesture"]
+script = ExtResource("2")
+ToolId = "core:front"
+Instruction = "在圈心按住左键"
+Explanation = "锋面让空气抬升，水汽凝结成雨。雨落到地上，再慢慢渗进土里。雨强能很快改变，土湿还要看入渗和蒸发。"
+StartUv = Vector2(0.5, 0.5)
+EndUv = Vector2(0.5, 0.5)
+RadiusUv = 0.06
+Seconds = 1
+
+[resource]
+script = ExtResource("1")
+Id = "core:observe_rain"
+ModeId = "core:observation"
+DisplayName = "干谷来雨"
+Section = "气象"
+Description = "谷地开始下雨，泥土会立刻湿透吗？"
+TerrainPresetCode = 5
+LatitudeDegrees = 36
+WindDirection = Vector2(1, 0)
+WindSpeed = 0.25
+BasePrecipitation = 0
+SeaSalinity = 0.85
+Readings = PackedStringArray("rain", "moisture")
+Tutorial = [SubResource("gesture")]
+GuideHint = "用 H 高压干晴压住云雨，看土湿会不会立刻降回去。"

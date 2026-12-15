@@ -17,6 +17,9 @@ namespace InModifiedYear.UI;
 public partial class CozyScenarioHud : Control
 {
     private GameBootstrap _game = null!;
+    private Func<bool> _journalIsOpen = static () => false;
+    private bool JournalOpen => _journalIsOpen();
+    partial void BuildJournal(Node header);
     private ScenarioDefinition Scenario => _game.Scenario!;
     private SimulationPipeline Pipeline => _game.Pipeline!;
     private EcologySimulationSystem Ecology => _game.Ecology!;
@@ -26,7 +29,6 @@ public partial class CozyScenarioHud : Control
     private Label _title = null!, _notice = null!, _progressText = null!, _holdText = null!;
     private ProgressBar _progress = null!, _hold = null!;
     private readonly List<Action> _refresh = [];
-    private readonly Dictionary<string, Button> _tabs = new();
     private readonly List<Action> _sync = [];
     private string[] _preview = [];
     private ImageTexture? _map;
@@ -128,17 +130,10 @@ public partial class CozyScenarioHud : Control
         BuildDayControls();
         var header = Row(Card("ChapterBar", 0.5f, 0, 22, 32));
         header.AddThemeConstantOverride("separation", 9);
-        int i = 0;
-        foreach (var s in game.Scenarios.All)
-        {
-            var tab = Chip(header, s.IsCreative ? s.DisplayName : $"Demo {++i:00}",
-                () => { if (s.Id != Scenario.Id) game.SwitchScenario(s.Id); });
-            tab.TooltipText = game.Climates.TryGet(s.TargetClimateId, out var profile)
-                ? $"{s.DisplayName}  ·  {profile.DisplayName}" : s.DisplayName;
-            tab.ToggleMode = true;
-            tab.Pressed += () => tab.SetPressedNoSignal(s.Id == Scenario.Id);
-            _tabs.Add(s.Id, tab);
-        }
+        Chip(header, "选课", OpenLessonPicker, Sage).Name = "ChooseLesson";
+        _return = Chip(header, "回沙盒", game.ReturnToSandbox);
+        _return.Name = "ReturnToSandbox";
+        _return.TooltipText = "离开课程，按之前的种子与尺度重新生成自由沙盒";
         _metrics = Column(header, 2);
         _metrics.CustomMinimumSize = new(212, 0);
         var labels = Row(_metrics);
@@ -146,10 +141,10 @@ public partial class CozyScenarioHud : Control
         _holdText = Text(labels, "", 14);
         _progress = Meter(_metrics, new Color("69ad87"));
         _hold = Meter(_metrics, new Color("e3a75b"));
-        Chip(header, "?  玩法与地形指引", () => ShowGuide(!_guide.Visible), Honey).Name = "GuideButton";
+        Chip(header, "玩法指引", () => ShowGuide(!_guide.Visible), Honey).Name = "GuideButton";
         BuildMixer(header);
 
-        var column = Column(Card("Recipe", 1, -22, 22), 10);
+        var column = Column(Card("Recipe", 1, -22, 104), 10);
         var title = Row(column);
         _title = Text(title, "", 19, true);
         BuildViewToggle(title);
@@ -185,6 +180,10 @@ public partial class CozyScenarioHud : Control
         _toast.Hide();
         BuildTutorial();
         BuildGuide();
+        BuildLessonPicker();
+        BuildJournal(header);
+        if (header.GetNodeOrNull<Button>("JournalButton") is { } journalButton)
+            header.MoveChild(journalButton, 2);
         game.Goals.ScenarioCompleted += Celebrate;
         Pipeline.SimulationReset += Rebuild;
         Pipeline.SnapshotUpdated += Snapshot;
@@ -415,7 +414,7 @@ public partial class CozyScenarioHud : Control
         bool valid = steps.All(s => _game.ToolController!.Tools.TryGet(s.ToolId, out var tool) &&
             (!s.Reverse || tool.SupportsReverseMode));
         if (!valid) GD.PushWarning($"Unknown tool or unsupported tutorial mode in {Scenario.Id}.");
-        _tutorial.Visible = steps.Length > 0 && valid;
+        _tutorial.Visible = !Scenario.IsTeaching && steps.Length > 0 && valid;
         _stepIndex = 0;
         _skipped = !valid;
         _shown = null;
@@ -451,6 +450,11 @@ public partial class CozyScenarioHud : Control
 
     private void TrackStep(string id, bool reverse, Vector2 start, Vector2 uv, float dt)
     {
+        if (Scenario.IsTeaching)
+        {
+            OnLessonStroke(id, reverse, start, uv);
+            return;
+        }
         if (Step is not { } step || id != step.ToolId || reverse != step.Reverse ||
             start.DistanceTo(step.StartUv) > step.RadiusUv) return;
         var path = step.EndUv - step.StartUv;
@@ -472,7 +476,7 @@ public partial class CozyScenarioHud : Control
     {
         if (_shown == null && Step == null) return;
         if (_shown != Step && _guideAlpha == 0) _shown = Step;
-        float target = _shown == Step && _shown != null && !_guide.Visible ? 1 : 0;
+        float target = _shown == Step && _shown != null && !_guide.Visible && !BlockingWorldInput ? 1 : 0;
         _guideAlpha = Mathf.MoveToward(_guideAlpha, target, 4 * dt);
         if (_shown is { } step)
         {
@@ -496,8 +500,7 @@ public partial class CozyScenarioHud : Control
         _scale = Put(location, new HSlider
         {
             Name = "TerrainScaleSlider", MinValue = 0, MaxValue = 4, Step = 0, TickCount = 5,
-            CustomMinimumSize = new(292, 30), FocusMode = FocusModeEnum.None, Scrollable = false,
-            TooltipText = "以盒心为原点，每格边长翻倍。新露出的土地会随时间长出植物。"
+            CustomMinimumSize = new(292, 30), FocusMode = FocusModeEnum.None, Scrollable = false
         });
         _scale.AddThemeStyleboxOverride("slider", Box(new Color("e7dbc5"), 4, 0, 4));
         _scale.AddThemeStyleboxOverride("grabber_area", Box(new Color("ca9251"), 4, 0, 4));
@@ -599,13 +602,14 @@ public partial class CozyScenarioHud : Control
     private void UpdateDayControls()
     {
         var clock = _game.Lighting;
-        _scale.Editable = Pipeline.IsInitialized;
+        _scale.Editable = Pipeline.IsInitialized && !Scenario.IsTeaching;
         float meters = Pipeline.DomainMeters;
         if (_lastDomain != meters)
         {
             _lastDomain = meters;
             _scale.SetValueNoSignal(Math.Log2(meters / SimulationPipeline.MinMeters));
-            _span.Text = "地形尺度   " + (meters < 1000 ? $"{meters:0} m" : $"{meters/1000:0.0} km");
+            _span.Text = (Scenario.IsTeaching ? "尺度锁定   " : "地形尺度   ") +
+                (meters < 1000 ? $"{meters:0} m" : $"{meters/1000:0.0} km");
             int n = Pipeline.ActivePixels;
             _pixels.Text = $"{n} × {n}   ·   {SimulationPipeline.PixelMeters:0.0} m/px";
         }
@@ -642,6 +646,7 @@ public partial class CozyScenarioHud : Control
         if (_game == null) return;
         SaveFocusWidth();
         _game.ToolController!.StrokeApplied -= TrackStep;
+        _game.SimClock!.SimulationTicked -= PrepareLesson;
         _game.Goals.ScenarioCompleted -= Celebrate;
         Pipeline.SimulationReset -= Rebuild;
         Pipeline.SnapshotUpdated -= Snapshot;
@@ -658,6 +663,7 @@ public partial class CozyScenarioHud : Control
 
     private void Rebuild()
     {
+        if (LessonPickerOpen) CloseLessonPicker();
         SetViewing(false);
         _mixer.Hide();
         Highlight([]);
@@ -676,7 +682,10 @@ public partial class CozyScenarioHud : Control
         }
         _body.Show();
         _title.GetParent().GetNode<Button>("Fold").Text = "收起";
-        foreach (var (id, tab) in _tabs) tab.SetPressedNoSignal(Scenario.Id == id);
+        _return.Visible = !Scenario.IsCreative;
+        _lastDomain = 0;
+        _scale.TooltipText = Scenario.IsTeaching ? "固定教学范围，返回沙盒可自由调节尺度。" :
+            "以盒心为原点，每格边长翻倍。新露出的土地会随时间长出植物。";
         _metrics.Visible = Scenario.HasGoals;
         _latitude.Editable = Scenario.IsCreative;
         _latitude.GetParent<Control>().Visible = Scenario.IsCreative;
@@ -697,6 +706,11 @@ public partial class CozyScenarioHud : Control
             _title.MouseFilter = MouseFilterEnum.Pass;
         }
         else _title.MouseFilter = MouseFilterEnum.Ignore;
+        if (Scenario is TeachingScenario lesson)
+        {
+            BuildLessonCard(lesson);
+            return;
+        }
         if (_game.Goals.Target is { } target)
         {
             ClimateCard(target);
@@ -1091,7 +1105,24 @@ public partial class CozyScenarioHud : Control
 
     public override void _Input(InputEvent e)
     {
-        if (_game == null || e is not InputEventKey { Pressed: true } key) return;
+        if (_game == null || JournalOpen) return;
+        // A reset is asynchronous. Never let an edit on the previous display
+        // texture become part of the new lesson's baseline.
+        if (Scenario.IsTeaching && Pipeline.LatestSnapshot is not { TickIndex: > 0 } &&
+            e is InputEventMouseButton { ButtonIndex: MouseButton.Left, Pressed: true } &&
+            GetViewport().GuiGetHoveredControl() == null)
+        {
+            GetViewport().SetInputAsHandled();
+            return;
+        }
+        if (e is not InputEventKey { Pressed: true } key) return;
+        if (LessonPickerOpen)
+        {
+            if (key.Keycode == Key.Escape && !key.Echo) CloseLessonPicker();
+            else if (key.Keycode is Key.Tab or Key.Up or Key.Down or Key.Left or Key.Right or Key.Enter or Key.KpEnter or Key.Space) return;
+            GetViewport().SetInputAsHandled();
+            return;
+        }
         if (key.Keycode == Key.F1 || (_viewing && key.Keycode == Key.Escape))
         {
             if (!key.Echo) SetViewing(!_viewing);

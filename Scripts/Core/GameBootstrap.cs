@@ -32,6 +32,9 @@ public partial class GameBootstrap : Node3D
     public ModRegistry<ScenarioDefinition> Scenarios { get; } = new();
     public ScenarioDefinition? Scenario { get; private set; }
     private ScenarioDefinition? _randomTemplate;
+    private CozyScenarioHud? _hud;
+    private int _sandboxSeed;
+    private SimulationClock.SpeedPreset _sandboxSpeed = SimulationClock.SpeedPreset.Normal;
     public GoalEvaluator Goals { get; private set; } = null!;
     public LatitudeCompass Compass { get; private set; } = null!;
     public TimeOfDay Lighting { get; private set; } = null!;
@@ -129,7 +132,7 @@ public partial class GameBootstrap : Node3D
         {
             if (!file.EndsWith(".tres")) continue;
             var scenario = GD.Load<ScenarioDefinition>(folder + file);
-            // Preserve the old resource path and generation settings without a seventh tab.
+            // Random generation shares the sandbox's controls and entry point.
             if (scenario?.Id == ScenarioDefinition.LegacyRandomId)
             {
                 _randomTemplate = scenario;
@@ -145,7 +148,7 @@ public partial class GameBootstrap : Node3D
         }
         Lighting = GetNode<TimeOfDay>("TimeOfDay");
         Lighting.BindLatitude(Pipeline!);
-        Scenario = Scenarios.All.FirstOrDefault();
+        Scenario = Scenarios.GetOrDefault(ScenarioDefinition.SandboxId) ?? Scenarios.All.FirstOrDefault();
         ApplyClimate();
     }
 
@@ -190,6 +193,13 @@ public partial class GameBootstrap : Node3D
 
     internal void RandomizeSandbox() => SwitchScenario(ScenarioDefinition.LegacyRandomId);
 
+    internal void ReturnToSandbox()
+    {
+        if (Scenario?.IsCreative == true) return;
+        if (SwitchScenario(ScenarioDefinition.SandboxId, _sandboxSeed))
+            SimClock?.SetSpeed(_sandboxSpeed);
+    }
+
     private bool SelectScenario(string id, int seed, bool restoreScale)
     {
         bool legacy = id == ScenarioDefinition.LegacyRandomId;
@@ -207,6 +217,12 @@ public partial class GameBootstrap : Node3D
         }
         else seed = 0;
         if (Renderer?.ContainerStyles.GetOrDefault(scenario.DefaultContainerStyleId) == null) return false;
+        if (Scenario?.IsCreative == true && !scenario.IsCreative)
+        {
+            _sandboxSeed = Pipeline.TerrainSeed;
+            _sandboxSpeed = SimClock!.CurrentSpeed;
+        }
+        if (scenario.IsCreative && Scenario?.IsTeaching == true) CameraController?.ResetView();
         ToolController?.SelectTool(null);
         Pipeline.TerrainSeed = seed;
         Scenario = scenario;
@@ -263,7 +279,11 @@ public partial class GameBootstrap : Node3D
             }
             Audio = new Soundscape { Name = "Soundscape" };
             AddChild(Audio);
-            if (Scenario != null) GetNode<CozyScenarioHud>("CozyHud/ScenarioHud").Initialize(this);
+            if (Scenario != null)
+            {
+                _hud = GetNode<CozyScenarioHud>("CozyHud/ScenarioHud");
+                _hud.Initialize(this);
+            }
             if (ToolDock?.GetParent() is Control dock)
                 foreach (Button button in dock.FindChildren("*", "Button", true, false))
                     button.Pressed += () => Audio.Touch();
@@ -292,7 +312,8 @@ public partial class GameBootstrap : Node3D
     private void BeginScenario(ScenarioDefinition scenario)
     {
         Goals.Begin(scenario);
-        ToolController?.Recommend(scenario.IsCreative ? [] : scenario.RecommendedToolIds);
+        ToolController?.Recommend(scenario.IsTeaching ? [scenario.Tutorial[0].ToolId] :
+            scenario.IsCreative ? [] : scenario.RecommendedToolIds);
     }
 
     private void OnSimulationReset()
@@ -315,6 +336,7 @@ public partial class GameBootstrap : Node3D
 
     public override void _Input(InputEvent @event)
     {
+        if (_hud?.BlockingWorldInput == true) return;
         // Stop-filtered HUD controls must not interrupt an orbit or pan crossing them.
         if (@event is InputEventMouseMotion motion &&
             (motion.ButtonMask & (MouseButtonMask.Right | MouseButtonMask.Middle)) != 0 &&

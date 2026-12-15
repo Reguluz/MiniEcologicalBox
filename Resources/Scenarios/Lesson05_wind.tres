@@ -1,0 +1,31 @@
+[gd_resource type="Resource" script_class="TeachingScenario" format=3]
+
+[ext_resource type="Script" path="res://Scripts/Data/TeachingScenario.cs" id="1"]
+[ext_resource type="Script" path="res://Scripts/Data/TutorialStep.cs" id="2"]
+
+[sub_resource type="Resource" id="gesture"]
+script = ExtResource("2")
+ToolId = "core:prevailing_wind"
+Instruction = "从圈心按住左键，沿箭头拖到末端"
+Explanation = "这里往南更靠近赤道。向北吹的风把暖空气带入谷地。风致温差表示风让当地升温或降温了多少。"
+StartUv = Vector2(0.5, 0.64)
+EndUv = Vector2(0.5, 0.36)
+RadiusUv = 0.055
+Seconds = 0
+
+[resource]
+script = ExtResource("1")
+Id = "core:observe_wind"
+ModeId = "core:observation"
+DisplayName = "风从哪来"
+Section = "气象"
+Description = "在北半球，向北吹的风从哪一侧带来热量？"
+TerrainPresetCode = 5
+LatitudeDegrees = 36
+WindDirection = Vector2(1, 0)
+WindSpeed = 0.25
+BasePrecipitation = 0.00003
+SeaSalinity = 0.85
+Readings = PackedStringArray("wind", "temperature")
+Tutorial = [SubResource("gesture")]
+GuideHint = "沿箭头反向拖动，看看温差的正负号。"

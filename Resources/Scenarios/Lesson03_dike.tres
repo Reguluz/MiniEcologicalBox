@@ -1,0 +1,31 @@
+[gd_resource type="Resource" script_class="TeachingScenario" format=3]
+
+[ext_resource type="Script" path="res://Scripts/Data/TeachingScenario.cs" id="1"]
+[ext_resource type="Script" path="res://Scripts/Data/TutorialStep.cs" id="2"]
+
+[sub_resource type="Resource" id="gesture"]
+script = ExtResource("2")
+ToolId = "core:artificial_reclamation"
+Instruction = "对准圈心按住左键"
+Explanation = "填土把水底垫高，水面随之抬升。水会往水面更低的四周流，堤顶才逐渐露出来。"
+StartUv = Vector2(0.49, 0.5)
+EndUv = Vector2(0.49, 0.5)
+RadiusUv = 0.023
+Seconds = 0.6
+
+[resource]
+script = ExtResource("1")
+Id = "core:observe_dike"
+ModeId = "core:observation"
+DisplayName = "浅滩筑堤"
+Section = "水文"
+Description = "在浅滩垫高一块地，水会去哪儿？"
+TerrainPresetCode = 1
+LatitudeDegrees = 29
+WindDirection = Vector2(1, 0)
+WindSpeed = 0.25
+BasePrecipitation = 0.00005
+SeaSalinity = 0.85
+Readings = PackedStringArray("elevation", "depth")
+Tutorial = [SubResource("gesture")]
+GuideHint = "按住 Alt 在堤顶挖开缺口，看水能否回来。"

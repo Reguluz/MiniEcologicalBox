@@ -1,0 +1,31 @@
+[gd_resource type="Resource" script_class="TeachingScenario" format=3]
+
+[ext_resource type="Script" path="res://Scripts/Data/TeachingScenario.cs" id="1"]
+[ext_resource type="Script" path="res://Scripts/Data/TutorialStep.cs" id="2"]
+
+[sub_resource type="Resource" id="gesture"]
+script = ExtResource("2")
+ToolId = "core:front"
+Instruction = "在圈心按住左键"
+Explanation = "与上一课相同的山谷移到了更北的地方。沙盘里气温降到 1.5 °C 或更低时，降水会以雪落下。雪强按等量的水来计，积雪还会受结霜和融化影响。"
+StartUv = Vector2(0.5, 0.5)
+EndUv = Vector2(0.5, 0.5)
+RadiusUv = 0.06
+Seconds = 1
+
+[resource]
+script = ExtResource("1")
+Id = "core:observe_snow"
+ModeId = "core:observation"
+DisplayName = "山中落雪"
+Section = "气象"
+Description = "同样的雨带来到寒冷的山谷，会落下什么？"
+TerrainPresetCode = 5
+LatitudeDegrees = 62
+WindDirection = Vector2(1, 0)
+WindSpeed = 0.25
+BasePrecipitation = 0
+SeaSalinity = 0.85
+Readings = PackedStringArray("snow", "pack")
+Tutorial = [SubResource("gesture")]
+GuideHint = "用 V 温泉热源加热圈心，看雪能否融化。"
