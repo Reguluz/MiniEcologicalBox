@@ -30,7 +30,7 @@ vec2 current(vec2 p) {
 // A shared set of long swells drives displacement and analytic slopes.
 // Only the last two capillary waves are normal-only.
 float swell(vec2 p) {
-    return 0.041*sin(dot(p,vec2(0.78,1.28))-swell_phase.x)
+    return 0.068*sin(dot(p,vec2(0.61,0.98))-swell_phase.z) + 0.023*sin(dot(p,vec2(0.78,1.28))-swell_phase.x)
          + 0.023*sin(dot(p,vec2(-1.48,1.69))+swell_phase.y)
          + 0.012*sin(dot(p,vec2(2.15,3.04))-swell_phase.z);
 }
@@ -43,6 +43,8 @@ vec2 slope_wave(vec2 p, vec2 k, float t, float a) {
 // Soft Voronoi cell boundaries. Fade to mean coverage below pixel size.
 float lace(vec2 p) {
     float pixel = length(fwidth(p));
+    // At this footprint the filtered result is exactly the mean.
+    if (pixel >= 0.52) return 0.21;
     vec2 distances = vec2(8.0);
     for (int j=-1;j<=1;j++) {
         for (int i=-1;i<=1;i++) {
@@ -61,9 +63,10 @@ float lace(vec2 p) {
 
 void vertex() {
     float h = terrain_m(UV);
-    float ground = max(h*relief(UV), -base_thickness+0.25);
+    float scale = relief(UV);
+    float ground = max(h*scale, -base_thickness+0.25);
     float depth = water_depth_at(UV,h);
-    float level = ground + depth * relief(UV);
+    float level = ground + depth * scale;
     v_xz = VERTEX.xz;
     v_top = COLOR.r;
     if (COLOR.r > 0.5) {
@@ -120,9 +123,10 @@ void fragment() {
         float aa = min(min_d,0.5*fwidth(depth));
         edge_fade = smoothstep(-aa,mix(0.065,0.012,rapid)+aa,depth-min_d);
         p = current(p);
-        float surge = swell(p);
+        float wave = dot(p,vec2(0.61,0.98))-swell_phase.z;
         vec2 q = p + vec2(0.42,-0.31)*sin(dot(p,vec2(-0.64,0.53))+swell_phase.w);
-        vec2 slope = slope_wave(p,vec2(0.78,1.28),-swell_phase.x,0.041)
+        vec2 slope = slope_wave(p,vec2(0.61,0.98),-swell_phase.z,0.068)
+                   + slope_wave(p,vec2(0.78,1.28),-swell_phase.x,0.023)
                    + slope_wave(p,vec2(-1.48,1.69),swell_phase.y,0.023)
                    + slope_wave(p,vec2(2.15,3.04),-swell_phase.z,0.012)
                    + slope_wave(q,vec2(-2.71,5.11),wave_phase.x,0.005)
@@ -139,17 +143,23 @@ void fragment() {
         shift = (mat3(VIEW_MATRIX)*vec3(slope.x,0.0,slope.y)).xy
               * vec2(1.0,-1.0)*smoothstep(0.06,1.4,depth)*5.0/VIEWPORT_SIZE;
 
-        // Narrow crest, trailing open cells and a separate broken second pour.
+        // Shore.wav breaks every four seconds. Follow local depth contours
+        // in a short advance and a longer draining backwash. Vary the arrival
+        // along the beach without breaking the front into unrelated patches.
         float drift = smooth_grain(q*0.92+vec2(0.0,sin(light_phase.z)));
-        float d = depth - surge*1.26 - (drift-0.5)*0.21;
-        vec2 cells = p*vec2(4.7,5.6)+vec2(0.0,sin(light_phase.w))+drift;
+        float phase = swell_phase.z + 0.35*sin(dot(p,vec2(-0.58,0.37))) + (drift-0.5)*0.46;
+        float runup = 0.5-0.5*cos(phase+0.53*(1.0-cos(phase)));
+        float front = mix(0.64,0.095,runup) + (drift-0.5)*0.086;
+        float d = depth-front;
+        vec2 cells = p*vec2(4.7,5.6)+vec2(0.34,0.91)*sin(phase)+drift;
         cells += 0.24*sin(cells.yx*2.12+sin(cells*1.66+shore_phase.z));
         float web = lace(cells);
-        float crest = 1.0-aa_ramp(0.007,0.078,abs(d-0.16));
-        float wash = aa_ramp(0.025,0.145,d)*(1.0-aa_ramp(0.26,0.53,d));
-        float second = 1.0-aa_ramp(0.018,0.135,abs(d-0.58-0.12*drift));
-        foam = coast * clamp(crest*(0.30+0.52*drift)+wash*(0.035+web*1.1)
-                   + second*(0.10+web)*smoothstep(0.21,0.64,drift),0.0,0.80);
+        float crest = 1.0-aa_ramp(0.012,0.085,abs(d));
+        float wash = aa_ramp(-0.035,0.06,d)*(1.0-aa_ramp(0.10,0.40,d));
+        float veil = 1.0-aa_ramp(0.012,0.10,abs(d-0.29-0.08*drift));
+        float breaking = smoothstep(-0.80,0.40,sin(phase));
+        foam = coast * clamp((crest*(0.56+0.39*drift)+wash*(0.045+web*1.18)
+                   + veil*(0.08+web*0.66)*drift)*(0.40+0.60*breaking),0.0,0.88);
         // A polished surface also catches the broad studio skylight.
         vec3 ray = mat3(INV_VIEW_MATRIX)*reflect(-VIEW,NORMAL);
         // The bright column above the strike breaks into ripples in reflection.
@@ -159,6 +169,12 @@ void fragment() {
         float strip = abs(dot(ray,normalize(vec3(0.34,0.46,0.82)))-0.085);
         polish = 0.062*(1.0-aa_ramp(0.012,0.095,strip))
                + 0.052*smoothstep(0.056,0.135,dot(slope,vec2(0.51,0.86)));
+        // A directional highlight travels with the displaced long crest.
+        // Keep refraction, optical depth and the cut faces independent.
+        float open_sea = (1.0-smoothstep(0.08,0.26,abs(bed_m+depth-water_datum)))
+                       * smoothstep(0.35,1.35,min(depth,water_datum-bed_m));
+        polish += open_sea*(0.027+0.067*drift)*aa_ramp(0.79,1.0,sin(wave))
+                * (1.0-smoothstep(0.35,1.35,fwidth(wave)));
         float lip = 0.5*world_size-max(abs(v_xz.x),abs(v_xz.y));
         polish += 0.67*(1.0-aa_ramp(0.0,0.075,lip));
     } else {

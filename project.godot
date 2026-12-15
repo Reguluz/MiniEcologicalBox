@@ -13,6 +13,7 @@ config_version=5
 config/name="InModifiedYear"
 run/main_scene="res://Scenes/Main/DioramaStage.tscn"
 config/features=PackedStringArray("4.7", "C#", "Forward Plus")
+run/max_fps=60
 
 [display]
 

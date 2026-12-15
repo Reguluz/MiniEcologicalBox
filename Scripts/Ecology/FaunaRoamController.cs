@@ -32,6 +32,7 @@ public partial class FaunaRoamController : Node3D
     private readonly Dictionary<string, Group> _groups = new();
     private readonly Random _random = new(674);
     private DioramaConfig _config = null!;
+    private bool _distant;
     private float Miniature => SimulationPipeline.BasinMeters / Ecology!.Pipeline!.DomainMeters;
     private static readonly StringName FootLift = "foot_lift";
     private static readonly StringName Pose = "pose";
@@ -138,7 +139,7 @@ public partial class FaunaRoamController : Node3D
                     var node = new MeshInstance3D
                     {
                         Name = $"{id.Replace(':', '_')}_{i}", Mesh = group.Mesh, MaterialOverride = group.Material,
-                        ExtraCullMargin = 2, Visible = false
+                        ExtraCullMargin = 2, Visible = false, CastShadow = ShadowMode
                     };
                     AddChild(node);
                     group.Pool.Add(new Agent(node, _random.NextSingle() * Mathf.Tau));
@@ -238,10 +239,33 @@ public partial class FaunaRoamController : Node3D
         a.Wait = 0.7f;
     }
 
+    private GeometryInstance3D.ShadowCastingSetting ShadowMode => _distant
+        ? GeometryInstance3D.ShadowCastingSetting.Off : GeometryInstance3D.ShadowCastingSetting.On;
+
+    // In a regional overview the small moving casters occupy about a
+    // pixel. Keep the animals themselves, their poses and their audio.
+    private void UpdateShadows(float miniature)
+    {
+        var view = GetViewport();
+        var camera = view.GetCamera3D();
+        if (camera == null) return;
+        float height = camera.Projection == Camera3D.ProjectionType.Orthogonal
+            ? camera.Size
+            : 2 * camera.Position.Length() * Mathf.Tan(Mathf.DegToRad(camera.Fov) * 0.5f);
+        float pixels = view.GetVisibleRect().Size.Y * miniature / Mathf.Max(height, 0.01f);
+        bool distant = pixels < (_distant ? 1.25f : 1.0f);
+        if (distant == _distant) return;
+        _distant = distant;
+        foreach (var group in _groups.Values)
+        foreach (var agent in group.Pool)
+            agent.Node.CastShadow = ShadowMode;
+    }
+
     public override void _Process(double delta)
     {
         if (Ecology?.Pipeline?.LatestSnapshot is not { } s) return;
         float miniature = Miniature;
+        UpdateShadows(miniature);
         float dt = Math.Min(0.1f, (float)delta * Ecology.Pipeline.Clock!.SpeedMultiplier);
         foreach (var (id, group) in _groups)
         {

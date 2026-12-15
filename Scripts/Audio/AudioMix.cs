@@ -5,9 +5,9 @@ namespace InModifiedYear.Audio;
 internal sealed class AudioMix
 {
     internal const string Path = "user://audio_settings.cfg";
-    internal static readonly string[] Buses = ["Master", "Weather", "Biota", "Sfx"];
+    internal static readonly string[] Buses = ["Master", "Weather", "Water", "Biota", "Sfx"];
     private readonly ConfigFile _settings = new();
-    private readonly float[] _levels = [.86f, .82f, .88f, .8f];
+    private readonly float[] _levels = [.86f, .82f, .78f, .88f, .8f];
     private readonly bool[] _muted = new bool[Buses.Length];
     private readonly float[] _current = new float[Buses.Length];
     private float _saveIn;
@@ -21,6 +21,10 @@ internal sealed class AudioMix
             if (float.IsFinite(value)) _levels[i] = Mathf.Clamp(value, 0, 1);
             _muted[i] = _settings.GetValue(Buses[i], "mute", false).AsBool();
         }
+        // A legacy mix had water under Weather. Preserve an intentional mute
+        // (or reduced volume) on upgrade, then allow both controls to diverge.
+        if (_settings.HasSection("Weather") && !_settings.HasSection("Water"))
+            Set(2, _levels[1], _muted[1]);
         System.Array.Fill(_current, -1);
         Update(1);
     }
@@ -32,8 +36,6 @@ internal sealed class AudioMix
     {
         _levels[i] = Mathf.Clamp(value, 0, 1);
         _muted[i] = muted;
-        _settings.SetValue(Buses[i], "level", _levels[i]);
-        _settings.SetValue(Buses[i], "mute", muted);
         _saveIn = .22f;
     }
 
@@ -58,8 +60,15 @@ internal sealed class AudioMix
 
     internal void Flush()
     {
-        if (_saveIn > 0 && _settings.Save(Path) != Error.Ok)
-            GD.PushWarning("无法保存声音设置");
+        if (_saveIn <= 0) return;
+        // Always persist untouched buses too. Otherwise a first edit to
+        // Weather alone would look like a legacy file on the next launch.
+        for (int i = 0; i < Buses.Length; ++i)
+        {
+            _settings.SetValue(Buses[i], "level", _levels[i]);
+            _settings.SetValue(Buses[i], "mute", _muted[i]);
+        }
+        if (_settings.Save(Path) != Error.Ok) GD.PushWarning("无法保存声音设置");
         _saveIn = 0;
     }
 }

@@ -2,13 +2,13 @@
 
 importer="wav"
 type="AudioStreamWAV"
-uid="uid://bqki7tmid8nqq"
-path="res://.godot/imported/splash.wav-aa376a55cb13d81af5c118ddc622ec56.sample"
+uid="uid://blppl4wyiryno"
+path="res://.godot/imported/otter.wav-fba9314695f30a0b849ebefbbf955902.sample"
 
 [deps]
 
-source_file="res://Resources/Audio/splash.wav"
-dest_files=["res://.godot/imported/splash.wav-aa376a55cb13d81af5c118ddc622ec56.sample"]
+source_file="res://Resources/Audio/otter.wav"
+dest_files=["res://.godot/imported/otter.wav-fba9314695f30a0b849ebefbbf955902.sample"]
 
 [params]
 

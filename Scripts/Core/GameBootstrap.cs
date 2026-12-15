@@ -52,6 +52,9 @@ public partial class GameBootstrap : Node3D
     private CameraAttributesPractical? _focus;
     internal float FocusDistance { get; private set; }
     private double _seconds;
+    // Five four-second breakers in shore.wav, independent of simulation speed.
+    internal const double SurfPeriod = 4;
+    internal double SurfTime => _seconds;
 
     // Fold each oscillator separately before conversion to GPU floats. A single
     // modulo on seconds would reset waves with incommensurate frequencies.
@@ -60,7 +63,7 @@ public partial class GameBootstrap : Node3D
         _seconds += delta;
         float Angle(double rate) => (float)((_seconds * rate) % System.Math.Tau);
         float Cycle(double rate) => (float)((_seconds * rate) % 1);
-        RenderingServer.GlobalShaderParameterSet("swell_phase", new Vector4(Angle(.92), Angle(1.16), Angle(1.44), Angle(.53)));
+        RenderingServer.GlobalShaderParameterSet("swell_phase", new Vector4(Angle(.92), Angle(1.16), Angle(System.Math.Tau / SurfPeriod), Angle(.53)));
         RenderingServer.GlobalShaderParameterSet("wave_phase", new Vector4(Angle(1.81), Angle(2.13), Angle(3.8), Angle(4.9)));
         RenderingServer.GlobalShaderParameterSet("shore_phase", new Vector4(Angle(.29), Angle(.32), Angle(.44), Cycle(.34)));
         RenderingServer.GlobalShaderParameterSet("air_phase", new Vector4(Angle(1.7), Angle(1.75), Angle(1.225), Cycle(.01)));

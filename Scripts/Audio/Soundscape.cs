@@ -19,11 +19,14 @@ public partial class Soundscape : Node3D
         internal Voice? Bed;
     }
 
-    private sealed class Voice(AudioStreamPlayer3D player)
+    private sealed class Voice(AudioStreamPlayer3D player, string id)
     {
         internal readonly AudioStreamPlayer3D Player = player;
         internal float Level, Target, Pitch = 1;
         internal Vector3 Point;
+        internal readonly bool IsWater = id is "shore" or "brook" or "current";
+        internal readonly bool IsRain = id is "drizzle" or "rain";
+        internal readonly bool Breaker = id == "shore";
         internal bool Retiring;
     }
 
@@ -41,6 +44,7 @@ public partial class Soundscape : Node3D
     private Camera3D _camera = null!;
     private float _sampleIn, _scale, _presence;
     private double _elapsed;
+    private bool _awaitingWindow;
     internal AudioMix Mix { get; private set; } = null!;
 
     public override void _Ready()
@@ -64,6 +68,16 @@ public partial class Soundscape : Node3D
                 Mathf.DbToLinear(registry.GetValue(id, "gain_db").AsSingle()),
                 registry.GetValue(id, "interval", 0).AsSingle(),
                 forms.Length == 0 ? [] : Array.ConvertAll(forms.Split(','), s => "core:" + s));
+            // Reject misrouted assets before Godot can fall back to Master.
+            string expected = id switch
+            {
+                "wind" or "ridge" or "drizzle" or "rain" or "snow" or "blizzard" or "crack" or "rumble" => "Weather",
+                "shore" or "brook" or "current" => "Water",
+                "leaves" or "pine" or "palm" or "grass" or "insects" or "frog" or "bird" or "gull" or "eagle" or "otter" => "Biota",
+                _ => "Sfx"
+            };
+            if (cue.Bus != expected || AudioServer.GetBusIndex(cue.Bus) < 0)
+                throw new InvalidOperationException($"Invalid Foley bus {cue.Bus} for {id}");
             _cues.Add(id, cue);
             if (registry.HasSectionKey(id, "tool")) _tools.Add(registry.GetValue(id, "tool").AsString(), id);
             if (!registry.GetValue(id, "loop", false).AsBool()) continue;
@@ -84,6 +98,8 @@ public partial class Soundscape : Node3D
         _weather.Flash += OnFlash;
         _game.ToolController!.StrokeApplied += Stroke;
         Pipe.SimulationReset += Reset;
+        Pipe.DomainChanged += InvalidateWindow;
+        Pipe.SnapshotUpdated += OnSnapshot;
         Reset();
     }
 
@@ -95,11 +111,32 @@ public partial class Soundscape : Node3D
             PanningStrength = 1.65f, AttenuationFilterDb = -18, AttenuationFilterCutoffHz = 4700
         };
         AddChild(player);
-        return new Voice(player);
+        return new Voice(player, name);
+    }
+
+    private void OnSnapshot(long tick)
+    {
+        _awaitingWindow = false;
+        _sampleIn = 0;
+    }
+
+    private void InvalidateWindow(float previous)
+    {
+        _awaitingWindow = true;
+        foreach (var bed in _beds)
+            if (bed.IsWater) StopWater(bed);
+    }
+
+    private static void StopWater(Voice bed)
+    {
+        bed.Level = bed.Target = 0;
+        bed.Player.Stop();
+        bed.Player.VolumeDb = -90;
     }
 
     private void Reset()
     {
+        InvalidateWindow(Pipe.DomainMeters);
         _echoes.Clear();
         foreach (var bed in _beds) bed.Target = 0;
         foreach (var shot in _shots) shot.Retiring = true;
@@ -176,25 +213,33 @@ public partial class Soundscape : Node3D
         foreach (var bed in _beds) bed.Target = 0;
         var f = _field;
         f.Scan(_game, s);
-        float wind = Mathf.Clamp(Pipe.Parameters!.WindSpeed / 2.4f, 0, 1);
+        float speed = Pipe.Parameters!.WindSpeed;
+        float wind = Mathf.SmoothStep(0, 2.5f, speed);
+        // The weather presets top out at 2.5 m/s. Reserve a little
+        // headroom for player-driven gusts beyond the preset range.
+        float gust = .73f * Mathf.SmoothStep(1.85f, 2.65f, speed) + .27f * Mathf.SmoothStep(2.5f, 4.5f, speed);
         float day = Mathf.SmoothStep(-6, 8, _game.Lighting.SolarAltitude);
         float calm = 1 - Mathf.SmoothStep(1.25f, 3.2f, Mathf.Max(f.Rain, f.Snow));
-        Bed("wind", f.Breeze, .17f + .7f * wind, .87f + .25f * wind);
-        Bed("ridge", f.Ridge, wind * Mathf.SmoothStep(3, 32, s.MaxElevation), .8f + .35f * wind);
-        Bed("drizzle", f.RainCell, Mathf.SmoothStep(.025f, .8f, f.Rain) * (1 - .65f * Mathf.SmoothStep(1, 3, f.Rain)));
-        Bed("rain", f.RainCell, Mathf.SmoothStep(.64f, 3.6f, f.Rain), .94f + .13f * wind);
+        Bed("wind", f.Breeze, .054f * wind + .83f * gust, .94f + .14f * gust);
+        Bed("ridge", f.Ridge, gust * Mathf.SmoothStep(3, 32, s.MaxElevation), .94f + .17f * gust);
+        Bed("drizzle", f.RainCell, f.RainPresence * Mathf.SmoothStep(.025f, .8f, f.Rain)
+            * (1 - .65f * Mathf.SmoothStep(1, 3, f.Rain)));
+        Bed("rain", f.RainCell, f.RainPresence * Mathf.SmoothStep(.64f, 3.6f, f.Rain), .94f + .13f * wind);
         Bed("snow", f.SnowCell, Mathf.SmoothStep(.03f, .9f, f.Snow));
-        Bed("blizzard", f.SnowCell, Mathf.SmoothStep(.4f, 2, f.Snow) * wind, .88f + .24f * wind);
-        Bed("shore", f.Shore, .52f + .48f * wind);
-        Bed("brook", f.Brook, f.Flow);
-        Bed("current", f.Current, Mathf.Abs(Pipe.CurrentStrength));
+        Bed("blizzard", f.SnowCell, Mathf.SmoothStep(.4f, 2, f.Snow) * gust, .88f + .24f * wind);
+        if (!_awaitingWindow)
+        {
+            Bed("shore", f.Shore, .52f + .48f * wind);
+            Bed("brook", f.Brook, f.Flow);
+            Bed("current", f.Current, Mathf.Abs(Pipe.CurrentStrength));
+        }
         foreach (var (id, cue) in _cues)
         {
             if (cue.Species.Length == 0) continue;
             if (cue.Bed != null)
             {
                 var (cell, cover) = f.Foliage(cue.Species, id);
-                Bed(id, cell, cover * (.24f + .76f * wind), .91f + .2f * wind);
+                Bed(id, cell, cover * (.09f + .45f * wind + .46f * gust) * calm, .91f + .2f * wind);
             }
             else
             {
@@ -231,16 +276,23 @@ public partial class Soundscape : Node3D
         foreach (var bed in _beds)
         {
             var p = bed.Player;
+            if (bed.Target == 0 && bed.IsWater)
+            {
+                if (bed.Level != 0 || p.Playing) StopWater(bed);
+                continue;
+            }
             if (!p.Playing)
             {
                 if (bed.Target <= 0) continue;
                 p.GlobalPosition = bed.Point;
                 p.VolumeDb = -90;
-                p.Play(_rng.NextSingle() * (float)p.Stream.GetLength());
+                p.Play(bed.Breaker ? (float)(_game.SurfTime % p.Stream.GetLength())
+                               : _rng.NextSingle() * (float)p.Stream.GetLength());
             }
             if (bed.Target > 0) p.GlobalPosition = p.GlobalPosition.Lerp(bed.Point, blend);
-            p.PitchScale = Mathf.Lerp(p.PitchScale, bed.Pitch * (.985f + .015f * speed), blend);
-            Fade(bed, blend);
+            p.PitchScale = bed.Breaker ? 1 : Mathf.Lerp(p.PitchScale, bed.Pitch * (.985f + .015f * speed), blend);
+            // Release the previous board's rain quickly without cutting a waveform.
+            Fade(bed, bed.IsRain && bed.Target == 0 ? 1 - Mathf.Exp(-18 * dt) : blend);
         }
         foreach (var shot in _shots)
             if (shot.Player.Playing) Fade(shot, 1 - Mathf.Exp(-18 * dt));
@@ -269,6 +321,8 @@ public partial class Soundscape : Node3D
         _weather.Flash -= OnFlash;
         _game.ToolController!.StrokeApplied -= Stroke;
         Pipe.SimulationReset -= Reset;
+        Pipe.DomainChanged -= InvalidateWindow;
+        Pipe.SnapshotUpdated -= OnSnapshot;
         _ear.QueueFree();
     }
 }

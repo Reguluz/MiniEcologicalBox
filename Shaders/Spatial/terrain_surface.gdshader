@@ -6,7 +6,6 @@ global uniform vec4 light_phase;
 #include "toy_light.gdshaderinc"
 #include "cloud_light.gdshaderinc"
 
-uniform sampler2D state_water_tex : filter_linear, repeat_disable;
 uniform sampler2D state_climate_tex : filter_linear, repeat_disable;
 uniform float world_size = 64.0;
 uniform sampler2D state_env_tex : filter_linear, repeat_disable;
@@ -140,16 +139,14 @@ void vertex() {
 
 void fragment() {
     vec4 geo = sample_field(state_geo_tex, UV);
-    vec4 water = sample_field(state_water_tex, UV);
     vec4 climate = sample_field(state_climate_tex, UV);
     vec2 gradient = terrain_gradient(UV, world_size);
-    float slope_deg = degrees(atan(length(gradient)));
     vec3 world_normal = normalize(MODEL_NORMAL_MATRIX * vec3(-gradient.x, 1.0, -gradient.y));
     NORMAL = mat3(VIEW_MATRIX) * world_normal;
 
     float h = terrain_m(UV);
-    water.r = water_depth_at(UV,h);
-    float wet = max(climate.g, smoothstep(0.0, 0.12, water.r));
+    float depth_m = water_depth_at(UV,h);
+    float wet = max(climate.g, smoothstep(0.0, 0.12, depth_m));
     vec2 meters = (UV-0.5)*domain_m;
     vec2 p = meters * 0.25;
     // Rotate the metric noise bands independently of both simulation grids.
@@ -157,7 +154,7 @@ void fragment() {
     vec2 q = mat2(vec2(0.8,0.6), vec2(-0.6,0.8)) * meters;
     // In water a single square value-noise field used to control gravel,
     // tint AND slope classification. Its 4.35 m cells survived refraction.
-    float submerged = smoothstep(0.0,0.32,water.r);
+    float submerged = smoothstep(0.0,0.32,depth_m);
     vec2 bar = vec2(sand_noise(q*0.031+4.7),sand_noise(meters*0.043-8.2));
     vec2 bed_uv = meters + 4.2*bar;
     float shoal = sand_noise(bed_uv*vec2(0.049,0.088));
@@ -188,13 +185,13 @@ void fragment() {
     float fresh = 1.0 - aa_ramp(0.12, 0.52, climate.a);
     float green = gentle * fresh * aa_ramp(-1.0, 7.0, climate.r);
     float marsh = shore * green * aa_ramp(0.52, 0.88, wet) * aa_ramp(0.1, 0.42, sediment)
-                * (1.0 - aa_ramp(0.24, 0.62, water.r));
+                * (1.0 - aa_ramp(0.24, 0.62, depth_m));
     // Established cover also survives moderately dry soil. Keep the
     // broad meadow patches independent of the active window's resolution.
     float grove = smooth_grain(q*0.009 + vec2(broad_patch,patch)*0.36);
     float moisture = wet + 0.19 * cover + 0.24 * (grove-0.5) + 0.32 * organic + 0.16 * (broad_patch - 0.5);
     float turf = green * aa_ramp(0.18, 0.70, moisture)
-               * (1.0 - aa_ramp(0.015, 0.09, water.r));
+               * (1.0 - aa_ramp(0.015, 0.09, depth_m));
     turf = max(turf * (1.0 - shore), 0.78 * marsh) * smoothstep(0.025,0.68,cover);
     // Classify exposed ground from local temperature and retained soil
     // water. Established cover cannot turn a hot, dry sand sheet green.
@@ -205,7 +202,7 @@ void fragment() {
     float savanna = hot * (1.0-dryland) * (1.0-aa_ramp(0.41,0.60,wet));
     float cold = 1.0-aa_ramp(2.0,11.0,climate.r);
     turf *= (1.0-desert)*(1.0-0.65*savanna);
-    float mud = shore * aa_ramp(0.37, 0.84, wet) * (1.0 - aa_ramp(0.05, 0.32, water.r));
+    float mud = shore * aa_ramp(0.37, 0.84, wet) * (1.0 - aa_ramp(0.05, 0.32, depth_m));
     float loam = (1.0 - shore) * aa_ramp(0.10, 0.50, wet);
     loam = mix(loam,0.0,desert);
     float rock = max(aa_ramp(21.0, 43.0, incline), 1.0 - aa_ramp(0.01, 0.22, sediment));
@@ -243,6 +240,9 @@ void fragment() {
     vec3 w = max(abs(world_normal) - 0.22, vec3(0.0));
     w *= w;
     w *= w;
+    // Drop projections below a thousandth of the total contribution,
+    // then normalize again so flat colours keep their original energy.
+    w *= step(vec3(0.001 * dot(w,vec3(1.0))), w);
     w /= dot(w, vec3(1.0));
     vec4 paint = vec4(0.0);
     vec3 bump = vec3(0.0);
@@ -277,7 +277,7 @@ void fragment() {
     tint *= 1.0 + coverage[5] * vec3(0.47, 0.25, 0.075) * (iron-0.5);
     // Preserve the triplanar grains and slope normals. Warm oxide bands
     // and cool lichen bleach the exposed minerals as well as the ground litter.
-    float exposed = (1.0-snow)*(1.0-smoothstep(0.01,0.28,water.r));
+    float exposed = (1.0-snow)*(1.0-smoothstep(0.01,0.28,depth_m));
     float lightness = dot(tint,vec3(0.3,0.58,0.12));
     vec3 palette = mix(tint,tint*vec3(0.74,1.18,0.93),turf);
     palette = mix(palette,lightness*vec3(0.24,0.79,0.45)*(0.72+0.38*fleck),jungle*0.91);
@@ -292,8 +292,8 @@ void fragment() {
     vec2 caustic = p + 0.64*bar + vec2(0.42,-0.34)*wash;
     float web = abs(sin(2.7*caustic.x+sin(caustic.y*2.3+light_phase.x))
                   + sin(3.1*caustic.y+0.8*sin(caustic.x+light_phase.y)));
-    tint *= 1.0 + 0.36*(1.0-aa_ramp(0.0,0.18,web))*smoothstep(0.1,1.0,water.r)
-                  * exp(-water.r*0.24)*(1.0-smoothstep(0.55,1.95,footprint));
+    tint *= 1.0 + 0.36*(1.0-aa_ramp(0.0,0.18,web))*smoothstep(0.1,1.0,depth_m)
+                  * exp(-depth_m*0.24)*(1.0-smoothstep(0.55,1.95,footprint));
     tint *= 1.0 + 0.18 * coverage[5] * organic;
     // Resolve groups of crowns even after individual leaves become subpixel.
     float canopy = coverage[2] * smoothstep(0.3,2.6,footprint);
@@ -315,13 +315,14 @@ void fragment() {
     } else if (overlay_mode == 2) {
         tint = mix(tint, mix(vec3(0.12477, 0.32314, 0.68669), vec3(1.00000, 0.40724, 0.16203), aa_ramp(-8.0, 28.0, climate.r)), 0.58);
     } else if (overlay_mode == 3) {
+        float slope_deg = degrees(atan(length(gradient)));
         float level = h / 5.0;
         float edge = max(fwidth(level), 0.005);
         float line = 1.0 - smoothstep(0.0, edge, abs(fract(level + 0.5) - 0.5));
         tint = mix(tint, vec3(0.62396, 0.19120, 0.08022), 0.54 * aa_ramp(24.0, 40.0, slope_deg));
         tint = mix(tint, vec3(0.09990, 0.09759, 0.05613), 0.52 * line);
     }
-    float brush = brush_mask(UV) * (1.0 - smoothstep(0.04, 0.16, water.r));
+    float brush = brush_mask(UV) * (1.0 - smoothstep(0.04, 0.16, depth_m));
     ALBEDO = mix(clamp(tint, vec3(0.0), vec3(1.0)), brush_color.rgb, brush);
     float clear = (overlay_mode == 0 && !niche_active) ? 1.0 - brush : 0.0;
     snow_glaze = clear * snow;
@@ -329,7 +330,7 @@ void fragment() {
     EMISSION = brush * (brush_color.rgb * 0.43 + vec3(0.085));
     EMISSION += clear * flash_light(v_world_pos.xz) * (0.15 + 1.3 * ALBEDO);
     EMISSION += ground_fill(ALBEDO, world_normal.y);
-    EMISSION += clear * spring_light(texture(state_env_tex, UV).r) * (1.0 - smoothstep(0.0, 0.34, water.r));
+    EMISSION += clear * spring_light(texture(state_env_tex, UV).r) * (1.0 - smoothstep(0.0, 0.34, depth_m));
     ALBEDO *= mix(vec3(1.0),vec3(0.53,0.72,0.94),snow_glaze*storm_light.w);
     EMISSION += snow_glaze * (0.065 * tod_mist.rgb + 0.21 * edge_light(NORMAL, VIEW) * tod_rim.rgb);
     if (niche_active) {
