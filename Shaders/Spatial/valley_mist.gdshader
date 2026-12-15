@@ -9,38 +9,35 @@ uniform float blizzard;
 uniform vec2 advection;
 varying float layer;
 varying float altitude;
+varying vec2 mist_uv;
 
 void vertex() {
     layer = (float(INSTANCE_ID) + 0.5) * 0.25;
+    vec2 axis = INSTANCE_CUSTOM.xy;
+    vec2 metres = (UV-0.5)*domain_m - advection*(0.92+0.16*layer);
+    mist_uv = mat2(axis,vec2(-axis.y,axis.x))*metres/17.0 + INSTANCE_CUSTOM.zw;
     float bed = terrain_m(UV);
     altitude = bed + water_depth_at(UV,bed);
     VERTEX.y = altitude*relief(UV) + 0.09 + layer*(1.25+blizzard);
 }
 
-// Integer octave matrices preserve the period of the warped base grid.
-float mist_grain(vec2 p) {
-    ivec2 i = ivec2(floor(p));
-    ivec2 mask = ivec2(127);
-    vec2 f = smoothstep(vec2(0.0), vec2(1.0), fract(p));
-    float n = mix(mix(corner_noise(i & mask), corner_noise((i+ivec2(1,0)) & mask), f.x),
-                  mix(corner_noise((i+ivec2(0,1)) & mask), corner_noise((i+1) & mask), f.x), f.y);
-    return mix(n, 0.5, smoothstep(0.6, 1.5, length(fwidth(p))));
-}
-
 void fragment() {
     vec4 air = sample_field(weather_tex,UV);
     float fog = max(air.g,blizzard*smoothstep(0.0002,0.003,air.a)*0.65);
-    // Four slices of one continuous field. Warp in metric coordinates
-    // before sampling successively rotated octave axes.
-    vec2 p = ((UV-0.5)*domain_m-advection)/42.0;
-    mat2 turn = mat2(vec2(2.0,1.0),vec2(-1.0,2.0));
-    vec2 warp = vec2(mist_grain(p+0.23*layer),mist_grain(p.yx+17.1-0.14*layer));
-    p += 1.35*(warp-0.5);
-    float bank = 0.54*mist_grain(p)+0.28*mist_grain(turn*p+3.2)
-               + 0.13*mist_grain(turn*turn*p)+0.05*mist_grain(turn*turn*turn*p);
+    // Reuse the two long waves for sparse banks. Full integer hashes avoid
+    // a shared tile and the four frequencies do not share a lattice.
+    vec2 warp = vec2(smooth_grain(mist_uv*0.223607+9.3),
+                     smooth_grain(mist_uv.yx*0.317837-13.8));
+    float envelope = smoothstep(0.12,0.43,dot(warp,vec2(0.58,0.42)));
+    vec2 p = mist_uv + 3.4*(warp-0.5);
+    mat2 turn = mat2(vec2(0.8,0.6),vec2(-0.6,0.8));
+    vec2 q = turn*p;
+    float bank = 0.44*smooth_grain(p) + 0.31*smooth_grain(q*1.732051+3.2)
+               + 0.17*smooth_grain((turn*q)*3.141593-7.6)
+               + 0.08*smooth_grain((p*turn)*5.385165+17.4);
     float valley = 1.0-smoothstep(1.0,14.0,altitude-water_datum);
     float edge = 1.0-smoothstep(0.435,0.5,max(abs(UV.x-0.5),abs(UV.y-0.5)));
-    float column = smoothstep(0.12,0.82,bank+0.13*valley-0.32*layer);
+    float column = envelope*smoothstep(0.15,0.79,bank+0.13*valley-0.32*layer);
     // Finish derivative-dependent noise before discarding. Empty slices
     // need neither the cubic bed/water reconstruction nor a blend.
     if (fog * column * edge <= 0.0) discard;

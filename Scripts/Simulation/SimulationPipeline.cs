@@ -44,9 +44,16 @@ public partial class SimulationPipeline : Node
         if (_saveAfter == 0) return;
         _saveAfter = 0;
         using var config = new ConfigFile();
+        config.Load(EcoboxConfig); // Preserve unrelated settings from older versions.
         config.SetValue("terrain", "meters", _ecoboxMeters);
         var result = config.Save(EcoboxConfig);
         if (result != Error.Ok) GD.PushWarning($"Cannot save ecobox scale: {result}");
+    }
+
+    internal void RememberEcoboxScale(float meters)
+    {
+        _ecoboxMeters = meters;
+        _saveAfter = Time.GetTicksMsec() + 250;
     }
 
     private readonly List<ShaderMaterial> _surfaces = [];
@@ -85,7 +92,6 @@ public partial class SimulationPipeline : Node
 
     public int TerrainPresetCode { get; set; }
     public int TerrainSeed { get; internal set; }
-    public bool ObservationOnly { get; internal set; }
     public LatitudeClimate Climate { get; private set; } = new(35);
     public event Action? LatitudeChanged;
     private ScenarioDefinition? _board;
@@ -117,7 +123,7 @@ public partial class SimulationPipeline : Node
 
     public bool TrySetLatitude(float degrees)
     {
-        if (!_creative || ObservationOnly || !float.IsFinite(degrees) ||
+        if (!_creative || !float.IsFinite(degrees) ||
             _board?.IsCreative != true || GetParent<GameBootstrap>().Scenario != _board) return false;
         Climate = new LatitudeClimate(degrees);
         LatitudeChanged?.Invoke();
@@ -195,7 +201,8 @@ public partial class SimulationPipeline : Node
         _refreshAfter = 0;
         float old = DomainMeters;
         SaveEcoboxScale();
-        DomainMeters = ObservationOnly ? _ecoboxMeters : BasinMeters;
+        // SimulationReset applies the new climate later, so _board can still be the previous scene.
+        DomainMeters = GetParent<GameBootstrap>().Scenario?.IsCreative == true ? _ecoboxMeters : BasinMeters;
         Parameters!.CellLength = DomainMeters / _gridResolution;
         if (old != DomainMeters) UpdateDomain(old);
         _pendingStrokeReadback = false;
@@ -215,11 +222,7 @@ public partial class SimulationPipeline : Node
         if (meters == DomainMeters) return;
         float old = DomainMeters;
         DomainMeters = meters;
-        if (ObservationOnly)
-        {
-            _ecoboxMeters = meters;
-            _saveAfter = Time.GetTicksMsec() + 250;
-        }
+        if (_creative) RememberEcoboxScale(meters);
         Parameters!.CellLength = meters / _gridResolution;
         // Drop old-window summaries. No GPU readback in the drag path.
         _resetGeneration++;
@@ -245,7 +248,7 @@ public partial class SimulationPipeline : Node
 
     public void EnqueueToolStroke(ToolStrokeRequest request)
     {
-        if (ObservationOnly || _state == null || Clock == null || Parameters == null || Config == null) return;
+        if (_state == null || Clock == null || Parameters == null || Config == null) return;
         if (!ToolStrokeCommand.TryPack(request, _gridResolution, Parameters.CellLength, Config.SeaLevel, out var block))
         {
             GD.PushWarning($"Invalid stroke or unavailable kernel: {request.KernelOpId}");
@@ -471,7 +474,7 @@ public partial class SimulationPipeline : Node
             for (int i = 0; i < _atlas.Length; i++)
                 _atlas[i] = PingPongTexturePair.CreateTexture(_rd, 128, 128 * 7);
             _offsets = PingPongTexturePair.CreateTexture(_rd, block.GridRes);
-            _summaryOffsets = PingPongTexturePair.CreateTexture(_rd, block.DownsampleRes);
+            _summaryOffsets = PingPongTexturePair.CreateTexture(_rd, block.DownsampleRes, 2 * block.DownsampleRes);
             _forcing = PingPongTexturePair.CreateTexture(_rd, block.GridRes);
             _summaryA = PingPongTexturePair.CreateTexture(_rd, block.DownsampleRes);
             _summaryB = PingPongTexturePair.CreateTexture(_rd, block.DownsampleRes);
@@ -518,7 +521,7 @@ public partial class SimulationPipeline : Node
                 Pass.Moisture => CreateSet(shader, Geo.ReadRid, Water.ReadRid, Climate.ReadRid, Climate.WriteRid,
                     Weather.ReadRid, Weather.WriteRid, EnvMod.ReadRid, Reservoir.RidA),
                 Pass.Summary => CreateSet(shader, Geo.DisplayRid, Water.DisplayRid, Climate.DisplayRid,
-                    _summaryA, _summaryB, Weather.ReadRid, _summaryWeather, _offsets, _summaryOffsets),
+                    _summaryA, _summaryB, Weather.ReadRid, _summaryWeather, _offsets, _summaryOffsets, Current.DisplayRid),
                 Pass.Tool => CreateSet(shader, Geo.ReadRid, EnvMod.ReadRid, Water.ReadRid,
                     Geo.WriteRid, EnvMod.WriteRid, _forcing),
                 _ => throw new ArgumentOutOfRangeException(nameof(pass))
@@ -745,9 +748,11 @@ public partial class SimulationPipeline : Node
         {
             PublishWeather();
             Dispatch(Pass.Summary, resolution, 8);
+            var summary = _rd.TextureGetData(_summaryOffsets, 0);
+            int half = resolution * resolution * 16;
             return new SimulationSnapshot(tickIndex, simTime, resolution,
                 _rd.TextureGetData(_summaryA, 0), _rd.TextureGetData(_summaryB, 0),
-                _rd.TextureGetData(_summaryWeather, 0), _rd.TextureGetData(_summaryOffsets, 0));
+                _rd.TextureGetData(_summaryWeather, 0), summary.AsSpan(0, half), summary.AsSpan(half));
         }
 
         private void Dispatch(Pass pass, int resolution, int localSize = 16, WindowOp op = default, int rows = 0)

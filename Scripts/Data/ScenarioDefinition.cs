@@ -27,9 +27,10 @@ public partial class ScenarioDefinition : IdentifiableResource
     [Export] public float RequiredStabilitySeconds { get; set; } = 10;
     [Export] public GoalConditionDefinition[] Conditions { get; set; } = [];
     [Export(PropertyHint.MultilineText)] public string GuideHint { get; set; } = "";
-    public bool IsObservation => ModeId == "core:random_ecobox";
-    public bool HasGoals => !IsObservation && !IsCreative;
-    public bool IsCreative => ModeId == "core:creative_terrarium";
+    public const string SandboxId = "core:creative_terrarium";
+    public const string LegacyRandomId = "core:random_ecobox";
+    public bool IsCreative => ModeId is SandboxId or LegacyRandomId;
+    public bool HasGoals => !IsCreative;
 
     public override bool Validate(out string error)
     {

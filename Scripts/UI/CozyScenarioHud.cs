@@ -131,7 +131,7 @@ public partial class CozyScenarioHud : Control
         int i = 0;
         foreach (var s in game.Scenarios.All)
         {
-            var tab = Chip(header, s.IsObservation ? s.DisplayName : s.IsCreative ? "创造 · 生态瓶" : $"Demo {++i:00}",
+            var tab = Chip(header, s.IsCreative ? s.DisplayName : $"Demo {++i:00}",
                 () => { if (s.Id != Scenario.Id) game.SwitchScenario(s.Id); });
             tab.TooltipText = game.Climates.TryGet(s.TargetClimateId, out var profile)
                 ? $"{s.DisplayName}  ·  {profile.DisplayName}" : s.DisplayName;
@@ -152,6 +152,7 @@ public partial class CozyScenarioHud : Control
         var column = Column(Card("Recipe", 1, -22, 22), 10);
         var title = Row(column);
         _title = Text(title, "", 19, true);
+        BuildViewToggle(title);
         var toggle = Chip(title, "收起", null);
         toggle.Name = "Fold";
         _body = Column(column, 9);
@@ -190,24 +191,132 @@ public partial class CozyScenarioHud : Control
         Rebuild();
     }
 
+    private CanvasLayer _hudLayer = null!;
+    private Button _restore = null!;
+    private Tween? _fade;
+    private bool _viewing;
+
+    private void BuildViewToggle(Node row)
+    {
+        _hudLayer = GetParent<CanvasLayer>();
+        var hide = Chip(row, "隐藏界面  F1", () => SetViewing(true), Sage);
+        hide.Name = "HideInterface";
+        hide.TooltipText = "纯净观景  ·  按 F1 或 Esc 恢复界面";
+
+        // A sibling layer leaves exactly one hit target when the whole HUD is hidden.
+        var corner = new CanvasLayer { Name = "ViewCorner", Layer = _hudLayer.Layer + 1 };
+        _game.AddChild(corner);
+        _restore = Chip(corner, "显示界面  F1", () => SetViewing(false), new Color("fff8ea"));
+        _restore.Name = "RestoreInterface";
+        _restore.Theme = Theme;
+        _restore.Hide();
+        _restore.SetAnchorsAndOffsetsPreset(LayoutPreset.TopRight);
+        _restore.GrowHorizontal = GrowDirection.Begin;
+        _restore.OffsetRight = -18;
+        _restore.OffsetLeft = -154;
+        _restore.OffsetTop = 18;
+        _restore.OffsetBottom = 52;
+        _restore.MouseEntered += () => FadeRestore(1);
+        _restore.MouseExited += () => FadeRestore(0.08f);
+    }
+
+    private void FadeRestore(float alpha)
+    {
+        _fade?.Kill();
+        _fade = CreateTween();
+        _fade.TweenProperty(_restore, "modulate:a", alpha, 0.14);
+    }
+
+    private void SetViewing(bool viewing)
+    {
+        if (_viewing == viewing) return;
+        _viewing = viewing;
+        GetViewport().GuiReleaseFocus();
+        _game.ToolController!.SetViewing(viewing);
+        _game.Compass.ResetInteraction(Scenario.IsCreative);
+        _game.Compass.Visible = !viewing;
+        _game.Renderer!.SetOverlayVisible(!viewing);
+        if (viewing)
+        {
+            Highlight([]);
+            _game.Renderer.SetTutorial(default, default);
+            _guideAlpha = 0;
+        }
+        // Preserve each drawer, fold, banner and debug panel's own visibility.
+        _hudLayer.Visible = !viewing;
+        _fade?.Kill();
+        _restore.Modulate = new Color(1, 1, 1, 0.08f);
+        _restore.Visible = viewing;
+    }
+
     private PanelContainer _mixer = null!;
+    private const string ViewConfig = "user://view.cfg";
+    private ulong _saveFocusAfter;
+
+    private void BuildFocusControl(Node content)
+    {
+        using var config = new ConfigFile();
+        if (config.Load(ViewConfig) == Error.Ok)
+        {
+            var saved = config.GetValue("camera", "focus_width", 0f);
+            if (saved.VariantType is Variant.Type.Float or Variant.Type.Int && double.IsFinite(saved.AsDouble()))
+                _game.FocusWidth = (float)Math.Clamp(saved.AsDouble(), 0, 1);
+        }
+
+        var row = Row(content);
+        row.AddThemeConstantOverride("separation", 9);
+        Text(row, "对焦范围").CustomMinimumSize = new(84, 0);
+        var width = Put(row, new HSlider
+        {
+            Name = "FocusWidth", Value = Math.Round(100 * _game.FocusWidth), Step = 1,
+            Scrollable = false, CustomMinimumSize = new(146, 32), FocusMode = FocusModeEnum.None,
+            TooltipText = "保持画面中心清晰  ·  向右拉宽景深，从微缩移轴到全景清晰"
+        });
+        width.AddThemeStyleboxOverride("slider", Box(new Color("e1dfd3"), 4, 0, 4));
+        width.AddThemeStyleboxOverride("grabber_area", Box(new Color("669e94"), 4, 0, 4));
+        width.AddThemeStyleboxOverride("grabber_area_highlight", Box(new Color("45877b"), 4, 0, 4));
+        var value = Text(row, "", 15);
+        value.CustomMinimumSize = new(43, 0);
+        value.HorizontalAlignment = HorizontalAlignment.Right;
+        void Refresh() => value.Text = width.Value switch { 0 => "微缩", 100 => "全景", _ => $"{width.Value:0}%" };
+        width.ValueChanged += v =>
+        {
+            _game.FocusWidth = (float)v / 100;
+            _saveFocusAfter = Time.GetTicksMsec() + 250;
+            Refresh();
+        };
+        Chip(row, "默认", () => width.Value = 0, Sage);
+        Refresh();
+    }
+
+    private void SaveFocusWidth()
+    {
+        if (_saveFocusAfter == 0) return;
+        _saveFocusAfter = 0;
+        using var config = new ConfigFile();
+        config.Load(ViewConfig);
+        config.SetValue("camera", "focus_width", _game.FocusWidth);
+        var result = config.Save(ViewConfig);
+        if (result != Error.Ok) GD.PushWarning($"Cannot save focus width: {result}");
+    }
 
     private void BuildMixer(Node header)
     {
         var mix = _game.Audio.Mix;
         _mixer = Card("AudioMixer", 1, -408, 184, 22);
         _mixer.Hide();
-        var toggle = Chip(header, "", () =>
+        var toggle = Chip(header, "声音与景深", () =>
         {
             if (_guide.Visible) ShowGuide(false);
             _mixer.Visible = !_mixer.Visible;
         }, Sage);
         toggle.Name = "Volume";
-        toggle.TooltipText = "声音设置";
-        toggle.CustomMinimumSize = new(44, 34);
+        toggle.TooltipText = "调节音量与对焦范围";
+        toggle.CustomMinimumSize = new(126, 34);
+        toggle.Alignment = HorizontalAlignment.Right;
         toggle.Draw += () =>
         {
-            Vector2 c = toggle.Size / 2;
+            Vector2 c = new(23, toggle.Size.Y / 2);
             toggle.DrawColoredPolygon([c + new Vector2(-10,-3), c + new Vector2(-6,-3),
                 c + new Vector2(-1,-8), c + new Vector2(-1,8), c + new Vector2(-6,3), c + new Vector2(-10,3)], Ink);
             if (mix.Muted(0) || mix.Level(0) == 0)
@@ -220,7 +329,7 @@ public partial class CozyScenarioHud : Control
         };
         var content = Column(_mixer, 11);
         var heading = Row(content);
-        Text(heading, "声音设置", 19, true);
+        Text(heading, "声音与景深", 19, true);
         Chip(heading, "收起", _mixer.Hide);
         string[] labels = ["总音量", "天气音量", "水域海浪", "动植物音量", "工具与界面"];
         string[] colors = ["ca9251", "8496b3", "479dba", "6aa276", "b28b73"];
@@ -256,6 +365,7 @@ public partial class CozyScenarioHud : Control
             mute.Pressed += () => { mix.Set(i, mix.Level(i), !mix.Muted(i)); Refresh(); };
             Refresh();
         }
+        BuildFocusControl(content);
     }
 
     private PanelContainer _tutorial = null!;
@@ -403,6 +513,7 @@ public partial class CozyScenarioHud : Control
     }
 
     private HSlider _latitude = null!;
+    private Label _south = null!, _north = null!;
     private Label _latitudeReading = null!, _dayLength = null!, _zone = null!, _offsets = null!;
     private readonly ModRegistry<WeatherPresetDefinition> _weatherPresets = new();
     private Button? _auto;
@@ -416,8 +527,16 @@ public partial class CozyScenarioHud : Control
         var location = Column(Card("Latitude", 1, -22, -22, 24, bottom: true), 2);
         BuildScaleControl(location);
         var caption = Row(location);
-        _latitudeReading = Text(caption, "", 18, true);
-        _dayLength = Text(caption, "", 14);
+        Text(caption, "纬度", 16);
+        _south = Text(caption, "", 14);
+        _latitudeReading = Text(caption, "", 18);
+        _north = Text(caption, "", 14);
+        _south.CustomMinimumSize = _north.CustomMinimumSize = new(46, 0);
+        _latitudeReading.CustomMinimumSize = new(58, 0);
+        _south.HorizontalAlignment = _north.HorizontalAlignment =
+            _latitudeReading.HorizontalAlignment = HorizontalAlignment.Center;
+        _dayLength = Text(caption, "", 14, true);
+        _dayLength.HorizontalAlignment = HorizontalAlignment.Right;
         _zone = Text(location, "", 15);
         _offsets = Text(location, "", 14);
         _offsets.MouseFilter = MouseFilterEnum.Stop;
@@ -427,12 +546,22 @@ public partial class CozyScenarioHud : Control
         {
             Name = "LatitudeSlider", MinValue = -LatitudeClimate.Limit, MaxValue = LatitudeClimate.Limit,
             Step = 0.1, TickCount = 9, SizeFlagsHorizontal = SizeFlags.ExpandFill, CustomMinimumSize = new(225, 30), FocusMode = FocusModeEnum.None,
-            TooltipText = "沿南北方向移动生态盒  ·  纬度决定基温、光照与昼长"
+            TooltipText = "拖动调节纬度，滚轮每格 1°  ·  纬度决定基温、光照与昼长"
         });
         _latitude.AddThemeStyleboxOverride("slider", Box(new Color("ccdcd7"), 4, 0, 4));
         _latitude.AddThemeStyleboxOverride("grabber_area", Box(new Color("669e94"), 4, 0, 4));
         _latitude.AddThemeStyleboxOverride("grabber_area_highlight", Box(new Color("45877b"), 4, 0, 4));
         _latitude.Scrollable = false;
+        _latitude.MouseEntered += () => _game.Compass.Hovering = Scenario.IsCreative;
+        _latitude.MouseExited += () => _game.Compass.Hovering = false;
+        _latitude.GuiInput += input =>
+        {
+            if (!Scenario.IsCreative || input is not InputEventMouseButton
+                { Pressed: true, ButtonIndex: MouseButton.WheelUp or MouseButton.WheelDown } wheel) return;
+            _latitude.Value += (wheel.ButtonIndex == MouseButton.WheelUp ? 1 : -1) *
+                (wheel.Factor > 0 ? wheel.Factor : 1);
+            _latitude.AcceptEvent();
+        };
         _latitude.ValueChanged += value =>
         {
             if (!_game.TrySetLatitude((float)value)) _latitude.SetValueNoSignal(Pipeline.Climate.Degrees);
@@ -480,12 +609,19 @@ public partial class CozyScenarioHud : Control
             int n = Pipeline.ActivePixels;
             _pixels.Text = $"{n} × {n}   ·   {SimulationPipeline.PixelMeters:0.0} m/px";
         }
+        if (Scenario.IsCreative)
+        {
+            float alpha = _game.Compass.VisibilityWeight * 0.55f;
+            _south.Modulate = _north.Modulate = new Color(1, 1, 1, alpha);
+        }
         if (_lastLatitude != clock.Latitude)
         {
             _lastLatitude = clock.Latitude;
             _latitude.SetValueNoSignal(clock.Latitude);
             var band = Pipeline.Climate;
-            _latitudeReading.Text = (Scenario.IsCreative ? "纬度   " : "纬度锁定   ") + TimeOfDay.FormatLatitude(band.Degrees);
+            _south.Text = TimeOfDay.FormatLatitude(band.Degrees - 10);
+            _north.Text = TimeOfDay.FormatLatitude(band.Degrees + 10);
+            _latitudeReading.Text = (Scenario.IsCreative ? "" : "锁定   ") + TimeOfDay.FormatLatitude(band.Degrees);
             _zone.Text = $"{band.Zone}  ·  海平面 {band.SeaLevelC:0.0} °C   ({band.SeaLevelC - band.RangeC:0.#}～{band.SeaLevelC + band.RangeC:0.#})";
             _offsets.Text = "运行模拟后显示气温偏移";
             if (clock.Initialized) _dayLength.Text = clock.DaylightHours switch
@@ -504,6 +640,7 @@ public partial class CozyScenarioHud : Control
     public override void _ExitTree()
     {
         if (_game == null) return;
+        SaveFocusWidth();
         _game.ToolController!.StrokeApplied -= TrackStep;
         _game.Goals.ScenarioCompleted -= Celebrate;
         Pipeline.SimulationReset -= Rebuild;
@@ -521,6 +658,8 @@ public partial class CozyScenarioHud : Control
 
     private void Rebuild()
     {
+        SetViewing(false);
+        _mixer.Hide();
         Highlight([]);
         _toast.Hide();
         _banner.Hide();
@@ -541,26 +680,23 @@ public partial class CozyScenarioHud : Control
         _metrics.Visible = Scenario.HasGoals;
         _latitude.Editable = Scenario.IsCreative;
         _latitude.GetParent<Control>().Visible = Scenario.IsCreative;
-        _game.Compass.Dragging = false;
+        _south.Visible = _north.Visible = Scenario.IsCreative;
+        _game.Compass.ResetInteraction(Scenario.IsCreative);
+        _game.Compass.Hovering = Scenario.IsCreative && GetViewport().GuiGetHoveredControl() == _latitude;
         _lastLatitude = float.NaN;
         _offsets.TooltipText = (Scenario.HasGoals ? "目标区" : "全盘") +
             "上次模拟快照的平均偏移。风含海陆热容差，地形含海拔与焚风，天气含温泉。";
         UpdateDayControls();
-        if (Scenario.IsObservation)
+        _title.Text = !Scenario.IsCreative ? Scenario.DisplayName :
+            Pipeline.TerrainSeed == 0 ? "沙盒  ·  默认生态" : $"沙盒  ·  种子 {Pipeline.TerrainSeed}";
+        _title.TooltipText = "";
+        if (Pipeline.TerrainSeed > 0)
         {
-            _title.Text = "纯观察  ·  自然演替";
-            Text(_body, $"种子   {Pipeline.TerrainSeed}", 16);
-            Text(_body, $"基温   {Pipeline.Climate.SeaLevelC:0.#} °C     降水   {Climate.BasePrecipitation * 1000:0.00} mm/s", 15);
-            Text(_body, $"风速   {Climate.WindSpeed:0.00} m/s     海水盐度   {Climate.SeaSalinity:P0}", 15);
-            string kind = Pipeline.CurrentStrength > 0 ? "暖流" : "寒流";
-            Text(_body, $"海界来流   {kind}向{GameBootstrap.Bearing(Pipeline.CurrentDirection)}  ·  仅通水处生效", 15);
-            Chip(_body, "重置当前生态盒", Pipeline.ResetSimulation, Sage).TooltipText =
-                "Backspace  ·  保留种子、气候与尺度，从第 0 步重新演替";
-            Chip(_body, "随机换一盒  /  新种子", () => _game.SwitchScenario(Scenario.Id), Honey);
-            SpeciesMonitor();
-            return;
+            string kind = Scenario.CurrentStrength > 0 ? "暖流" : "寒流";
+            _title.TooltipText = $"初始海水盐度 {Scenario.SeaSalinity:P0}  ·  {kind}向{GameBootstrap.Bearing(Scenario.CurrentDirection)}";
+            _title.MouseFilter = MouseFilterEnum.Pass;
         }
-        _title.Text = Scenario.IsCreative ? "自制生态瓶" : Scenario.DisplayName;
+        else _title.MouseFilter = MouseFilterEnum.Ignore;
         if (_game.Goals.Target is { } target)
         {
             ClimateCard(target);
@@ -723,8 +859,9 @@ public partial class CozyScenarioHud : Control
     public override void _Process(double delta)
     {
         if (_game == null) return;
+        if (_saveFocusAfter != 0 && Time.GetTicksMsec() >= _saveFocusAfter) SaveFocusWidth();
         UpdateDayControls();
-        AnimateTutorial((float)delta);
+        if (!_viewing) AnimateTutorial((float)delta);
         if (_metrics.Visible)
         {
             double duration = Math.Max(0.01f, Scenario.RequiredStabilitySeconds);
@@ -732,11 +869,18 @@ public partial class CozyScenarioHud : Control
             _hold.Value = _game.Goals.Completed ? 1 : Mathf.MoveToward(_hold.Value, target, delta * 8 / duration);
         }
         foreach (var sync in _sync) sync();
-        if (_toastTime > 0 && (_toastTime -= delta) <= 0) _toast.Hide();
+        if (!_viewing && _toastTime > 0 && (_toastTime -= delta) <= 0) _toast.Hide();
     }
 
     private void Creative()
     {
+        var actions = Row(_body);
+        Chip(actions, "回到初始", _game.RestoreSandbox, Sage).TooltipText =
+            "清除种子和编辑，恢复 256 m 默认溪谷、北纬 38° 和闭环玻璃缸";
+        Chip(actions, "重置当前", Pipeline.ResetSimulation).TooltipText =
+            "Backspace  ·  保留种子与尺度，清除编辑，从当前盒的初始地形和气候重新演替";
+        Chip(actions, "随机", _game.RandomizeSandbox, Honey).TooltipText =
+            "保留尺度，换一颗新种子生成地貌与气候，仍可编辑和调纬";
         var demos = Row(_body);
         Text(demos, "开放海域", 15);
         _weatherPresets.Clear();
@@ -801,15 +945,18 @@ public partial class CozyScenarioHud : Control
 
     private void SpeciesMonitor()
     {
+        // At 720p the expanded list shares the right rail with the latitude panel.
+        var settings = _body.GetChildren().OfType<Control>().Skip(1).ToArray();
         var monitor = Chip(_body, $"物种监测  ·  {Ecology.Species.Count} 种    ＋", null, Sage);
         var scroll = Put(_body, new ScrollContainer
         {
-            Visible = false, CustomMinimumSize = new(280, 300),
+            Visible = false, CustomMinimumSize = new(280, 235),
             HorizontalScrollMode = ScrollContainer.ScrollMode.Disabled, MouseForcePassScrollEvents = false
         });
         monitor.Pressed += () =>
         {
             scroll.Visible = !scroll.Visible;
+            foreach (var setting in settings) setting.Visible = !scroll.Visible;
             monitor.Text = $"物种监测  ·  {Ecology.Species.Count} 种    " + (scroll.Visible ? "－" : "＋");
             Highlight([]);
         };
@@ -843,6 +990,7 @@ public partial class CozyScenarioHud : Control
             game_version = string.IsNullOrWhiteSpace(version) ? "0.1.0" : version,
             source_scenario_id = Scenario.Id, container_style_id = style.Id,
             boundary_policy_id = Climate.BoundaryPolicyId, terrain_preset_code = Pipeline.TerrainPresetCode,
+            terrain_seed = Pipeline.TerrainSeed,
             grid_resolution = Pipeline.Config!.GridResolution,
             world_size_meters = Pipeline.DomainMeters,
             environment = new
@@ -853,7 +1001,7 @@ public partial class CozyScenarioHud : Control
                 current_source_m = new[] { Pipeline.CurrentSourceMeters.X, Pipeline.CurrentSourceMeters.Y },
                 wind_direction = new[] { direction.X, direction.Y },
                 wind_speed = Climate.WindSpeed, base_precipitation = Climate.BasePrecipitation,
-                sea_level_m = Pipeline.Config.SeaLevel
+                sea_level_m = Pipeline.Config.SeaLevel, sea_salinity = Climate.SeaSalinity
             },
             required_mods = mods, notes = Scenario.GuideHint, state_snapshot_file = ""
         };
@@ -943,12 +1091,26 @@ public partial class CozyScenarioHud : Control
 
     public override void _Input(InputEvent e)
     {
-        if (_mixer is { Visible: true } && e is InputEventKey { Keycode: Key.Escape, Pressed: true })
+        if (_game == null || e is not InputEventKey { Pressed: true } key) return;
+        if (key.Keycode == Key.F1 || (_viewing && key.Keycode == Key.Escape))
+        {
+            if (!key.Echo) SetViewing(!_viewing);
+            GetViewport().SetInputAsHandled();
+            return;
+        }
+        if (_viewing)
+        {
+            if (key.Keycode != Key.R)
+                GetViewport().SetInputAsHandled();
+            return;
+        }
+        if (key.Keycode != Key.Escape || key.Echo) return;
+        if (_mixer.Visible)
         {
             _mixer.Hide();
             GetViewport().SetInputAsHandled();
         }
-        if (_guide is { Visible: true } && e is InputEventKey { Keycode: Key.Escape, Pressed: true })
+        else if (_guide.Visible)
         {
             ShowGuide(false);
             GetViewport().SetInputAsHandled();
@@ -1016,7 +1178,7 @@ public partial class CozyScenarioHud : Control
                 desc.AddThemeColorOverride("font_color", new Color("615b50"));
             }
         }
-        Entry(tools, "93bacc", "纬度与来风  ·  从哪里吹来", "仅创造生态瓶可迁移纬度。关卡纬度固定，随机盒随种子确定。沿罗盘拖 C，来自赤道的风偏暖，来自极地的风偏冷，南北半球相反。山地可冷到海平面温区以下。");
+        Entry(tools, "93bacc", "纬度与来风  ·  从哪里吹来", "沙盒可拖动或滚轮调纬，随机生成后也能修改。教学关卡纬度固定。沿罗盘拖 C，来自赤道的风偏暖，来自极地的风偏冷，南北半球相反。山地可冷到海平面温区以下。");
         Entry(tools, "57afbf", "洋流  ·  暖橙与冷蓝", "G 从海平面下的水域起笔，拖向下游，Alt 选寒流。每次重设一处来源。筑堤或抬山可截流，开渠灌水后可复通。海风会把水汽和冷暖带上岸。");
         Entry(tools, "57afbf", "雪线供水与溢流", "山顶凝霜，雪底缓慢排水。下游遇堤先蓄湖，持续来水会漫顶并冲刷松土。闭环瓶的供水受瓶内水量限制。");
     }

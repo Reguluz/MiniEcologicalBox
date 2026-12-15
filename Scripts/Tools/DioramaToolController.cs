@@ -15,7 +15,9 @@ public partial class DioramaToolController : Node
     public string CategoryId { get; private set; } = "";
     private readonly Dictionary<string, Button> _tabs = new();
     private string[] _recommended = [];
-    public ToolDefinition? ActiveTool { get; private set; }
+    private bool _viewing;
+    private ToolDefinition? _selected;
+    public ToolDefinition? ActiveTool => _viewing ? null : _selected;
     public float RadiusMeters { get; private set; }
     public bool Reverse => ActiveTool?.SupportsReverseMode == true && (_reverse != _alt);
 
@@ -163,9 +165,9 @@ public partial class DioramaToolController : Node
     {
         EndStroke();
         HideBrush();
-        ActiveTool = _pipeline.ObservationOnly || id == null ? null : Tools.GetOrDefault(id);
-        if (ActiveTool != null) CategoryId = ActiveTool.CategoryId;
-        RadiusMeters = ActiveTool?.DefaultRadiusMeters ?? 0;
+        _selected = id == null ? null : Tools.GetOrDefault(id);
+        if (_selected != null) CategoryId = _selected.CategoryId;
+        RadiusMeters = _selected?.DefaultRadiusMeters ?? 0;
         _reverse = false;
         UpdateDock();
     }
@@ -174,7 +176,16 @@ public partial class DioramaToolController : Node
     {
         EndStroke();
         _alt = false;
-        _dock.GetParent<Control>().Visible = !_pipeline.ObservationOnly;
+    }
+
+    internal void SetViewing(bool viewing)
+    {
+        // Never resume a held stroke. Keep the selected tool, radius and mode.
+        EndStroke();
+        HideBrush();
+        _viewing = viewing;
+        _alt = !viewing && Input.IsKeyPressed(Key.Alt);
+        UpdateDock();
     }
 
     private void ToggleMode()
@@ -215,7 +226,7 @@ public partial class DioramaToolController : Node
 
     public override void _Input(InputEvent @event)
     {
-        if (_dock == null || _pipeline.ObservationOnly) return;
+        if (_viewing || _dock == null) return;
         // A release over a Control never reaches _UnhandledInput.
         if (@event is InputEventMouseButton { ButtonIndex: MouseButton.Left, Pressed: false } release)
         {
@@ -238,7 +249,7 @@ public partial class DioramaToolController : Node
 
     public override void _UnhandledInput(InputEvent @event)
     {
-        if (_dock == null || _pipeline.ObservationOnly) return;
+        if (_viewing || _dock == null) return;
         if (@event is InputEventKey { Pressed: true } key)
         {
             if (key.Keycode == Key.Escape && ActiveTool != null)
@@ -306,6 +317,7 @@ public partial class DioramaToolController : Node
 
     public override void _Process(double delta)
     {
+        if (_viewing) return;
         if (_guidedTool != null)
         {
             float pulse = 0.72f + 0.27f * Mathf.Sin(Time.GetTicksMsec() * 0.0036f);

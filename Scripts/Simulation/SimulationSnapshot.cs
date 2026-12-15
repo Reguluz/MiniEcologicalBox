@@ -29,17 +29,20 @@ public sealed class SimulationSnapshot
     public float MeanTemperatureC { get; }
     // Wind, relief, water current and weather/geothermal contributions in °C.
     public Vector4[] ThermalOffsets { get; }
+    public Vector2 DominantCurrent { get; }
+    public float[] SurfacePeaks { get; }
     public int WetCellCount { get; }
     public int SnowCellCount { get; }
 
     public SimulationSnapshot(long tickIndex, double simTime, int resolution,
         ReadOnlySpan<byte> summaryPhysA, ReadOnlySpan<byte> summaryPhysB, ReadOnlySpan<byte> weather = default,
-        ReadOnlySpan<byte> offsets = default)
+        ReadOnlySpan<byte> offsets = default, ReadOnlySpan<byte> extrema = default)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(resolution);
         int count = checked(resolution * resolution);
         if (summaryPhysA.Length != checked(count * 4 * sizeof(float)) || summaryPhysB.Length != summaryPhysA.Length ||
-            (!weather.IsEmpty && weather.Length != summaryPhysA.Length) || (!offsets.IsEmpty && offsets.Length != summaryPhysA.Length))
+            (!weather.IsEmpty && weather.Length != summaryPhysA.Length) || (!offsets.IsEmpty && offsets.Length != summaryPhysA.Length) ||
+            (!extrema.IsEmpty && extrema.Length != summaryPhysA.Length))
             throw new ArgumentException("Expected complete RGBA32F summary textures.");
 
         TickIndex = tickIndex;
@@ -59,6 +62,9 @@ public sealed class SimulationSnapshot
         FogDensity = new float[count];
         ThermalOffsets = offsets.IsEmpty ? new Vector4[count] : MemoryMarshal.Cast<byte, Vector4>(offsets).ToArray();
         var conditions = MemoryMarshal.Cast<byte, float>(weather);
+        var maxima = MemoryMarshal.Cast<byte, Vector4>(extrema);
+        SurfacePeaks = maxima.IsEmpty ? [] : new float[count];
+        float strongest = 0.001f;
 
         var a = MemoryMarshal.Cast<byte, float>(summaryPhysA);
         var b = MemoryMarshal.Cast<byte, float>(summaryPhysB);
@@ -70,6 +76,17 @@ public sealed class SimulationSnapshot
             SedimentHeight[i] = a[offset + 1];
             WaterDepth[i] = a[offset + 2];
             SlopeDegrees[i] = a[offset + 3];
+            if (!maxima.IsEmpty)
+            {
+                var m = maxima[i];
+                SurfacePeaks[i] = float.IsFinite(m.W) ? m.W : SurfaceHeight[i] + WaterDepth[i];
+                var direction = new Vector2(m.X, m.Y);
+                if (m.Z > strongest && float.IsFinite(m.Z) && direction.LengthSquared() is > 0.5f and < 1.5f)
+                {
+                    strongest = m.Z;
+                    DominantCurrent = direction.Normalized();
+                }
+            }
             TemperatureC[i] = b[offset];
             SoilMoisture[i] = b[offset + 1];
             Salinity[i] = b[offset + 2];

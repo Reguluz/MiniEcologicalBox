@@ -6,6 +6,23 @@ namespace InModifiedYear.Tools;
 
 public static class DioramaRayPicker
 {
+    internal static float Relief(Vector3 p, float size, float scale, float domain)
+    {
+        float extent = SimulationPipeline.BasinMeters / domain;
+        float radius2 = (p.X*p.X + p.Z*p.Z) / (size*size);
+        return scale * Mathf.Pow(Mathf.Min(1, extent*extent + 3*radius2), 0.28f);
+    }
+
+    // Match field_sampling.gdshaderinc and the cutaway water vertex height.
+    internal static float SurfaceHeight(SimulationSnapshot snapshot, Vector3 p, float size,
+        float floor, float scale, float domain, bool includeWater)
+    {
+        snapshot.SampleWorld(p.X, p.Z, size, out float ground, out _, out float depth,
+            out _, out _, out _, out _, out _);
+        float local = Relief(p, size, scale, domain);
+        return Mathf.Max(floor + 0.25f, ground * local) + (includeWater ? depth * local : 0);
+    }
+
     public static bool TryPick(Camera3D camera, Vector2 screenPos, DioramaConfig config,
         SimulationSnapshot? snapshot, bool includeWaterSurface, out Vector3 hitLocalPos, out Vector2 hitUv, float? displayHeightScale = null, float domain = SimulationPipeline.BasinMeters)
     {
@@ -38,12 +55,7 @@ public static class DioramaRayPicker
             float Clearance(float t)
             {
                 Vector3 p = origin + ray * t;
-                snapshot.SampleWorld(p.X, p.Z, size, out float ground, out _, out float depth,
-                    out _, out _, out _, out _, out _);
-                float extent = SimulationPipeline.BasinMeters / domain;
-                float radius2 = (p.X*p.X + p.Z*p.Z) / (size*size);
-                float local = scale * Mathf.Pow(Mathf.Min(1, extent*extent + 3*radius2), 0.28f);
-                return p.Y - Mathf.Max(floor + 0.25f, ground * local) - (includeWaterSurface ? depth * local : 0);
+                return p.Y - SurfaceHeight(snapshot, p, size, floor, scale, domain, includeWaterSurface);
             }
 
             // Entering below the surface hits the cutaway wall, which cannot be painted.
@@ -53,7 +65,7 @@ public static class DioramaRayPicker
             while (i <= 64 && Clearance(near + i * step) > 0) i++;
             if (i > 64) return false;
             float hi = near + i * step, lo = hi - step;
-            for (int j = 0; j < 6; j++)
+            for (int j = 0; j < 10; j++)
             {
                 float mid = 0.5f * (lo + hi);
                 if (Clearance(mid) > 0) lo = mid;
