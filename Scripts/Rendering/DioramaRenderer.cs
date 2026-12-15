@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using Godot;
+using InModifiedYear.Core;
 using InModifiedYear.Data;
 using InModifiedYear.Ecology;
 using InModifiedYear.Modding;
@@ -359,9 +360,37 @@ public partial class DioramaRenderer : Node3D
 
     private double _reefSeconds;
 
+    // Collapse times and strengths in render_foley.py, bracketed by the
+    // last and first breakers of the neighbouring 26-second loops.
+    private static readonly (double Time, float Strength)[] Breakers =
+    [
+        (22.49 - 26, .64f), (1.10, .94f), (3.62, .53f), (8.59, .78f),
+        (12.38, 1f), (14.57, .48f), (19.28, .89f), (22.49, .64f), (26 + 1.10, .94f)
+    ];
+
+    private static Vector2 BreakerPhase(double seconds)
+    {
+        double t = seconds % 26;
+        int i = 1;
+        while (t >= Breakers[i].Time) i++;
+        var a = Breakers[i - 1];
+        var b = Breakers[i];
+        float span = (float)(b.Time - a.Time);
+        float u = (float)(t - a.Time) / span;
+        float ease = u * u * (3 - 2 * u);
+        // Hermite interpolation with the same speed at every arrival.
+        return new(ease + .25f * span * (u - ease), Mathf.Lerp(a.Strength, b.Strength, ease));
+    }
+
     public override void _Process(double delta)
     {
         SelectGeometry();
+        if (_water != null && Pipeline?.Parameters is { } climate && GetParent() is GameBootstrap game)
+        {
+            var wave = BreakerPhase(game.SurfTime);
+            _water.SetShaderParameter("surf", new Vector4(wave.X, wave.Y,
+                Mathf.SmoothStep(0, 2.5f, climate.WindSpeed), climate.BoundaryPolicyId == "core:open_sea" ? 1 : 0));
+        }
         if (_reef != null && Pipeline?.Clock is { } clock)
         {
             _reefSeconds += delta * clock.SpeedMultiplier;

@@ -25,6 +25,7 @@ public partial class Soundscape : Node3D
         internal float Level, Target, Pitch = 1;
         internal Vector3 Point;
         internal readonly bool IsWater = id is "shore" or "brook" or "current";
+        internal readonly bool Marine = id is "shore" or "current";
         internal readonly bool IsRain = id is "drizzle" or "rain";
         internal readonly bool Breaker = id == "shore";
         internal bool Retiring;
@@ -110,8 +111,16 @@ public partial class Soundscape : Node3D
             Name = name, UnitSize = 39, MaxDb = 0, VolumeDb = -90,
             PanningStrength = 1.65f, AttenuationFilterDb = -18, AttenuationFilterCutoffHz = 4700
         };
+        var voice = new Voice(player, name);
+        if (voice.Marine)
+        {
+            // A broad source, with less near-field gain and lateral swing
+            // as the nearest beach cell changes under the orbit camera.
+            player.UnitSize = voice.Breaker ? 34 : 28;
+            player.PanningStrength = voice.Breaker ? 1.1f : .8f;
+        }
         AddChild(player);
-        return new Voice(player, name);
+        return voice;
     }
 
     private void OnSnapshot(long tick)
@@ -229,9 +238,10 @@ public partial class Soundscape : Node3D
         Bed("blizzard", f.SnowCell, Mathf.SmoothStep(.4f, 2, f.Snow) * gust, .88f + .24f * wind);
         if (!_awaitingWindow)
         {
-            Bed("shore", f.Shore, .52f + .48f * wind);
+            float surf = (.50f + .36f * wind + .14f * gust) * (.68f + .32f * f.Exposure);
+            Bed("shore", f.Shore, surf);
             Bed("brook", f.Brook, f.Flow);
-            Bed("current", f.Current, Mathf.Abs(Pipe.CurrentStrength));
+            Bed("current", f.Current, f.CurrentLevel * (1 - .30f * surf));
         }
         foreach (var (id, cue) in _cues)
         {
@@ -311,7 +321,10 @@ public partial class Soundscape : Node3D
             return;
         }
         float far = Mathf.SmoothStep(18, 115, p.GlobalPosition.DistanceTo(_ear.GlobalPosition));
-        p.AttenuationFilterCutoffHz = Mathf.Lerp(7800, 1900, Mathf.Max(far, _scale));
+        float distance = Mathf.Max(far, _scale);
+        p.AttenuationFilterCutoffHz = voice.Marine
+            ? Mathf.Lerp(voice.Breaker ? 4700 : 2200, voice.Breaker ? 1550 : 850, distance)
+            : Mathf.Lerp(7800, 1900, distance);
         p.VolumeDb = Mathf.LinearToDb(Mathf.Max(.00003f, voice.Level));
     }
 

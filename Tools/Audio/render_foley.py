@@ -10,8 +10,21 @@ from scipy.signal import butter, sosfilt
 OUT = Path(__file__).resolve().parents[2] / 'Resources' / 'Audio'
 OUT.mkdir(exist_ok=True, parents=True)
 SR = 32000
-rng = np.random.default_rng(18047)
-u = rng.uniform
+
+
+def foley_stream(offset):
+    # PCG64 checkpoints in the original bank. Keep every non-marine take
+    # bit-identical when changing the duration or grain density of the sea.
+    stream = np.random.Generator(np.random.PCG64(18047))
+    stream.bit_generator.advance(offset)
+    return stream
+
+
+rng = foley_stream(0)
+
+
+def u(*args):
+    return rng.uniform(*args)
 
 
 def time(seconds):
@@ -73,11 +86,55 @@ def write(name, y, loop=False):
     wavfile.write(OUT / (name+'.wav'), SR, np.round(y*32767).astype('<i2'))
 
 
+def ocean():
+    # The extra second is the equal-power overlap in write(). Wrap each
+    # envelope through it so a draining wave can cross the splice intact.
+    period = 26
+    t = time(period + 1)
+    body, foam, drain = np.zeros((3, t.size))
+    # Time of collapse (also used by DioramaRenderer), energy and spread.
+    for arrival, strength, width in [
+            (1.10, .94, 1.12), (3.62, .53, .83), (8.59, .78, 1.04),
+            (12.38, 1.0, 1.18), (14.57, .48, .76), (19.28, .89, 1.05),
+            (22.49, .64, .93)]:
+        age = ((t - arrival + period/2) % period - period/2) / width
+
+        def pulse(center, attack, release):
+            d = age - center
+            return np.exp(-.5 * (d / np.where(d < 0, attack, release))**2)
+
+        body += strength * pulse(-.24, .69, .84)
+        # A crest folds in patches along the beach. Shorter eddies lose
+        # their top end first, leaving a longer, quieter return over sand.
+        for offset in (-.18, .02, .21, .43):
+            foam += strength * u(.17, .45) * pulse(offset + u(-.09, .09), u(.07, .19), u(.21, .61))
+        drain += strength**.7 * pulse(u(1.05, 1.52), .49, u(.74, 1.3))
+
+    roll = band(t, 82, 238) * (.17 + body)
+    fold = band(t, 225, 635) * (.09 + .45*body + .32*foam)
+    froth = band(t, 590, 1770) * (.05 + .44*foam + .17*drain)
+    sand = band(t, 1280, 3310) * (.13*foam + .21*drain) * (.54 + plume(t, .09))
+    # Dense, short pressure bursts, without the pitched chirps of the brook.
+    fizz = grains(t, 480, 1220, .012, 'air') * (.135*foam + .074*drain)
+    surf = roll + fold + froth + sand + fizz
+    write('shore', sosfilt(butter(4, 3500, fs=SR, output='sos'), surf), True)
+
+    # A slower, submerged layer. No impact envelope or shared loop length.
+    t = time(24)
+    eddy = plume(t, 2.9)
+    flow = band(t, 60, 134) * (.66 + .37*eddy)
+    flow += band(t, 134, 315) * (.18 + .18*plume(t, 1.4))
+    flow += band(t, 310, 730) * (.045 + .08*eddy)
+    write('current', flow, True)
+
+
 for name, low, high, bright, step in [
     ('wind', 90, 560, 1600, 1.7), ('ridge', 53, 270, 720, 1.15),
-    ('blizzard', 75, 415, 2300, .65), ('current', 48, 143, 408, 2.5),
+    ('blizzard', 75, 415, 2300, .65),
     ('leaves', 460, 1700, 4800, .49), ('pine', 245, 1010, 2880, 1.18),
     ('palm', 230, 910, 3550, .36), ('grass', 680, 2480, 5650, .32)]:
+    if name == 'leaves':
+        rng = foley_stream(12838384)
     t = time(u(13, 19))
     gust = plume(t, step)
     body, breath = band(t, low, high), band(t, high, bright)
@@ -116,13 +173,10 @@ for name, rate, freq, bed in [('drizzle', 55, 1700, .38), ('rain', 455, 1220, 1.
         y += grains(t, rate, freq, .006, 'water')*(1 if name == 'brook' else .52)
     write(name, y*(.5+plume(t, .62)), True)
 
-t = time(21)
-y = band(t, 80, 290)*.3
-for start in (.1, 4.1, 8.1, 12.1, 16.1):
-    age = np.maximum(0, t-start)
-    y += (band(t, 76, 430)*age*np.exp(-age*1.9)*6 +
-          band(t, 540, 3220)*age**2*np.exp(-age*1.61)*2)*(.6+plume(t, .27))
-write('shore', y + grains(t, 110, 990, .008, 'water')*.13, True)
+rng = np.random.default_rng(22026)
+ocean()
+
+rng = foley_stream(162198862)
 
 for name in ('crack', 'rumble'):
     t = time(6.5)

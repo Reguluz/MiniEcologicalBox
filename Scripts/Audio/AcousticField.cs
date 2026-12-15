@@ -17,7 +17,7 @@ internal sealed class AcousticField
     private bool[] _visited = [];
     private int[] _queue = [];
     internal int Ridge, Breeze, RainCell, SnowCell, Shore, Brook, Current, Forest, Meadow, Marsh;
-    internal float Rain, RainPresence, Snow, Flow, Canopy, Activity;
+    internal float Rain, RainPresence, Snow, Flow, Exposure, CurrentLevel, Canopy, Activity;
 
     private Vector2 Uv(int i) => new Vector2(i % _s.Resolution + .5f, i / _s.Resolution + .5f) / _s.Resolution;
     internal Vector3 Point(int i) => Position(_pipe, _s, Uv(i));
@@ -52,7 +52,7 @@ internal sealed class AcousticField
         float ridge = 0, air = 0, rain = 0, snow = 0, brook = 0, wet = 0;
         int showers = 0;
         float stormCore = 0;
-        Flow = Canopy = Activity = Rain = Snow = 0;
+        Flow = Exposure = CurrentLevel = Canopy = Activity = Rain = Snow = 0;
         for (int i = 0; i < n*n; i++)
         {
             float near = _proximity[i] = 1 / (1 + 6 * Uv(i).DistanceSquaredTo(look));
@@ -151,8 +151,16 @@ internal sealed class AcousticField
                 }
             }
             if (count < 16 || interior < 4 || beach < 2) continue;
-            Pick(ref Shore, ref bestShore, shore, coast);
-            Pick(ref Current, ref bestCurrent, current, strength);
+            // A sheltered pocket should not sound like a long, exposed beach.
+            // Keep the nearest real shore cell as the spatial anchor.
+            float exposure = Mathf.Sqrt(Mathf.SmoothStep(0, n, beach) *
+                                        Mathf.SmoothStep(0, .08f * n * n, interior));
+            if (Pick(ref Shore, ref bestShore, shore, coast * (.65f + .35f * exposure)))
+                Exposure = exposure;
+            // sim_pass1_climate scales the local signed flow by 4.6 °C.
+            // Bound this proxy by the live setting when the inlet changes.
+            if (Pick(ref Current, ref bestCurrent, current, strength))
+                CurrentLevel = Mathf.Min(Mathf.Abs(_pipe.CurrentStrength), Mathf.Abs(_s.ThermalOffsets[current].Z) / 4.6f);
         }
     }
 
