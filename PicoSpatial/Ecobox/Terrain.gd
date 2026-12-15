@@ -10,6 +10,7 @@ const SPANS := [250, 500, 1000]
 const STRIDE := CELLS + 1
 const WIDTH := 0.64
 const SEA := 0.060
+const MAX_SURF := 12
 const PITCH := WIDTH / CELLS
 const FORMS := ["valley", "fault", "uplifts", "shoals", "caldera", "cape", "plateau", "blocks"]
 const SUN := Vector3(-0.51, 0.77, 0.38)
@@ -38,6 +39,8 @@ var _top := PackedVector3Array()
 var _normal := PackedVector3Array()
 var _paint := PackedColorArray()
 var _coast: Dictionary[int, int] = {}
+var _ocean := PackedByteArray()
+var _surf: Array[Transform3D] = []
 
 
 static func valid_span(meters: int) -> int:
@@ -52,7 +55,7 @@ func generate(seed_value: int, meters: int, field: MasterHeight) -> Array:
 	_extent = 256.0 / _size
 	_relief = 0.0025 * pow(_extent, 0.13)
 	_climate(seed_value)
-	_water = Water.new(_size, STRIDE, salinity)
+	_water = Water.new(_size, STRIDE, salinity, wind)
 	_height.resize(STRIDE * STRIDE)
 	_top.resize(_height.size())
 	_samples.resize(_height.size())
@@ -67,12 +70,118 @@ func generate(seed_value: int, meters: int, field: MasterHeight) -> Array:
 			_height[i] = h
 			_top[i] = Vector3(uv.x * WIDTH, SEA + maxf(0, h) * _height_scale(uv), uv.y * WIDTH)
 	var mesh := []
+	_trace_sea()
 	_surface(mesh)
+	_find_surf()
 	_walls(mesh)
 	# The returned surfaces own the vertex buffers. Drop only scratch data.
 	_height.clear()
 	_coast.clear()
 	return mesh
+
+
+# Trace only submerged neighbours from the open edges. Inland hollows and
+# disconnected pools retain their optical depth without coastal breakers.
+func _trace_sea() -> void:
+	_ocean.resize(STRIDE * STRIDE)
+	_ocean.fill(0)
+	var queue := PackedInt32Array()
+	for k in STRIDE:
+		for i: int in [k, CELLS * STRIDE + k, k * STRIDE, k * STRIDE + CELLS]:
+			if not _ocean[i] and _height[i] < -0.06:
+				_ocean[i] = 1
+				queue.append(i)
+	var head := 0
+	const STEPS := [-STRIDE, -1, 1, STRIDE]
+	while head < queue.size():
+		var i := queue[head]
+		head += 1
+		var x := i % STRIDE
+		for step: int in STEPS:
+			if (x == 0 and step == -1) or (x == CELLS and step == 1):
+				continue
+			var j := i + step
+			if j >= 0 and j < _ocean.size() and not _ocean[j] and _height[j] < -0.06:
+				_ocean[j] = 1
+				queue.append(j)
+
+
+func open_sea(uv: Vector2) -> bool:
+	var cell := (uv.clamp(Vector2.ZERO, Vector2.ONE) * CELLS).round()
+	return _ocean[int(cell.y) * STRIDE + int(cell.x)] != 0
+
+
+# Each cached transform maps a unit rectangle centred on the water surface
+# to an unobstructed strip. Local X follows the coast, +Z travels shoreward.
+func surf_zones() -> Array[Transform3D]:
+	return _surf
+
+
+func _find_surf() -> void:
+	_surf.clear()
+	var keys := _coast.keys()
+	# Sample crossings in an interleaved order to cover the whole tray.
+	# A fixed budget bounds work on fragmented island chains.
+	for n in 512:
+		var slot := (n * 173) % 512
+		if slot >= keys.size():
+			continue
+		var key: int = keys[slot * maxi(512, keys.size()) / 512]
+		var a := key >> 16
+		var b := key & 0xffff
+		var i := a if _height[a] < 0.0 else b
+		if i < STRIDE or i >= CELLS * STRIDE or i % STRIDE in [0, CELLS]:
+			continue
+		var point := _top[_coast[key]]
+		var shore := Vector2(point.x, point.z) / PITCH + Vector2.ONE * (CELLS * 0.5)
+		var grad := Vector2(_height[i+1] - _height[i-1], _height[i+STRIDE] - _height[i-STRIDE]) * 0.5
+		var grade := grad.length() * CELLS / _size
+		if grade < 0.008 or grade > 0.32:
+			continue
+		var front := grad.normalized()
+		var along := Vector2(front.y, -front.x)
+		var run := clampf(0.80 / grad.length(), 1.8, 5.5)
+		var lip := shore - front * 1.65
+		var center := lip - front * (0.5 * run)
+		if not open_sea(center / CELLS):
+			continue
+		var origin := Vector3((center.x - CELLS * 0.5) * PITCH, SEA, (center.y - CELLS * 0.5) * PITCH)
+		if _surf.any(func(zone: Transform3D): return zone.origin.distance_squared_to(origin) < 0.0036):
+			continue
+		# Only the breaking lip needs the shallow foaming depth. The
+		# incoming swell starts farther offshore, in deeper water.
+		var shallow := sample(lip / CELLS).y
+		var deep := sample((lip - front * run) / CELLS).y
+		if shallow <= 0.045 or shallow > 1.16 or deep < shallow + 0.05:
+			continue
+		var width := 13.0 if _clear_shelf(center, front, along, 13.0, run) else 7.0
+		if width == 7.0 and not _clear_shelf(center, front, along, width, run):
+			continue
+		var x := Vector3(along.x, 0.0, along.y) * (width * PITCH)
+		var z := Vector3(front.x, 0.0, front.y) * (run * PITCH)
+		_surf.append(Transform3D(Basis(x, Vector3.UP, z), origin))
+		if _surf.size() == MAX_SURF:
+			break
+
+
+func _clear_shelf(center: Vector2, front: Vector2, along: Vector2, width: float, run: float) -> bool:
+	var extent := (front.abs() * run + along.abs() * width) * 0.5
+	var start := (center - extent).floor()
+	var end := (center + extent).ceil()
+	if minf(start.x, start.y) < 1 or maxf(end.x, end.y) >= CELLS:
+		return false
+	# Include every vertex of every cell touching the rectangle, even at
+	# diagonal corners. Both triangle choices then remain entirely wet.
+	var pad := absf(front.x) + absf(front.y)
+	for z in range(int(start.y), int(end.y) + 1):
+		for x in range(int(start.x), int(end.x) + 1):
+			var delta := Vector2(x, z) - center
+			if absf(delta.dot(along)) > width * 0.5 + pad or absf(delta.dot(front)) > run * 0.5 + pad:
+				continue
+			var i := z * STRIDE + x
+			if _height[i] >= -0.01 or _samples[i].w >= 23.0 / 90.0:
+				return false
+	return true
 
 
 ## Barycentric sampling uses the same diagonal as the visible triangle, so
@@ -153,16 +262,21 @@ func _surface(mesh: Array) -> void:
 	for z in STRIDE:
 		for x in STRIDE:
 			_shade(x, z, z * STRIDE + x)
-	for z in CELLS:
-		for x in CELLS:
-			var a := z * STRIDE + x
-			var b := a + 1
-			var c := a + 1 + STRIDE
-			var d := a + STRIDE
-			var main := absf(_samples[a].x - _samples[c].x) < absf(_samples[b].x - _samples[d].x)
-			_main_diagonal[a] = int(main)
-			_triangle(a, b, c if main else d, indices)
-			_triangle(a if main else b, c, d, indices)
+	# Keep 8 neighbouring rows hot in the vertex cache. Height samples and
+	# cell diagonals still use the stable row-major indices.
+	const TILE := 8
+	for row in range(0, CELLS, TILE):
+		for column in range(0, CELLS, TILE):
+			for z in range(row, mini(CELLS, row + TILE)):
+				for x in range(column, mini(CELLS, column + TILE)):
+					var a := z * STRIDE + x
+					var b := a + 1
+					var c := a + 1 + STRIDE
+					var d := a + STRIDE
+					var main := absf(_samples[a].x - _samples[c].x) < absf(_samples[b].x - _samples[d].x)
+					_main_diagonal[a] = int(main)
+					_triangle(a, b, c if main else d, indices)
+					_triangle(a if main else b, c, d, indices)
 	_commit(mesh, _top, _normal, _paint, indices)
 
 
@@ -246,7 +360,7 @@ func _shade(x: int, z: int, i: int) -> void:
 		occlusion = maxf(occlusion, (_top[target].y - y) / (reach * PITCH))
 	var shadow := smoothstep(0.78, 2.7, occlusion)
 	if h <= 0.0:
-		_paint[i] = _water.surface(_height, i, p, gradient, hollow, shadow)
+		_paint[i] = _water.surface(_height, i, p, gradient, hollow, shadow, _ocean[i] != 0, _height_scale(p / _size) * 100.0)
 		_normal[i] = _water.normal
 		return
 	var tint: Color
@@ -339,7 +453,7 @@ func _walls(mesh: Array) -> void:
 			paint.append(_linear(Color("d8c297")))
 			var water := _top[i].y - bed
 			for t: float in [0.0, 0.35, 0.85, 0.972, 1.0]:
-				point.y = bed + water * t
+				point.y = _top[i].y if t == 1.0 else bed + water * t
 				points.append(point)
 				paint.append(_water.wall(-_height[i], t, Vector2(point.x, point.z) * (_size / WIDTH)))
 			for row in rows:

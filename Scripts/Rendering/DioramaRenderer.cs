@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using Godot;
+using InModifiedYear.Core;
 using InModifiedYear.Data;
 using InModifiedYear.Ecology;
 using InModifiedYear.Modding;
@@ -28,21 +29,31 @@ public partial class DioramaRenderer : Node3D
     private MeshInstance3D? _tray;
     private ShaderMaterial? _terrain, _contour, _water;
     private ShaderMaterial? _reef;
-    private readonly List<(MeshInstance3D Node, Mesh Full, Mesh Overview)> _fields = [];
+    private readonly List<(MeshInstance3D Node, Mesh Full, Mesh Middle, Mesh Far)> _fields = [];
     private readonly List<MultiMeshInstance3D> _reefNodes = [];
-    private bool _overview;
+    private int _detail;
 
     private void SelectGeometry()
     {
         if (_fields.Count == 0 || Pipeline == null) return;
         var camera = GetViewport().GetCamera3D();
         float distance = camera?.Position.Length() ?? 62;
-        bool overview = Pipeline.DomainMeters >= 1000 && distance > (_overview ? 48 : 55);
-        if (overview != _overview)
+        // Half-height of the visible plane at the orbit centre, normalized
+        // to 1080p. Keep the dense grid for close-ups and narrow lenses.
+        float halfHeight = camera?.Projection == Camera3D.ProjectionType.Orthogonal
+            ? camera.Size * 0.5f
+            : distance * Mathf.Tan(Mathf.DegToRad(camera?.Fov ?? 74) * 0.5f);
+        float framing = halfHeight * 1080 / Mathf.Max(1, GetViewport().GetVisibleRect().Size.Y);
+        // Hysteresis on both boundaries avoids swapping meshes on every
+        // frame while orbit damping or the zoom wheel settles.
+        int detail = distance > (_detail == 2 ? 69 : 76) && framing > (_detail == 2 ? 36 : 40) ? 2 :
+            distance > (_detail >= 1 ? 46 : 52) && framing > (_detail >= 1 ? 25 : 30) ? 1 : 0;
+        if (detail != _detail)
         {
             // Swap top, water and skirt together to preserve shared edge vertices.
-            _overview = overview;
-            foreach (var field in _fields) field.Node.Mesh = overview ? field.Overview : field.Full;
+            _detail = detail;
+            foreach (var field in _fields)
+                field.Node.Mesh = detail == 2 ? field.Far : detail == 1 ? field.Middle : field.Full;
         }
         foreach (var reef in _reefNodes)
             reef.Visible = Pipeline.DomainMeters * distance < 125000;
@@ -247,7 +258,7 @@ public partial class DioramaRenderer : Node3D
             material.SetShaderParameter("base_thickness", thickness);
             var full = build(n);
             var instance = new MeshInstance3D { Name = name, Mesh = full, MaterialOverride = material };
-            _fields.Add((instance, full, build((n+1)/2)));
+            _fields.Add((instance, full, build((n - 1) / 2 + 1), build(385)));
             if (water)
             {
                 instance.SortingOffset = 0.1f;
@@ -258,7 +269,6 @@ public partial class DioramaRenderer : Node3D
         }
 
         _terrain = Field("TerrainSurface", resolution => DioramaMeshBuilder.BuildTerrainSurfaceMesh(resolution, size), TerrainShader);
-        _terrain.SetShaderParameter("state_water_tex", Pipeline.WaterTexture);
         _terrain.SetShaderParameter("state_env_tex", Pipeline.EnvTexture);
         _terrain.SetShaderParameter("state_climate_tex", Pipeline.ClimateTexture);
         _terrain.SetShaderParameter("world_size", size);
@@ -350,9 +360,37 @@ public partial class DioramaRenderer : Node3D
 
     private double _reefSeconds;
 
+    // Collapse times and strengths in render_foley.py, bracketed by the
+    // last and first breakers of the neighbouring 26-second loops.
+    private static readonly (double Time, float Strength)[] Breakers =
+    [
+        (22.49 - 26, .64f), (1.10, .94f), (3.62, .53f), (8.59, .78f),
+        (12.38, 1f), (14.57, .48f), (19.28, .89f), (22.49, .64f), (26 + 1.10, .94f)
+    ];
+
+    private static Vector2 BreakerPhase(double seconds)
+    {
+        double t = seconds % 26;
+        int i = 1;
+        while (t >= Breakers[i].Time) i++;
+        var a = Breakers[i - 1];
+        var b = Breakers[i];
+        float span = (float)(b.Time - a.Time);
+        float u = (float)(t - a.Time) / span;
+        float ease = u * u * (3 - 2 * u);
+        // Hermite interpolation with the same speed at every arrival.
+        return new(ease + .25f * span * (u - ease), Mathf.Lerp(a.Strength, b.Strength, ease));
+    }
+
     public override void _Process(double delta)
     {
         SelectGeometry();
+        if (_water != null && Pipeline?.Parameters is { } climate && GetParent() is GameBootstrap game)
+        {
+            var wave = BreakerPhase(game.SurfTime);
+            _water.SetShaderParameter("surf", new Vector4(wave.X, wave.Y,
+                Mathf.SmoothStep(0, 2.5f, climate.WindSpeed), climate.BoundaryPolicyId == "core:open_sea" ? 1 : 0));
+        }
         if (_reef != null && Pipeline?.Clock is { } clock)
         {
             _reefSeconds += delta * clock.SpeedMultiplier;

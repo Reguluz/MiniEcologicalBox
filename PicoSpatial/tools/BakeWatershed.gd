@@ -5,11 +5,10 @@ const OUTPUT := "res://Generated/Watershed.res"
 
 
 func _initialize() -> void:
-	var rd := RenderingServer.create_local_rendering_device()
-	if not rd:
-		push_error("Vulkan is required to build and verify the PICO watershed.")
-		quit(1)
-		return
+	# Godot's headless display driver has no RenderingDevice. Compile the
+	# actual compute programs with glslang, without creating any swapchain.
+	var compiler := OS.get_cmdline_user_args()[0]
+	var out_dir := OS.get_cmdline_user_args()[1]
 	var asset := Resource.new()
 	var directory := ProjectSettings.globalize_path("res://").path_join("../Shaders/Compute")
 	for key in ["master", "watershed"]:
@@ -31,17 +30,26 @@ void main() {
 		# The 128-invocation workgroups fit the Vulkan mobile minimum.
 		source = source.replace("local_size_y = 16", "local_size_y = 8")
 		for suffix in ["", "_wide"]:
-			var shader := RDShaderSource.new()
-			shader.source_compute = source if suffix.is_empty() else _wide_storage(source)
-			var spirv := rd.shader_compile_spirv_from_source(shader)
-			if not spirv.compile_error_compute.is_empty() or spirv.bytecode_compute.is_empty():
-				push_error(path + " " + spirv.compile_error_compute)
-				rd.free()
+			var file := out_dir.path_join(key + suffix)
+			var input := FileAccess.open(file + ".comp", FileAccess.WRITE)
+			input.store_string(source if suffix.is_empty() else _wide_storage(source))
+			input.close()
+			var log := []
+			if OS.execute(compiler, ["-V", file + ".comp", "-o", file + ".spv"], log, true) != 0:
+				push_error(path + " " + str(log))
 				quit(1)
 				return
-			asset.set_meta(key + suffix, spirv.bytecode_compute)
-	rd.free()
-	quit(0 if ResourceSaver.save(asset, OUTPUT, ResourceSaver.FLAG_COMPRESS) == OK else 1)
+			asset.set_meta(key + suffix, FileAccess.get_file_as_bytes(file + ".spv"))
+	if ResourceSaver.save(asset, OUTPUT, ResourceSaver.FLAG_COMPRESS) != OK:
+		quit(1)
+		return
+	# Load only after saving the program resource on clean checkouts.
+	var offline = load("res://tools/OfflineHeight.gd")
+	for world_seed in offline.probes():
+		var params := FileAccess.open(out_dir.path_join("%d.params" % world_seed), FileAccess.WRITE)
+		params.store_buffer(offline.parameters(world_seed))
+		params.close()
+	quit()
 
 
 func _wide_storage(source: String) -> String:

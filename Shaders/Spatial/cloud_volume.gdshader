@@ -27,7 +27,11 @@ void fragment() {
     // Unit box entry is rasterised. Integrate up to the nearest exit face.
     vec3 ray = normalize(entry-eye);
     vec3 exits = (0.5-sign(ray)*entry)/max(abs(ray),vec3(0.00001));
-    float ds = max(0.0,min(exits.x,min(exits.y,exits.z)))/36.0;
+    float path = max(0.0,min(exits.x,min(exits.y,exits.z)));
+    // A short grazing chord needs fewer samples than a full crossing.
+    // Centre each interval to keep the silhouette stable under wind.
+    int steps = int(clamp(ceil(path*28.0), 8.0, 32.0));
+    float ds = path / float(steps);
     vec3 p = entry+0.5+ray*ds*0.5;
     float overcast = weather.x;
     float night = tod_mist.a;
@@ -41,7 +45,7 @@ void fragment() {
     base *= 1.0-0.84*night;
     float trans = 1.0;
     vec3 sum = vec3(0.0);
-    for (int i=0;i<36;i++) {
+    for (int i=0;i<steps;i++) {
         float rho = density(p);
         if (rho>0.001) {
             float tau = 0.82*density(p+sun_step*0.061)+1.16*density(p+sun_step*0.147)
@@ -49,8 +53,10 @@ void fragment() {
             float beam = exp(-tau*(0.91+overcast*0.64));
             float scatter = (0.53+0.86*p.y)*(1.0-0.48*overcast);
             vec3 lit = base*(0.52+p.y*0.91) + silver*(scatter+0.22*hg)*beam*1.65;
-            vec3 delta = (MODEL_MATRIX*vec4(p-0.5,1.0)).xyz - charge;
-            lit += vec3(0.43,0.62,1.0)*weather.z*(0.025+4.2*exp(-dot(delta,delta)*0.034));
+            if (weather.z > 0.0) {
+                vec3 delta = (MODEL_MATRIX*vec4(p-0.5,1.0)).xyz - charge;
+                lit += vec3(0.43,0.62,1.0)*weather.z*(0.025+4.2*exp(-dot(delta,delta)*0.034));
+            }
             float alpha = 1.0-exp(-rho*ds*(12.0+overcast*11.0));
             sum += lit*alpha*trans;
             trans *= 1.0-alpha;

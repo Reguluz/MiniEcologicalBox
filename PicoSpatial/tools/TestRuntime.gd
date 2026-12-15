@@ -26,8 +26,27 @@ var failed := false
 var game
 var last_revision := 0
 var peak_size := 0
-const BUSES := ["Master", "Weather", "Biota", "Sfx"]
+const BUSES := ["Master", "Weather", "Water", "Biota", "Sfx"]
 const MIX := "user://audio_settings.cfg"
+var offline
+var checked_surf := false
+
+
+class CoastProbe:
+	const SEA := 0.06
+	const WIDTH := 0.64
+	var rainfall := 0.12
+	var wet := true
+
+	func sample(uv: Vector2) -> Vector4:
+		var ocean := wet and uv.x > 0.45
+		return Vector4(SEA if ocean else 0.09, float(ocean), 0.7, 0.1)
+
+	func open_sea(_uv: Vector2) -> bool:
+		return wet
+
+	func local_temperature(_height: float, _uv: Vector2) -> float:
+		return 19.0
 
 
 func _initialize() -> void:
@@ -43,7 +62,10 @@ func _check(ok: bool, message: String) -> void:
 
 func _check_desktop_reference() -> void:
 	# PC R16F atlas at (1 m, 1 m) after erosion, one seed per geology.
-	var field = load("res://Ecobox/MasterHeight.gd").new()
+	var field = offline.new()
+	for key in ["master", "watershed", "master_wide", "watershed_wide"]:
+		var path := OS.get_cmdline_user_args()[-1].path_join(key + ".spv")
+		_check(field.PROGRAMS.get_meta(key) == FileAccess.get_file_as_bytes(path), "Stale SPIR-V " + key)
 	var reference := [-3.205078, 0.510742, 0.000778, -0.838379, 7.738281, 17.203125, -2.470703, -0.413086]
 	for i in reference.size():
 		if not field.generate(40 + i):
@@ -66,17 +88,29 @@ func _check_audio_bank() -> void:
 		_check(AudioServer.get_bus_index(BUSES[i]) == i, "Incorrect audio bus " + BUSES[i])
 		if i > 0:
 			_check(AudioServer.get_bus_send(i) == &"Master", "Missing Master send")
-		prefs.set_value(BUSES[i], "level", 0.6)
-		prefs.set_value(BUSES[i], "mute", false)
+		if BUSES[i] != "Water":
+			prefs.set_value(BUSES[i], "level", 0.6)
+			prefs.set_value(BUSES[i], "mute", BUSES[i] == "Weather")
 	_check(prefs.save(MIX) == OK, "Could not initialize mixer settings")
 	_check(AudioServer.get_bus_effect_count(0) == 1 and AudioServer.get_bus_effect(0, 0) is AudioEffectHardLimiter,
 			"Missing master limiter")
 	var bank := ConfigFile.new()
 	_check(bank.load("res://Generated/Audio/foley.cfg") == OK and bank.get_sections().size() == 34,
 			"Incomplete Foley registry")
+	var audio = load("res://Ecobox/Soundscape.gd")
+	_check(bank.has_section("otter") and not bank.has_section("splash") and
+			not ResourceLoader.exists("res://Generated/Audio/splash.wav"), "Stale otter call")
 	for id in bank.get_sections():
 		var wav := load("res://Generated/Audio/" + id + ".wav") as AudioStreamWAV
 		_check(wav != null and not wav.stereo and wav.get_length() > 0, "Invalid mono sample " + id)
+		_check(audio.expected_bus(id) == bank.get_value(id, "bus"), "Incorrect channel for " + id)
+		if wav:
+			var src := OS.get_cmdline_user_args()[3].path_join(id + ".wav")
+			var original := AudioStreamWAV.load_from_file(src, {"compress/mode": 2 if wav.format == AudioStreamWAV.FORMAT_QOA else 0})
+			_check(original != null and original.data == wav.data and original.mix_rate == wav.mix_rate,
+					"Packaged audio differs from source " + id)
+			if id in ["shore", "current"]:
+				_check(absf(wav.get_length() - (26.0 if id == "shore" else 23.0)) < 0.01, "Stale wave loop")
 
 
 func _test_mixer() -> void:
@@ -84,6 +118,11 @@ func _test_mixer() -> void:
 	var listener := root.get_camera_3d()
 	var wind := sound.get_node("wind") as AudioStreamPlayer3D
 	_check(listener != null and root.audio_listener_enable_3d and wind.bus == &"Weather", "No 3D audio path")
+	_check(sound.muted(1) and sound.muted(2) and is_equal_approx(sound.level(2), 0.6), "Legacy water migration failed")
+	sound.set_mix(1, 0.6, false)
+	_check(sound.muted(2), "Water remained tied to Weather")
+	sound.set_mix(2, 0.6, false)
+	sound._process(0.25)
 	bridge.entity_tapped.emit("Mixer/Weather/Toggle")
 	_check(not sound.muted(1) and not bridge.states["Mixer"].visible, "Hidden mixer accepted input")
 	bridge.entity_tapped.emit("Controls/Volume")
@@ -118,6 +157,49 @@ func _test_mixer() -> void:
 	bridge.entity_tapped.emit("Controls/Volume")
 	await process_frame
 	_check(not bridge.states["Mixer/Biota/Track/Knob"].visible, "Mixer did not close")
+
+
+func _check_sound_gates() -> void:
+	var land := CoastProbe.new()
+	var audio = game.sound
+	for state in ["coast", "dry", "rain", "dry"]:
+		land.wet = state == "coast"
+		land.rainfall = 1.8 if state == "rain" else 0.12
+		var sites: Dictionary = audio.scan(land, {}, 42)
+		audio.set_world({"acoustics": sites, "temperature": 19.0, "wind": 0.24,
+				"age": 2, "meters": 500, "summit": 0.13})
+		audio._process(0.6)
+		_check(audio.get_node("shore").playing == land.wet, "Incorrect shore sound on " + state)
+		_check(audio.get_node("rain").playing == (state == "rain"), "Incorrect rain sound on " + state)
+		if not land.wet:
+			for id in ["brook", "current", "otter"]:
+				_check(not audio.get_node(id).playing, "Dry box retained " + id)
+	audio.set_world(game.current)
+
+
+func _check_surf() -> void:
+	if checked_surf or game.current.surf.is_empty():
+		return
+	var wave: Node3D = game.table.get_node("Surf/Wave0")
+	var zone: Transform3D = game.current.surf[0]
+	var old_time: float = game.sound.surf_time
+	var previous := Vector3.ZERO
+	var moved := false
+	for i in 261:
+		game.sound.surf_time = i * 0.1
+		game._animate_surf()
+		if not wave.visible:
+			continue
+		var pose := zone.affine_inverse() * wave.transform
+		_check(pose.is_finite() and pose.basis.determinant() > 0.0, "Invalid PICO breaker transform")
+		_check(absf(pose.origin.x) + pose.basis.x.length() * 0.5 <= 0.5 and
+				absf(pose.origin.z) + pose.basis.z.length() * 0.2 <= 0.5, "Foam escaped shore bounds")
+		moved = moved or (previous != Vector3.ZERO and previous.distance_to(pose.origin) > 0.005)
+		previous = pose.origin
+	game.sound.surf_time = old_time
+	game._animate_surf()
+	_check(moved and game.breaker_phase(0.0).is_equal_approx(game.breaker_phase(26.0)), "Broken surf loop")
+	checked_surf = true
 
 
 func _check_materials(document: GLTFDocument, state: GLTFState) -> void:
@@ -178,6 +260,7 @@ func _receive(accept := true) -> int:
 	await process_frame
 	await process_frame
 	_check(not game.busy, "Controls did not recover after publication")
+	_check_surf()
 	for prefix in ["Header/Landforms/", "Header/Biomes/", "Header/Status/", "Controls/Scale/Faces/"]:
 		var visible := 0
 		for id: String in bridge.states:
@@ -195,6 +278,7 @@ func _receive(accept := true) -> int:
 
 
 func _run() -> void:
+	offline = load(OS.get_cmdline_user_args()[2])
 	_check_desktop_reference()
 	_check_audio_bank()
 	if failed:
@@ -207,12 +291,15 @@ func _run() -> void:
 	var manifest: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(OS.get_cmdline_user_args()[0]))
 	var entry: String = ProjectSettings.get_setting("application/run/main_scene")
 	_check(entry == manifest.runtime_scene, "Runtime entry does not match spatial scene")
+	_check(ProjectSettings.get_setting("application/run/max_fps", 0) == 0, "Desktop frame cap in Android pack")
 	# Build.ps1 supplies a dedicated APPDATA directory for this test.
 	var prefs := ConfigFile.new()
 	prefs.set_value("eco", "meters", 4000)
 	prefs.save("user://ecobox.cfg")
 	game = load(entry).instantiate()
+	game._world._atlas = offline.new()
 	root.add_child(game)
+	game._rng.seed = offline.TEST_SEED
 	await process_frame
 	await process_frame
 	_check(bridge.ready and bridge.states.size() == manifest.nodes.size(), "Missing scene bridge or nodes")
@@ -247,13 +334,17 @@ func _run() -> void:
 	_check(first.meters == 1000 and prefs.get_value("eco", "meters") == 1000, "Old scale not capped at 1 km")
 	_check(first.world_seed != game.get_meta("initial_world").world_seed, "Boot did not roll a fresh box")
 	await _test_mixer()
+	_check_sound_gates()
 	bridge.entity_dragged.emit("Tilt/Turntable", PackedFloat32Array([0.11, 0.05, 0]))
 	_check(game.table.position.is_zero_approx() and game.table.rotation.y > game.FIRST_ROTATION + 0.1, "Drag should rotate in place")
 	bridge.entity_tapped.emit("Controls/Pause")
 	var bird: Node3D = game.get_node("Tilt/Turntable/Birds/Bird0")
 	var position := bird.position
+	var wave_time: float = game.sound.surf_time
+	game.sound._process(0.25)
 	game._process(40.0)
-	_check(game.paused and not game.busy and bird.position == position, "Pause failed")
+	_check(game.paused and not game.busy and bird.position == position and
+			wave_time == game.sound.surf_time, "Pause failed")
 	bridge.entity_tapped.emit("Controls/Pause")
 	game._process(33.0)
 	var second := await _receive()
@@ -278,6 +369,7 @@ func _run() -> void:
 	var replacement := await _receive()
 	_check(game.current.landform != first.landform and game.current.world_seed != first.world_seed and
 			replacement != initial, "Shuffle repeated the old box")
+	_check(checked_surf, "Probes did not exercise a breaking wave")
 	if not failed:
 		print("PICO_RUNTIME_PASS models=", last_revision, " entities=", bridge.states.size(), " max_bytes=", peak_size)
 	game.free()

@@ -42,11 +42,18 @@ public static class DioramaMeshBuilder
         {
             for (int z = 0; z < n; z++)
             for (int x = 0; x < n; x++)
-            {
                 Point(x, z, Vector3.Up, new(x / (float)last, 1), true);
+
+            // Keep neighbouring rows in the vertex cache while displacing
+            // the grid. Only index order changes, including at partial tiles.
+            const int tile = 8;
+            for (int row = 0; row < last; row += tile)
+            for (int col = 0; col < last; col += tile)
+            for (int z = row; z < Math.Min(last, row + tile); z++)
+            for (int x = col; x < Math.Min(last, col + tile); x++)
+            {
                 int i = z * n + x;
-                if (x < last && z < last)
-                    surface.Quad(i, i + 1, i + n + 1, i + n);
+                surface.Quad(i, i + 1, i + n + 1, i + n);
             }
         }
 

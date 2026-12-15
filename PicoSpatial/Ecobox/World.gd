@@ -32,7 +32,8 @@ func prepare(world_seed: int, meters: int, age: int, native: bool) -> Dictionary
 		for point: Vector3 in surface[Mesh.ARRAY_VERTEX]:
 			summit = maxf(summit, point.y)
 	var result := {
-		"acoustics": Soundscape.scan(_land, species),
+		"acoustics": Soundscape.scan(_land, species, world_seed),
+		"surf": _land.surf_zones(),
 		"world_seed": world_seed, "meters": meters, "age": age, "landform": _land.landform,
 		"biome": _land.biome, "latitude": _land.latitude, "temperature": _land.temperature,
 		"rainfall": _land.rainfall, "wind": _land.wind, "salinity": _land.salinity, "summit": summit,

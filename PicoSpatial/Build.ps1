@@ -3,6 +3,8 @@ param(
     [string]$Godot = $env:GODOT4_MONO,
     [string]$JavaHome = $env:JAVA_HOME,
     [string]$AndroidSdk = $env:ANDROID_HOME,
+    [string]$Python,
+    [string]$Glslang = 'glslangValidator.exe',
     [switch]$SkipBake
 )
 
@@ -11,6 +13,7 @@ $project = Split-Path -Parent $PSScriptRoot
 $build = Join-Path $PSScriptRoot 'build'
 $scene = Join-Path $build 'pico_spatial'
 $logs = Join-Path $build 'logs'
+$solver = Join-Path $build 'solver'
 $pack = Join-Path $scene 'runtime.pck'
 $toolsFile = Join-Path $build 'toolchain.json'
 if (Test-Path -LiteralPath $toolsFile) {
@@ -28,13 +31,18 @@ $signer = Join-Path $AndroidSdk 'build-tools\35.0.0\apksigner.bat'
 foreach ($file in @("$JavaHome\bin\java.exe", "$AndroidSdk\platforms\android-36\android.jar", $signer)) {
     if (!(Test-Path -LiteralPath $file)) { throw "Missing build tool: $file" }
 }
-New-Item -ItemType Directory -Path $scene,$logs -Force | Out-Null
+New-Item -ItemType Directory -Path $scene,$logs,$solver -Force | Out-Null
+$Glslang = (Get-Command $Glslang -CommandType Application | Select-Object -First 1).Source
+if (!$Python) {
+    $Python = if (Test-Path -LiteralPath "$build\py\Scripts\python.exe") { "$build\py\Scripts\python.exe" } else { 'python.exe' }
+}
+$Python = (Get-Command $Python -CommandType Application | Select-Object -First 1).Source
 
 function Invoke-SpatialGodot([string]$name, [string]$directory, [string[]]$arguments) {
     Write-Host "Godot - $name"
     $out = Join-Path $logs "$name.log"
     $err = Join-Path $logs "$name.err.log"
-    $quoted = $arguments | ForEach-Object { '"' + $_ + '"' }
+    $quoted = (@('--headless') + $arguments) | ForEach-Object { '"' + $_ + '"' }
     $proc = Start-Process -FilePath $Godot -WindowStyle Hidden -WorkingDirectory $directory -ArgumentList $quoted -PassThru -RedirectStandardOutput $out -RedirectStandardError $err
     # Preserve the exit code on Windows PowerShell 5.1.
     $null = $proc.Handle
@@ -55,7 +63,7 @@ try {
         if ($LASTEXITCODE) { throw 'C# compilation failed.' }
         # Bake only model arrays. The headset generates the terrain and vegetation.
         $env:APPDATA = (New-Item -ItemType Directory -Path "$build\bake-profile" -Force).FullName
-        Invoke-SpatialGodot 'bake' $project @('--headless', '--path', '.', 'res://Scripts/PicoBake/BakeScenarios.tscn')
+        Invoke-SpatialGodot 'bake' $project @('--path', '.', 'res://Scripts/PicoBake/BakeScenarios.tscn')
         $env:APPDATA = $oldAppData
         if (!(Select-String -LiteralPath "$logs\bake.log" -Pattern 'PICO bake complete' -Quiet)) {
             throw 'Species bake did not finish.'
@@ -67,13 +75,39 @@ try {
     $audio = New-Item -ItemType Directory -Path "$generated\Audio" -Force
     Copy-Item -LiteralPath "$project\default_bus_layout.tres" -Destination $generated
     Copy-Item -LiteralPath "$project\Resources\Audio\foley.cfg" -Destination $audio.FullName
-    Get-ChildItem -LiteralPath "$project\Resources\Audio" -Filter '*.wav' -File | Copy-Item -Destination $audio.FullName
+    # Godot may reuse a sample if a replaced WAV has the same timestamp.
+    # Invalidate changed imports by content. Only touch generated audio caches.
+    $bank = Get-ChildItem -LiteralPath "$project\Resources\Audio" -Filter '*.wav' -File
+    $imports = Join-Path $PSScriptRoot '.godot\imported'
+    $old = Get-ChildItem -LiteralPath $audio.FullName -Filter '*.wav' -File
+    foreach ($wave in $old) {
+        if ($wave.Name -notin $bank.Name) {
+            Remove-Item -LiteralPath $wave.FullName
+            if (Test-Path -LiteralPath "$($wave.FullName).import") { Remove-Item -LiteralPath "$($wave.FullName).import" }
+        }
+    }
+    foreach ($wave in $bank) {
+        $hash = (Get-FileHash -LiteralPath $wave.FullName -Algorithm MD5).Hash.ToLowerInvariant()
+        $dest = Join-Path $audio.FullName $wave.Name
+        if (!(Test-Path -LiteralPath $dest) -or (Get-FileHash -LiteralPath $dest -Algorithm MD5).Hash -ne $hash) {
+            Copy-Item -LiteralPath $wave.FullName -Destination $dest
+        }
+        if (Test-Path -LiteralPath $imports) {
+            foreach ($stamp in Get-ChildItem -LiteralPath $imports -Filter "$($wave.Name)-*.md5" -File) {
+                if (!(Select-String -LiteralPath $stamp.FullName -SimpleMatch "source_md5=""$hash""" -Quiet)) {
+                    Remove-Item -LiteralPath $stamp.FullName
+                    $sample = [IO.Path]::ChangeExtension($stamp.FullName, 'sample')
+                    if (Test-Path -LiteralPath $sample) { Remove-Item -LiteralPath $sample }
+                }
+            }
+        }
+    }
     & "$PSScriptRoot\tools\DrawLabels.ps1"
-    $cli = @('--headless', '--path', '.')
-    $compute = @('--display-driver', 'windows', '--rendering-driver', 'vulkan', '--rendering-method', 'mobile',
-        '--disable-render-loop', '--audio-driver', 'Dummy')
-    Invoke-SpatialGodot 'watershed' $PSScriptRoot ($compute + @('--path', '.', '--script', 'res://tools/BakeWatershed.gd'))
-    Invoke-SpatialGodot 'compose' $PSScriptRoot ($compute + @('--path', '.', '--script', 'res://tools/Compose.gd'))
+    $cli = @('--path', '.')
+    Invoke-SpatialGodot 'watershed' $PSScriptRoot ($cli + @('--script', 'res://tools/BakeWatershed.gd', '--', $Glslang, $solver))
+    & $Python tools\SolveWatershed.py $solver
+    if ($LASTEXITCODE) { throw 'Offline terrain compute failed. Check Vulkan and the Python vulkan module.' }
+    Invoke-SpatialGodot 'compose' $PSScriptRoot ($cli + @('--script', 'res://tools/Compose.gd', '--', $solver))
     Invoke-SpatialGodot 'import' $PSScriptRoot ($cli + @('--editor', '--import'))
     Invoke-SpatialGodot 'export' $PSScriptRoot ($cli + @('--export-pack', 'PICO Spatial Runtime', $pack, '--', '--pico-main-scene', 'res://Generated/Runtime.tscn'))
     & .\native\gradlew.bat -p native :app:testDebugUnitTest :app:assembleDebug --console=plain "-PspatialSceneDir=$scene" "-PspatialRuntimePack=$pack"
@@ -104,7 +138,9 @@ try {
     }
     finally { $archive.Dispose() }
     $env:APPDATA = (New-Item -ItemType Directory -Path "$build\test-profile" -Force).FullName
-    Invoke-SpatialGodot 'test' $logs ($compute + @('--main-pack', "$logs\spatial_runtime.pck", '--script', "$PSScriptRoot\tools\TestRuntime.gd", '--max-fps', '120', '--quit-after', '7200', '--', "$logs\scene.json", "$logs\initial.glb"))
+    Invoke-SpatialGodot 'test' $logs @('--main-pack', "$logs\spatial_runtime.pck", '--script', "$PSScriptRoot\tools\TestRuntime.gd",
+        '--max-fps', '120', '--quit-after', '7200', '--', "$logs\scene.json", "$logs\initial.glb",
+        "$PSScriptRoot\tools\OfflineHeight.gd", "$project\Resources\Audio", $solver)
     $env:APPDATA = $oldAppData
     if (!(Select-String -LiteralPath "$logs\test.log" -Pattern 'PICO_RUNTIME_PASS' -Quiet)) {
         throw 'Runtime test did not finish.'

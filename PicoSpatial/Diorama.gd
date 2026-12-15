@@ -9,6 +9,10 @@ const STAGE_SECONDS := 32.0
 const PUBLISH_TIMEOUT := 20.0
 const FIRST_TILT := 0.17
 const FIRST_ROTATION := -PI * 0.25
+# The seven impacts of shore.wav and their neighbours across the loop seam.
+const BREAKERS := [Vector2(-3.51, 0.64), Vector2(1.10, 0.94), Vector2(3.62, 0.53),
+		Vector2(8.59, 0.78), Vector2(12.38, 1.0), Vector2(14.57, 0.48),
+		Vector2(19.28, 0.89), Vector2(22.49, 0.64), Vector2(27.10, 0.94)]
 
 @onready var table: Node3D = $Tilt/Turntable
 @onready var landscape: MeshInstance3D = $Tilt/Turntable/Landscape
@@ -97,8 +101,9 @@ func _process(delta: float) -> void:
 	_flight_time += delta
 	_anim_time += delta
 	if _anim_time >= 1.0 / 30.0:
-		_anim_time = 0
+		_anim_time = fmod(_anim_time, 1.0 / 30.0)
 		_animate_sky()
+		_animate_surf()
 
 
 func _present(result: Dictionary) -> void:
@@ -170,6 +175,7 @@ func _refresh() -> void:
 	_only($Controls/Scale/Faces, "M%d" % current.meters)
 	_only($Controls/Pause/Faces, "Play" if paused else "Pause")
 	_animate_sky()
+	_animate_surf()
 
 
 func _only(group: Node, active: String) -> void:
@@ -248,6 +254,43 @@ func _drag(target: Node3D, delta: Vector3) -> void:
 		$Tilt.rotation.x = clampf($Tilt.rotation.x - delta.y * 2.0, 0.08, 0.46)
 
 
+static func breaker_phase(seconds: float) -> Vector2:
+	# Same Hermite interpolation as DioramaRenderer.BreakerPhase.
+	var t := fmod(seconds, 26.0)
+	var i := 1
+	while t >= BREAKERS[i].x:
+		i += 1
+	var a: Vector2 = BREAKERS[i - 1]
+	var b: Vector2 = BREAKERS[i]
+	var u := (t - a.x) / (b.x - a.x)
+	var ease := smoothstep(0.0, 1.0, u)
+	return Vector2(ease + 0.25 * (b.x - a.x) * (u - ease), lerpf(a.y, b.y, ease))
+
+
+func _animate_surf() -> void:
+	var zones: Array = current.surf
+	var surf := breaker_phase(sound.surf_time)
+	var wind := smoothstep(0.0, 2.5, current.wind)
+	for wave: Node3D in $Tilt/Turntable/Surf.get_children():
+		var i := wave.get_index()
+		if i >= zones.size():
+			wave.hide()
+			continue
+		var zone: Transform3D = zones[i]
+		# Different points along the same shore break a little apart.
+		var u := fposmod(surf.x + 0.7 + 0.096 * sin(i * 2.34), 1.0)
+		var foam := smoothstep(0.0, 0.55, u) * (1.0 - smoothstep(0.72, 1.0, u))
+		wave.visible = foam > 0.04
+		if not wave.visible:
+			continue
+		var strength := foam * (0.52 + 0.48 * surf.y) * (0.78 + 0.22 * wind)
+		var along := 0.06 * sin(i * 4.1 + TAU * u)
+		var advance := -0.29 + 0.58 * smoothstep(0.0, 0.78, u) - 0.13 * smoothstep(0.78, 1.0, u)
+		var pos := zone * Vector3(along, 0.00052, advance)
+		var axes := Basis(zone.basis.x * (0.24 + strength * 0.64), Vector3.UP, zone.basis.z * strength)
+		wave.transform = Transform3D(axes, pos)
+
+
 func _animate_sky() -> void:
 	var t := _flight_time
 	# Keep the flight paths clear of the highest canopy and inside the volume.
@@ -324,7 +367,7 @@ func _desktop_mixer(point: Vector2) -> bool:
 	var local := panel.to_local(hit)
 	for i in Soundscape.BUSES.size():
 		var row: Node3D = panel.get_node(NodePath(Soundscape.BUSES[i]))
-		if _slider == i or (_slider < 0 and absf(local.y - row.position.y) < 0.03):
+		if _slider == i or (_slider < 0 and absf(local.y - row.position.y) < 0.028):
 			if _slider == i or absf(local.x - TRACK_X) <= TRACK_LENGTH * 0.55:
 				_slider = i
 				sound.set_mix(i, (local.x - TRACK_X) / TRACK_LENGTH + 0.5, false)

@@ -14,6 +14,7 @@ public sealed class SimulationSnapshot
     public float[] SurfaceHeight { get; }
     public float[] SedimentHeight { get; }
     public float[] WaterDepth { get; }
+    public float[] StreamSpeed { get; }
     public float[] SlopeDegrees { get; }
     public float[] TemperatureC { get; }
     public float[] SoilMoisture { get; }
@@ -47,6 +48,7 @@ public sealed class SimulationSnapshot
         SurfaceHeight = new float[count];
         SedimentHeight = new float[count];
         WaterDepth = new float[count];
+        StreamSpeed = new float[count];
         SlopeDegrees = new float[count];
         TemperatureC = new float[count];
         SoilMoisture = new float[count];
@@ -74,6 +76,7 @@ public sealed class SimulationSnapshot
             SnowHeight[i] = b[offset + 3];
             if (!conditions.IsEmpty)
             {
+                StreamSpeed[i] = conditions[offset];
                 FogDensity[i] = conditions[offset + 1];
                 RainRate[i] = conditions[offset + 2];
                 SnowRate[i] = conditions[offset + 3];

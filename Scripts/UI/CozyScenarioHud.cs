@@ -221,8 +221,8 @@ public partial class CozyScenarioHud : Control
         var heading = Row(content);
         Text(heading, "声音设置", 19, true);
         Chip(heading, "收起", _mixer.Hide);
-        string[] labels = ["总音量", "天气音量", "动植物音量", "工具与界面"];
-        string[] colors = ["ca9251", "639eae", "6aa276", "b28b73"];
+        string[] labels = ["总音量", "天气音量", "水域海浪", "动植物音量", "工具与界面"];
+        string[] colors = ["ca9251", "8496b3", "479dba", "6aa276", "b28b73"];
         for (int index = 0; index < labels.Length; ++index)
         {
             int i = index;

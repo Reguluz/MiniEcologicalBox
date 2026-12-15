@@ -197,9 +197,9 @@ New-Panel 1680 1116 $cream
 Draw-Label '声音设置' 97 118 512 90 $ink
 Draw-Label '拖动滑块调整音量' 1004 122 575 53 $ink -regular
 Draw-Stroke '#DFD7C5' 4 97 202 1583 202
-$names = @('总音量', '天气', '动植物', '交互音')
-for ($i = 0; $i -lt 4; $i++) {
-    Draw-Label $names[$i] 97 (324+214*$i) 340 82 $ink
+$names = @('总音量', '天气', '水域', '动植物', '交互音')
+for ($i = 0; $i -lt $names.Count; $i++) {
+    Draw-Label $names[$i] 97 (292+180*$i) 340 82 $ink
 }
 Save-Panel 'MixPanel'
 foreach ($key in 'Less','More') {

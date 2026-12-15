@@ -64,7 +64,10 @@ func _process(_delta: float) -> void:
 	var tracked: Dictionary = _nodes
 	if _track_changes:
 		for id in _animated:
-			_dirty[id] = true
+			# Visibility signals queue the initial pose and the next reveal.
+			# Hidden sliders and inactive surf strips need no transform polls.
+			if _visibility.get(id, false):
+				_dirty[id] = true
 		tracked = _dirty
 	var updates: Array[Dictionary] = []
 	for id in tracked:

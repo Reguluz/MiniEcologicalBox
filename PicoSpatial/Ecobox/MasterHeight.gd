@@ -29,9 +29,13 @@ func generate(world_seed: int) -> bool:
 	_resources.clear()
 	_rd.free()
 	_rd = null
-	if bytes.size() != ATLAS * ATLAS * (4 if _wide else 2):
+	return decode_atlas(bytes, _wide)
+
+
+func decode_atlas(bytes: PackedByteArray, wide := false) -> bool:
+	if bytes.size() != ATLAS * ATLAS * (4 if wide else 2):
 		return false
-	if not _wide:
+	if not wide:
 		var image := Image.create_from_data(ATLAS, ATLAS, false, Image.FORMAT_RH, bytes)
 		image.convert(Image.FORMAT_RF)
 		bytes = image.get_data()
@@ -92,7 +96,7 @@ func _pass(key: String, bindings: Array[RID]) -> bool:
 	return true
 
 
-func _solve(world_seed: int) -> PackedByteArray:
+static func parameters(world_seed: int) -> PackedByteArray:
 	var climate := Climate.roll(world_seed)
 	var wind := Vector2.from_angle(climate.wind_angle)
 	# std140 offsets from Scripts/Simulation/SimUniformBlock.cs.
@@ -103,6 +107,11 @@ func _solve(world_seed: int) -> PackedByteArray:
 	data.encode_float(56, climate.rainfall / 1000.0)
 	data.encode_s32(128, 7)
 	data.encode_s32(132, world_seed)
+	return data
+
+
+func _solve(world_seed: int) -> PackedByteArray:
+	var data := parameters(world_seed)
 	var params := _rd.uniform_buffer_create(data.size(), data)
 	_resources.append(params)
 	var master := _image(ATLAS, true)

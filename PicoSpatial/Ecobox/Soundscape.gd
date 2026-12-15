@@ -3,7 +3,10 @@ extends Node3D
 ## window's frame, so dragging the landscape also moves its rivers and trees.
 const AUDIO := "res://Generated/Audio/"
 const SETTINGS := "user://audio_settings.cfg"
-const BUSES := [&"Master", &"Weather", &"Biota", &"Sfx"]
+const BUSES := [&"Master", &"Weather", &"Water", &"Biota", &"Sfx"]
+const Climate = preload("res://Ecobox/Climate.gd")
+const SIDE := 32
+const AREA := SIDE * SIDE
 # Map the visual companion forms back to the species listed in foley.cfg.
 const SPECIES := {
 	"populus": "populus_euphratica", "date_palm": "populus_euphratica",
@@ -31,48 +34,61 @@ var _birds: Node3D
 var _paused := false
 var _rng := RandomNumberGenerator.new()
 var _settings := ConfigFile.new()
-var _levels := [0.86, 0.82, 0.88, 0.80]
-var _muted := [false, false, false, false]
-var _volume := [-1.0, -1.0, -1.0, -1.0]
+var _levels := [0.86, 0.82, 0.78, 0.88, 0.80]
+var _muted := [false, false, false, false, false]
+var _volume := [-1.0, -1.0, -1.0, -1.0, -1.0]
 var _save_in := 0.0
+var surf_time := 0.0
 
 
 # Run once on the generation worker. Keep only real occupied positions in the
 # snapshot. Averaging a crescent of trees could place a bird in open water.
-static func scan(land, species: Dictionary) -> Dictionary:
-	var sites := {}
+static func scan(land, species: Dictionary, world_seed: int) -> Dictionary:
+	var sites := {"exposure": 0.0, "current_level": 0.0}
 	var best := {}
+	var rain := 0.0
 	var snow := 0.0
+	var showers := 0
+	var storm_core := 0.0
 	var water := 0
-	const SIDE := 24
+	var cells := PackedVector4Array()
+	cells.resize(AREA)
+	var points := PackedVector3Array()
+	points.resize(AREA)
 	for z in SIDE:
 		for x in SIDE:
+			var i := z * SIDE + x
 			var uv := (Vector2(x, z) + Vector2(0.5, 0.5)) / SIDE
 			var cell: Vector4 = land.sample(uv)
 			var xy: Vector2 = (uv - Vector2(0.5, 0.5)) * land.WIDTH
 			var p := Vector3(xy.x, cell.x, xy.y)
-			var near_center := 1.0 / (1.0 + 10.0 * xy.length_squared())
+			var near_center := 1.0 / (1.0 + 6.0 * uv.distance_squared_to(Vector2(0.5, 0.5)))
 			var temp: float = land.local_temperature(cell.x, uv)
-			var frost := 1.0 - smoothstep(-2.0, 3.0, temp)
-			snow += frost
-			_pick(sites, best, "wind", p + Vector3.UP * 0.07, near_center * (1.0 + cell.w))
+			# Static tray climate has no evolving fronts. Use the dry and
+			# marine vapour limits from sim_pass1_climate, in mm/s.
+			var rate: float = land.rainfall * (0.74 + 0.26 * smoothstep(0.04, 0.35, cell.y))
+			var liquid := rate * smoothstep(-2.0, 3.0, temp)
+			rain += liquid
+			snow += rate - liquid
+			showers += int(liquid >= 1.2)
+			storm_core += smoothstep(2.0, 4.2, liquid)
+			_pick(sites, best, "wind", p + Vector3.UP * 0.07, near_center * (1.0 if cell.y < 0.05 else 0.5))
 			_pick(sites, best, "ridge", p, (cell.x - land.SEA) * near_center)
-			_pick(sites, best, "rain", p, near_center * (1.0 - frost) * cell.z)
-			_pick(sites, best, "snow", p, near_center * frost * cell.x)
-			if cell.y <= 0.025:
-				if temp > 9.0 and cell.z > 0.62:
-					_pick(sites, best, "marsh", p, near_center * cell.z * (1.0 - cell.w))
-				continue
-			water += 1
-			_pick(sites, best, "current", p, near_center * smoothstep(0.6, 6.0, cell.y))
-			var flow := smoothstep(0.01, 0.18, cell.w) * (1.0 - smoothstep(0.2, 1.8, cell.y))
-			_pick(sites, best, "brook", p, near_center * flow)
-			for direction: Vector2 in [Vector2.LEFT, Vector2.RIGHT, Vector2.UP, Vector2.DOWN]:
-				if land.sample(uv + direction / SIDE).y < 0.025:
-					_pick(sites, best, "shore", p, near_center / (1.0 + cell.y))
-					break
-	sites["frost"] = snow / (SIDE * SIDE)
-	sites["water"] = float(water) / (SIDE * SIDE)
+			_pick(sites, best, "rain", p, near_center * liquid)
+			_pick(sites, best, "snow", p, near_center * (rate - liquid))
+			if cell.y <= 0.025 and temp > 9.0 and cell.z > 0.62:
+				_pick(sites, best, "marsh", p, near_center * cell.z * (1.0 - cell.w))
+			var marine: bool = cell.y > 0.06 and land.open_sea(uv)
+			cells[i] = Vector4(cell.y, cell.w * 90.0, near_center, float(marine))
+			points[i] = p
+			water += int(marine)
+	var mean := rain / AREA
+	sites["rain_presence"] = maxf(smoothstep(0.45, 0.8, mean), maxf(
+			smoothstep(0.01, 0.06, float(showers) / AREA), smoothstep(0.003, 0.032, storm_core / AREA)))
+	sites["rain_level"] = _precipitation(mean, best.get("rain", 0.0))
+	sites["snow_level"] = _precipitation(snow / AREA, best.get("snow", 0.0))
+	if water >= 16:
+		_find_coast(sites, cells, points, Climate.roll(world_seed))
 
 	# Count plants per 8 cm patch. Save one actual member of the densest
 	# patch and the total visible population, including low-detail instances.
@@ -96,6 +112,95 @@ static func scan(land, species: Dictionary) -> Dictionary:
 	return sites
 
 
+static func _precipitation(mean: float, core: float) -> float:
+	return lerpf(mean, maxf(mean, core * 0.8), smoothstep(0.1, 0.65, mean))
+
+
+# Approximate sim_current with one upwind sweep. Only wet faces can carry
+# a tracer inward. A lee shore beyond a closed headland has no local flow.
+static func _current(cells: PackedVector4Array, climate: Dictionary) -> PackedFloat32Array:
+	var reach := PackedFloat32Array()
+	reach.resize(AREA)
+	var direction := Vector2.from_angle(climate.current_angle)
+	var step_x := 1 if direction.x >= 0 else -1
+	var step_z := SIDE if direction.y >= 0 else -SIDE
+	var origin := (0 if step_x > 0 else SIDE - 1) + (0 if step_z > 0 else AREA - SIDE)
+	var axis := direction.abs()
+	var cost := (Vector2.ONE + 3.5 * (Vector2.ONE - axis)) / (1.8 * SIDE)
+	for z in SIDE:
+		for x in SIDE:
+			var i := origin + x * step_x + z * step_z
+			if cells[i].w == 0.0 or cells[i].x < 0.08:
+				continue
+			var a := reach[i - step_x] - cost.x if x > 0 else float(axis.x > 0.05)
+			var b := reach[i - step_z] - cost.y if z > 0 else float(axis.y > 0.05)
+			reach[i] = maxf(0.0, maxf(a, b))
+	return reach
+
+
+static func _find_coast(sites: Dictionary, cells: PackedVector4Array, points: PackedVector3Array, climate: Dictionary) -> void:
+	var flow := _current(cells, climate)
+	var visited := PackedByteArray()
+	visited.resize(AREA)
+	var queue := PackedInt32Array()
+	queue.resize(AREA)
+	var best_shore := 0.0
+	var best_current := 0.0
+	# The full mesh already rejects inland lakes. Score each connected
+	# patch separately so a distant sea cannot amplify a sheltered cove.
+	const STEPS := [-1, 1, -SIDE, SIDE]
+	for start in AREA:
+		if visited[start] or cells[start].w == 0.0:
+			continue
+		visited[start] = 1
+		queue[0] = start
+		var count := 1
+		var head := 0
+		var interior := 0
+		var beach := 0
+		var shore := -1
+		var current := -1
+		var strength := 0.0
+		while head < count:
+			var i := queue[head]
+			head += 1
+			var wet := 0
+			var land := false
+			for step: int in STEPS:
+				var j := i + step
+				if j < 0 or j >= AREA or (step == -1 and i % SIDE == 0) or (step == 1 and i % SIDE == SIDE - 1):
+					continue
+				if cells[j].w == 0.0:
+					land = land or cells[j].x == 0.0
+					continue
+				wet += 1
+				if not visited[j]:
+					visited[j] = 1
+					queue[count] = j
+					count += 1
+			if wet == 4 and cells[i].x > 0.32:
+				interior += 1
+				if flow[i] * cells[i].z > strength:
+					current = i
+					strength = flow[i] * cells[i].z
+			if land and wet >= 2 and cells[i].y < 23.0:
+				beach += 1
+				if shore == -1 or cells[i].z > cells[shore].z:
+					shore = i
+		if count < 16 or interior < 4 or beach < 2:
+			continue
+		var exposure := sqrt(smoothstep(0.0, SIDE, beach) * smoothstep(0.0, 0.08 * AREA, interior))
+		var score := cells[shore].z * (0.65 + 0.35 * exposure)
+		if score > best_shore:
+			best_shore = score
+			sites["shore"] = points[shore]
+			sites["exposure"] = exposure
+		if strength > best_current:
+			best_current = strength
+			sites["current"] = points[current]
+			sites["current_level"] = flow[current] * absf(climate.current_strength)
+
+
 static func _pick(sites: Dictionary, best: Dictionary, id: String, point: Vector3, weight: float) -> void:
 	if weight > best.get(id, 0.0):
 		best[id] = weight
@@ -104,6 +209,17 @@ static func _pick(sites: Dictionary, best: Dictionary, id: String, point: Vector
 
 func _init() -> void:
 	set_meta("pico_ignore", true)
+
+
+static func expected_bus(id: String) -> StringName:
+	match id:
+		"wind", "ridge", "drizzle", "rain", "snow", "blizzard", "crack", "rumble":
+			return &"Weather"
+		"shore", "brook", "current":
+			return &"Water"
+		"leaves", "pine", "palm", "grass", "insects", "frog", "bird", "gull", "eagle", "otter":
+			return &"Biota"
+	return &"Sfx"
 
 
 func _ready() -> void:
@@ -116,12 +232,22 @@ func _ready() -> void:
 				_levels[i] = clampf(saved, 0.0, 1.0)
 			var mute: Variant = _settings.get_value(BUSES[i], "mute", false)
 			_muted[i] = mute is bool and mute
+		if _settings.has_section("Weather") and not _settings.has_section("Water"):
+			set_mix(2, _levels[1], _muted[1])
+	for bus in BUSES:
+		if AudioServer.get_bus_index(bus) < 0:
+			push_error("Missing ecobox audio bus " + bus)
+			return
 	_update_mix(1.0)
 	var scale_m := _listener_distance()
 	var cfg := ConfigFile.new()
 	if cfg.load(AUDIO + "foley.cfg") != OK:
 		push_error("Missing ecobox Foley registry.")
 		return
+	for id in cfg.get_sections():
+		if cfg.get_value(id, "bus", "") != expected_bus(id):
+			push_error("Invalid Foley bus for " + id)
+			return
 	for id in cfg.get_sections():
 		var bus: StringName = cfg.get_value(id, "bus")
 		var gain_db: float = cfg.get_value(id, "gain_db")
@@ -157,8 +283,10 @@ func _ready() -> void:
 		player.unit_size = scale_m
 		player.max_db = 0.0
 		player.volume_db = -90.0
-		player.panning_strength = 2.0
-		player.attenuation_filter_cutoff_hz = 6500.0
+		player.panning_strength = 1.65
+		if id == "shore" or id == "current":
+			player.unit_size *= (34.0 if id == "shore" else 28.0) / 39.0
+			player.panning_strength = 1.1 if id == "shore" else 0.8
 		player.attenuation_filter_db = -18.0
 		add_child(player)
 
@@ -193,8 +321,6 @@ func set_mix(i: int, value: float, mute: bool) -> void:
 		return
 	_levels[i] = clampf(value, 0.0, 1.0)
 	_muted[i] = mute
-	_settings.set_value(BUSES[i], "level", _levels[i])
-	_settings.set_value(BUSES[i], "mute", mute)
 	_save_in = 0.22
 
 
@@ -215,7 +341,14 @@ func _update_mix(dt: float) -> void:
 
 
 func _flush() -> void:
-	if _save_in > 0.0 and _settings.save(SETTINGS) != OK:
+	if _save_in <= 0.0:
+		return
+	# Persist untouched buses too: a lone Weather edit on a fresh install
+	# must not be interpreted as a four-channel save at next launch.
+	for i in BUSES.size():
+		_settings.set_value(BUSES[i], "level", _levels[i])
+		_settings.set_value(BUSES[i], "mute", _muted[i])
+	if _settings.save(SETTINGS) != OK:
 		push_warning("Could not save audio settings.")
 	_save_in = 0.0
 
@@ -235,6 +368,8 @@ func _exit_tree() -> void:
 
 func set_paused(value: bool) -> void:
 	_paused = value
+	if _voices.has("shore"):
+		_voices["shore"].player.stream_paused = value
 
 
 func touch(id := "tap") -> void:
@@ -251,23 +386,26 @@ func set_world(world: Dictionary) -> void:
 		voice.target = 0.0
 		if voice.interval > 0.0:
 			voice.delay = 0.5 + voice.interval * _rng.randf() * 0.45
-	var air := clampf(world.wind / 2.4, 0.0, 1.0)
-	var wet := smoothstep(0.24, 1.7, world.rainfall)
-	var rain := wet * sqrt(1.0 - sites.frost)
-	var snow := wet * sqrt(sites.frost)
-	var calm := 1.0 - 0.68 * wet
+	var air := smoothstep(0.0, 2.5, world.wind)
+	var gust := 0.73 * smoothstep(1.85, 2.65, world.wind) + 0.27 * smoothstep(2.5, 4.5, world.wind)
+	var rain: float = sites.rain_level
+	var snow: float = sites.snow_level
+	var calm := 1.0 - smoothstep(1.25, 3.2, maxf(rain, snow))
 	var warmth := smoothstep(19.0, 26.0, world.temperature)
 	var growth := 0.75 + 0.125 * int(world.age)
-	var scale_gain := 1.0 - 0.115 * log(world.meters / 250.0) / log(2.0)
-	_place("wind", sites.get("wind"), 0.17 + 0.70 * air, 0.87 + 0.25 * air)
-	_place("ridge", sites.get("ridge"), air * smoothstep(0.09, 0.17, world.summit), 0.80 + 0.35 * air)
-	_place("drizzle", sites.get("rain"), smoothstep(0.0, 0.26, rain) * (1.0 - 0.70 * rain))
-	_place("rain", sites.get("rain"), smoothstep(0.25, 1.0, rain), 0.94 + 0.13 * air)
-	_place("snow", sites.get("snow"), smoothstep(0.0, 0.42, snow))
-	_place("blizzard", sites.get("snow"), smoothstep(0.20, 0.94, snow) * air, 0.88 + 0.24 * air)
-	_place("shore", sites.get("shore"), (0.52 + 0.48 * air) * world.salinity)
-	_place("current", sites.get("current"), smoothstep(0.025, 0.55, sites.water) * world.salinity)
-	_place("brook", sites.get("brook"), (1.0 - world.salinity) * (0.68 + 0.32 * wet))
+	var distance := log(world.meters / 250.0) / log(16.0)
+	_place("wind", sites.get("wind"), 0.054 * air + 0.83 * gust, 0.94 + 0.14 * gust)
+	_place("ridge", sites.get("ridge"), gust * smoothstep(0.068, 0.14, world.summit), 0.94 + 0.17 * gust)
+	_place("drizzle", sites.get("rain"), sites.rain_presence * smoothstep(0.025, 0.8, rain)
+			* (1.0 - 0.65 * smoothstep(1.0, 3.0, rain)))
+	_place("rain", sites.get("rain"), sites.rain_presence * smoothstep(0.64, 3.6, rain), 0.94 + 0.13 * air)
+	_place("snow", sites.get("snow"), smoothstep(0.03, 0.9, snow))
+	_place("blizzard", sites.get("snow"), smoothstep(0.4, 2.0, snow) * gust, 0.88 + 0.24 * air)
+	var surf: float = (0.50 + 0.36 * air + 0.14 * gust) * (0.68 + 0.32 * sites.exposure)
+	_place("shore", sites.get("shore"), surf)
+	_place("current", sites.get("current"), sites.current_level * (1.0 - 0.30 * surf))
+	# The tray only has a sea-level surface. No stream velocity or
+	# freshwater reaches are simulated, so never infer a brook from slope.
 	for id in _voices:
 		var voice := _voices[id]
 		var total := 0
@@ -281,21 +419,34 @@ func set_world(world: Dictionary) -> void:
 			total += count
 		if total == 0:
 			continue
-		if id == "splash":
+		if id == "otter":
 			_place(id, focus, (0.42 + 0.17 * total) * calm)
 		else:
 			var weight := warmth if id == "palm" else (1.0 - warmth if id == "leaves" else 1.0)
-			var cover := sqrt(minf(1.0, total / 110.0)) * growth
-			_place(id, focus, cover * (0.24 + 0.76 * air) * weight, 0.91 + 0.20 * air)
+			var cover := sqrt(minf(1.0, total / 110.0) * weight) * growth
+			_place(id, focus, cover * (0.09 + 0.45 * air + 0.46 * gust) * calm, 0.91 + 0.20 * air)
 	var activity := smoothstep(5.0, 18.0, world.temperature) * calm * growth
 	_place("bird", sites.get("forest"), calm * growth)
-	_place("insects", sites.get("meadow"), activity * 0.68)
-	_place("frog", sites.get("marsh"), activity * wet)
+	_place("insects", sites.get("meadow"), activity * 0.18)
+	_place("frog", sites.get("marsh"), activity * sites.rain_presence * 0.18)
 	if _birds and _birds.get_child_count() > 1:
 		_place("eagle", Vector3.ZERO, calm * 0.59)
 		_place("gull", Vector3.ZERO, calm * 0.86)
-	for voice: Voice in _voices.values():
-		voice.target *= scale_gain
+	for id in _voices:
+		var voice := _voices[id]
+		var player := voice.player
+		voice.target *= 1.0 - 0.46 * distance
+		if id == "shore":
+			player.attenuation_filter_cutoff_hz = lerpf(4700, 1550, distance)
+		elif id == "current":
+			player.attenuation_filter_cutoff_hz = lerpf(2200, 850, distance)
+		else:
+			player.attenuation_filter_cutoff_hz = lerpf(7800, 1900, distance)
+		if voice.target == 0.0 and (player.bus == &"Water" or id == "otter"):
+			# A newly published dry box must be dry on the very first frame.
+			player.stop()
+			player.volume_db = -90.0
+			voice.level = 0.0
 
 
 func _place(id: String, point: Variant, amount: float, pitch := 1.0) -> void:
@@ -309,7 +460,10 @@ func _place(id: String, point: Variant, amount: float, pitch := 1.0) -> void:
 
 func _process(dt: float) -> void:
 	_update_mix(dt)
+	if not _paused:
+		surf_time += dt
 	var blend := 1.0 - exp(-4.0 * dt)
+	var release := 1.0 - exp(-18.0 * dt)
 	for id in _voices:
 		var voice := _voices[id]
 		var player := voice.player
@@ -331,16 +485,20 @@ func _process(dt: float) -> void:
 				player.play()
 			player.position = to_local(voice.bird.global_position) if voice.bird else voice.point
 		else:
+			if _paused and id == "shore":
+				continue
 			if not player.playing:
 				if target <= 0.0:
 					continue
 				voice.level = 0.0
 				player.position = voice.point
-				player.play(_rng.randf() * player.stream.get_length())
+				var length := player.stream.get_length()
+				player.play(fmod(surf_time, length) if id == "shore" else _rng.randf() * length)
 			if target > 0.0:
 				player.position = player.position.lerp(voice.point, blend)
 			player.pitch_scale = lerpf(player.pitch_scale, voice.pitch, blend)
-		voice.level = lerpf(voice.level, target, blend)
+		var dry := target == 0.0 and (id == "rain" or id == "drizzle")
+		voice.level = lerpf(voice.level, target, release if dry else blend)
 		if target == 0.0 and voice.level < 0.0001:
 			player.stop()
 		else:

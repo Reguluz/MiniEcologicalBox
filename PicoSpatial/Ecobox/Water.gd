@@ -9,9 +9,9 @@ const SCREE := Vector3(0.32, 0.285, 0.25)
 const ROCK := Vector3(0.32, 0.383, 0.408)
 const SKY := Vector3(0.45, 0.70, 0.91)
 const WHITE := Vector3(0.90, 0.99, 1.0)
-const WAVE_A := Vector2(0.78, 1.28)
-const WAVE_B := Vector2(-1.48, 1.69)
-const WAVE_C := Vector2(2.15, 3.04)
+const WAVE_A := Vector2(0.64, 0.91)
+const WAVE_B := Vector2(-1.37, 0.57)
+const WAVE_C := Vector2(1.85, -2.04)
 
 # Read immediately after surface() to use the same waves for normals and light.
 var normal := Vector3.UP
@@ -20,6 +20,7 @@ var _stride: int
 var _pitch: float
 var _salinity: float
 var _wave_scale: float
+var _air: float
 var _slope_a: Vector2
 var _slope_b: Vector2
 var _slope_c: Vector2
@@ -28,16 +29,19 @@ var _shoal_gain: float
 var _caustic_gain: float
 
 
-func _init(meters: float, stride: int, salinity: float) -> void:
+func _init(meters: float, stride: int, salinity: float, wind: float) -> void:
 	_size = meters
 	_stride = stride
 	_pitch = meters / (stride - 1)
 	_salinity = salinity
-	_wave_scale = 64.0 / meters * pow(meters / 256.0, 0.23)
+	var scale := pow(meters / 256.0, 0.23)
+	_wave_scale = 64.0 / meters * scale
+	_air = smoothstep(0.0, 2.5, wind)
+	var gain := (0.78 + 0.32 * _air) * scale
 	# The vertex spacing replaces fwidth. Filter each band independently.
-	_slope_a = _slope_wave(WAVE_A, 0.041)
-	_slope_b = _slope_wave(WAVE_B, 0.023)
-	_slope_c = _slope_wave(WAVE_C, 0.012)
+	_slope_a = _slope_wave(WAVE_A, 0.074 * gain)
+	_slope_b = _slope_wave(WAVE_B, 0.041 * gain)
+	_slope_c = _slope_wave(WAVE_C, 0.018 * gain)
 	_wash_gain = 1.0 - smoothstep(0.28, 0.89, _pitch * 0.176 * sqrt(2.0))
 	_shoal_gain = 1.0 - smoothstep(0.28, 0.89, _pitch * Vector2(0.049, 0.088).length())
 	_caustic_gain = 0.36 * (1.0 - smoothstep(0.55, 1.95, _pitch))
@@ -67,7 +71,7 @@ func _cross(h: PackedFloat32Array, i: int, radius: float) -> Vector4:
 
 
 func surface(h: PackedFloat32Array, i: int, p: Vector2, gradient: Vector2,
-		hollow: float, shadow: float) -> Color:
+		hollow: float, shadow: float, marine: bool, relief: float) -> Color:
 	var depth := maxf(0.0, -h[i])
 	# Initial soil in sim_init_terrain is determined over an 18 m hollow.
 	var outer := _cross(h, i, 18.0)
@@ -82,51 +86,72 @@ func surface(h: PackedFloat32Array, i: int, p: Vector2, gradient: Vector2,
 	var sun := Vector3(-slope.x, 1.0, -slope.y).normalized().dot(Vector3(-0.51, 0.77, 0.38))
 	bed *= 0.83 + 0.28 * sun - 0.18 * shadow - 0.09 * smoothstep(0.0, 0.6, hollow)
 
-	# Freeze water_cutaway's long swells at phase zero. Capillary ripples
-	# are smaller than a mesh cell even on the 250 m tray.
+	# Keep the water plane flush with the cut faces and moving foam.
+	# Bake the three cross-swells as normals, including the sharper lip.
 	var q := p * _wave_scale
-	q += Vector2(0.62 * sin(q.y * 0.71) + 0.42 * sin(q.dot(Vector2(0.51, 0.37))),
-		0.74 * sin(q.x * 0.62) + 0.38 * sin(q.dot(Vector2(-0.37, 0.58))))
 	var a := q.dot(WAVE_A)
 	var b := q.dot(WAVE_B)
 	var c := q.dot(WAVE_C)
-	var waves := _slope_a * cos(a) + _slope_b * cos(b) + _slope_c * cos(c)
-	waves *= 0.68 + 0.32 * smoothstep(0.03, 0.7, depth)
+	var w := Vector3(sin(a), sin(b), sin(c))
+	var waves := _slope_a * cos(a) * (1.0 + 0.38 * w.x) + _slope_b * cos(b) + _slope_c * cos(c)
+	waves *= minf(smoothstep(0.06, 0.72, depth), 3.0 * depth * relief)
+	q += Vector2(0.36, -0.25) * w.y + Vector2(-0.14, 0.19) * w.z
+	var drift := 0.5 + 0.5 * _sand_noise(q * 0.72)
+	var surf := Vector3.ZERO
+	if marine and depth < 1.16:
+		surf = _breaker(h, i, depth, gradient, w, drift)
+		waves += gradient.normalized() * surf.z
 	normal = Vector3(-waves.x, 1.0, -waves.y).normalized()
-	var foam := 0.0
-	if depth < 1.0:
-		var surge := 0.041 * sin(a) + 0.023 * sin(b) + 0.012 * sin(c)
-		foam = _foam(h, i, q, depth, gradient, surge)
 	# glTF has no screen-space ray. Bake the path for a 45 degree view,
 	# retaining the full continuous column even where the cut face is clipped.
 	var water := _transmit(bed, depth, depth * sqrt(2.0), false)
 	var polish := 0.052 * smoothstep(0.056, 0.135, waves.dot(Vector2(0.51, 0.86)))
-	water += SKY * (0.035 + polish)
+	var ridge := 0.72 * w.x + 0.28 * w.y
+	var sea := smoothstep(0.35, 1.35, depth)
+	polish *= 1.0 - 0.36 * sea * smoothstep(0.18, 0.88, -ridge)
+	# Finer wind facets fall below the mesh footprint. Integrate their
+	# specular energy into the broad crest instead of aliasing the normals.
+	polish += sea * (0.032 + 0.079 * drift + 0.021 * _air) * smoothstep(0.52, 0.96, ridge)
+	water += SKY * (0.035 + polish + surf.y)
 	var min_depth := lerpf(0.022, 0.14, smoothstep(18.0, 36.0, incline))
 	var aa := minf(min_depth, gradient.length() * 0.25)
 	var edge := smoothstep(-aa, 0.065 + aa, depth - min_depth)
-	var rgb := bed.lerp(water.lerp(WHITE, foam), edge)
+	var rgb := bed.lerp(water.lerp(WHITE, surf.x), edge)
 	return Color(rgb.x, rgb.y, rgb.z).clamp()
 
 
-func _foam(h: PackedFloat32Array, i: int, q: Vector2, depth: float,
-		gradient: Vector2, surge: float) -> float:
+# Foam coverage, retreat film and shoreward slope from water_cutaway.gdshader.
+func _breaker(h: PackedFloat32Array, i: int, depth: float, gradient: Vector2,
+		w: Vector3, drift: float) -> Vector3:
 	var incline := rad_to_deg(atan(gradient.length() / (2.0 * _pitch)))
 	var coast := (1.0 - smoothstep(10.0, 23.0, incline)) * smoothstep(0.0, 0.045, depth)
+	coast *= 1.0 - smoothstep(0.82, 1.16, depth)
 	if coast <= 0.0:
-		return 0.0
+		return Vector3.ZERO
 	var shelf := -_cross(h, i, 5.0)
 	var open := smoothstep(0.04, 0.32, shelf.x) + smoothstep(0.04, 0.32, shelf.y)
 	open += smoothstep(0.04, 0.32, shelf.z) + smoothstep(0.04, 0.32, shelf.w)
-	coast *= smoothstep(1.05, 2.0, open)
-	var drift := 0.5 + 0.5 * _sand_noise(q * 0.92)
-	var d := depth - surge * 1.26 - (drift - 0.5) * 0.21
-	var crest := 1.0 - smoothstep(0.007, 0.078, absf(d - 0.16))
-	var wash := smoothstep(0.025, 0.145, d) * (1.0 - smoothstep(0.26, 0.53, d))
-	var second := 1.0 - smoothstep(0.018, 0.135, absf(d - 0.58 - 0.12 * drift))
-	# The shader's subpixel lace converges to 21% coverage.
-	return coast * minf(0.80, crest * (0.30 + 0.52 * drift) + wash * (0.035 + 0.21 * 1.1)
-		+ second * 0.31 * smoothstep(0.21, 0.64, drift))
+	var grade := Vector2(shelf.x - shelf.y, shelf.z - shelf.w).length() * 0.1
+	coast *= smoothstep(1.05, 2.0, open) * smoothstep(0.002, 0.018, grade) * (1.0 - smoothstep(0.27, 0.424, grade))
+	if coast <= 0.0:
+		return Vector3.ZERO
+	# The square root bends successive fronts along the isobaths and
+	# compresses their spacing towards land. Sub-cell lace averages to 21%.
+	var shoal := sqrt(depth + 0.06)
+	var phase := 3.1 * (shoal - 0.59) + 0.13 * w.y + 0.28 * (drift - 0.5)
+	var footprint := 0.3875 * (absf(gradient.x) + absf(gradient.y)) / shoal
+	var resolved := 1.0 - smoothstep(0.11, 0.38, footprint)
+	var d := phase - roundf(phase)
+	var crest := 1.0 - smoothstep(0.024, 0.123 + footprint, absf(d))
+	var wash := smoothstep(-0.06, 0.10, d) * (1.0 - smoothstep(0.12, 0.47, d))
+	var broken := smoothstep(0.10, 0.78, drift + 0.19 * w.z)
+	var coverage := crest * (0.38 + 0.46 * broken) + wash * (0.045 + 1.12 * 0.21)
+	var strength := coast * 0.88 * (0.78 + 0.28 * _air)
+	var fade := 1.0 - smoothstep(0.32, 1.12, depth)
+	var foam := minf(0.83, strength * lerpf(0.12, coverage, resolved) * (0.34 + 0.66 * fade))
+	var retreat := -1.38 * depth + 0.12 * drift
+	var sheen := 1.0 - smoothstep(0.03, 0.24 + footprint, absf(retreat - roundf(retreat)))
+	return Vector3(foam, sheen * strength * fade * resolved * 0.0476, strength * resolved * 0.088 * sin(TAU * d))
 
 
 func wall(depth: float, t: float, p: Vector2) -> Color:

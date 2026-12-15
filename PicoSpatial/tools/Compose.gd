@@ -20,7 +20,9 @@ func _initialize() -> void:
 
 
 func _compose() -> bool:
-	var first := World.new().prepare(World.START_SEED, World.SPANS[0], 0, false)
+	var generator := World.new()
+	generator._atlas = preload("res://tools/OfflineHeight.gd").new()
+	var first := generator.prepare(World.START_SEED, World.SPANS[0], 0, false)
 	if first.is_empty():
 		return false
 	stage.name = "Ecobox"
@@ -48,6 +50,7 @@ func _compose() -> bool:
 	_controls()
 	_mixer()
 	_sky(table)
+	_breakers(table)
 	for moving in [tilt, table] + table.get_node("Birds").get_children() + stage.get_node("Sky").get_children():
 		moving.set_meta("pico_animated", true)
 	_desktop_preview()
@@ -215,9 +218,9 @@ func _mixer() -> void:
 	mixer.rotation.x = -0.35
 	_frame(mixer, Vector2(0.57, 0.382))
 	_face(mixer, "MixPanel", Vector2(0.56, 0.372))
-	var colors := ["ca9251", "639eae", "6aa276", "b28b73"]
-	for i in 4:
-		var row := _group(mixer, Game.Soundscape.BUSES[i], Vector3(0, (234 - 214 * i) / 3000.0, 0.004))
+	var colors := ["ca9251", "639eae", "438e92", "6aa276", "b28b73"]
+	for i in Game.Soundscape.BUSES.size():
+		var row := _group(mixer, Game.Soundscape.BUSES[i], Vector3(0, (266 - 180 * i) / 3000.0, 0.004))
 		var track := _group(row, "Track", Vector3(Game.TRACK_X, 0, 0))
 		track.set_meta("pico_draggable", true)
 		track.set_meta("pico_animated", true)
@@ -241,6 +244,42 @@ func _mixer() -> void:
 			for label in (["Mute", "Unmute"] if key == "Toggle" else [key]):
 				_face(labels, label, size).visible = label != "Unmute"
 	mixer.hide()
+
+
+func _breakers(table: Node3D) -> void:
+	# One instanced GLB per exposed shoal. Use small, broken opaque ribbons
+	# to leave the underlying water visible without sorted transparency.
+	var group := _group(table, "Surf")
+	group.set_meta("pico_draggable", false)
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var mat := StandardMaterial3D.new()
+	mat.vertex_color_use_as_albedo = true
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	st.set_material(mat)
+	var start := 0
+	for band: Vector4 in [Vector4(-0.49, 0.26, 0.074, 0.03), Vector4(0.28, 0.48, 0.047, 0.012),
+			Vector4(-0.21, 0.38, 0.034, -0.105), Vector4(-0.39, -0.26, 0.028, -0.09)]:
+		for j in 9:
+			var u := j / 8.0
+			var x := lerpf(band.x, band.y, u)
+			var z := band.w + 0.03 * sin(x * 13.0) + 0.009 * sin(x * 31.0)
+			var half_width := band.z * (0.06 + 0.94 * sin(u * PI))
+			for side in [-1, 1]:
+				st.set_color(Color(0.9, 0.98, 1.0) if side > 0 else Color(0.49, 0.82, 0.86))
+				st.set_normal(Vector3.UP)
+				st.add_vertex(Vector3(x, 0, z + side * half_width))
+			if j > 0:
+				var a := start + (j - 1) * 2
+				for index in [a, a + 2, a + 1, a + 1, a + 2, a + 3]:
+					st.add_index(index)
+		start += 18
+	var crest := st.commit()
+	for i in World.Terrain.MAX_SURF:
+		var instance := _mesh(group, "Wave%d" % i, crest)
+		instance.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		instance.set_meta("pico_animated", true)
+		instance.hide()
 
 
 func _sky(table: Node3D) -> void:

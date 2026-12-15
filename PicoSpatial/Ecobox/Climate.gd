@@ -31,6 +31,8 @@ static func roll(world_seed: int) -> Dictionary:
 	var precipitation := _single(_single(0.00006) + _single(_single(0.0018) * _single(rain * rain)))
 	return {
 		"latitude": floori(draws[0] * 161.0) - 80,
+		"current_angle": _single(_single(draws[1]) * _single(TAU)),
+		"current_strength": lerpf(0.35, 1.0, draws[2]) * (-1.0 if draws[3] < 0.5 else 1.0),
 		"wind_angle": _single(_single(draws[4]) * _single(TAU)),
 		"wind": lerpf(0.15, 2.4, draws[5]),
 		"rainfall": precipitation * 1000.0,

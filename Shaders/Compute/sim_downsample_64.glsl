@@ -58,9 +58,13 @@ void main() {
             ivec2 p = ivec2(x, y);
             vec4 geo = imageLoad(in_geo, p);
             vec4 climate = imageLoad(in_climate, p);
-            a += vec4(surface_height(geo), geo.g, imageLoad(in_water, p).r, slope_degrees(p));
+            vec4 water = imageLoad(in_water, p);
+            a += vec4(surface_height(geo), geo.g, water.r, slope_degrees(p));
             offsets += imageLoad(in_offsets, p);
-            weather += imageLoad(in_weather, p);
+            // Only the CPU summary reuses the tide slot. Ignore fast rain
+            // films and average the speed of moving water, not its direction.
+            weather += vec4(length(water.ba) * smoothstep(0.035, 0.12, water.r),
+                            imageLoad(in_weather, p).gba);
             b += vec4(climate.r, climate.g, climate.a, geo.a);
         }
     }
