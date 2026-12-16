@@ -1,0 +1,6 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://Tests/Interface/HudLayoutIntegration.cs" id="1"]
+
+[node name="HudLayoutIntegration" type="Node"]
+script = ExtResource("1")

@@ -4,13 +4,16 @@ const World = preload("res://Ecobox/World.gd")
 const Soundscape = preload("res://Ecobox/Soundscape.gd")
 const Dial = preload("res://Ecobox/LatitudeDial.gd")
 const CloudBanks = preload("res://Ecobox/Sky.gd")
+const TableView = preload("res://Ecobox/TableView.gd")
+const FieldGuide = preload("res://Ecobox/FieldGuide.gd")
+const Book = preload("res://Ecobox/Book.gd")
 const TRACK_X := 0.018
 const TRACK_LENGTH := 0.16
 const SETTINGS := "user://ecobox.cfg"
 const STAGE_SECONDS := 32.0
 const PUBLISH_TIMEOUT := 20.0
-const FIRST_TILT := 0.17
-const FIRST_ROTATION := -PI * 0.25
+const FIRST_TILT := TableView.HOME_TILT
+const FIRST_ROTATION := TableView.HOME_YAW
 # The seven impacts of shore.wav and their neighbours across the loop seam.
 const BREAKERS := [Vector2(-3.51, 0.64), Vector2(1.10, 0.94), Vector2(3.62, 0.53),
 		Vector2(8.59, 0.78), Vector2(12.38, 1.0), Vector2(14.57, 0.48),
@@ -19,6 +22,9 @@ const BREAKERS := [Vector2(-3.51, 0.64), Vector2(1.10, 0.94), Vector2(3.62, 0.53
 @onready var table: Node3D = $Tilt/Turntable
 @onready var landscape: MeshInstance3D = $Tilt/Turntable/Landscape
 @onready var dial := Dial.new($Latitude, $Tilt/Turntable/Bands)
+@onready var view := TableView.new($Tilt, table, $Sky)
+var guide := FieldGuide.new()
+@onready var book := Book.new($Book, guide)
 
 var current: Dictionary
 var paused := false
@@ -45,6 +51,7 @@ var _rng := RandomNumberGenerator.new()
 func _ready() -> void:
 	_rng.randomize()
 	current = get_meta("initial_world")
+	view.set_summit(current.summit)
 	table.add_child(sound)
 	sound.set_world(current)
 	_refresh_mix()
@@ -53,6 +60,7 @@ func _ready() -> void:
 	if Engine.has_singleton("PicoSpatialBridge"):
 		_bridge = Engine.get_singleton("PicoSpatialBridge")
 		_bridge.connect("ecobox_published_token", _on_token)
+		_bridge.connect("table_transformed", _on_transform)
 	_refresh()
 	# The plugin connects its singleton on a deferred call.
 	_start_world.call_deferred()
@@ -146,9 +154,12 @@ func _published(revision: int, success: bool) -> void:
 	var old_span: int = current.meters
 	var advanced: bool = _pending.age > current.age
 	current = _pending
+	guide.observe(current)
+	if $Book.visible:
+		book.refresh()
+	view.set_summit(current.summit)
 	if _reset_view:
-		table.rotation.y = FIRST_ROTATION
-		$Tilt.rotation.x = FIRST_TILT
+		_reset_pose()
 		_reset_view = false
 	sound.set_world(current)
 	if advanced and not paused:
@@ -200,6 +211,7 @@ func _only(group: Node, active: String) -> void:
 
 func _close_panels() -> void:
 	dial.close()
+	book.close()
 	_dial_drag = false
 	_slider = -1
 	$Mixer.hide()
@@ -210,6 +222,7 @@ func _set_ui(visible_ui: bool) -> void:
 	_close_panels()
 	$Header.visible = visible_ui
 	$Controls.visible = visible_ui
+	$View.visible = visible_ui
 	_hidden_press = false
 	sound.touch()
 
@@ -223,6 +236,28 @@ func _tap(target: Node3D) -> void:
 		return
 	if target == $Header/Hide:
 		_set_ui(false)
+		return
+	if target == $Header/BookTab:
+		var opening: bool = not $Book.visible
+		_close_panels()
+		if opening:
+			book.open()
+		sound.touch()
+		return
+	if $Book.is_ancestor_of(target):
+		book.tap(target)
+		sound.touch()
+		return
+	if $View.is_ancestor_of(target):
+		_close_panels()
+		match target.name:
+			&"Rotate", &"Pan":
+				view.pan_mode = target == $View/Pan
+				$View/Selected.position.x = target.position.x
+			&"In": view.transform_by(Vector3.ZERO, TableView.STEP, 0)
+			&"Out": view.transform_by(Vector3.ZERO, 1.0 / TableView.STEP, 0)
+			&"Center": _reset_pose()
+		sound.touch()
 		return
 	if target == $Header/Latitude:
 		if busy:
@@ -246,6 +281,7 @@ func _tap(target: Node3D) -> void:
 					_request(current.world_seed, current.meters, current.age, degrees)
 		return
 	if target == $Controls/Volume:
+		book.close()
 		dial.close()
 		_dial_drag = false
 		$Mixer.visible = not $Mixer.visible
@@ -295,11 +331,26 @@ func _refresh_mix() -> void:
 
 
 func _scale_world(direction: int) -> void:
-	if busy or $Latitude.visible or not $Header.visible:
+	if busy or _panel_open() or not $Header.visible:
 		return
 	var index := World.SPANS.find(current.meters)
 	var span: int = World.SPANS[wrapi(index + direction, 0, World.SPANS.size())]
 	_request(current.world_seed, span, current.age, current.latitude)
+
+
+func _panel_open() -> bool:
+	return $Mixer.visible or $Latitude.visible or $Book.visible
+
+
+func _reset_pose() -> void:
+	view.reset()
+	$View/Selected.position.x = $View/Rotate.position.x
+
+
+func _on_transform(data: PackedFloat32Array) -> void:
+	if data.size() != 5 or _panel_open():
+		return
+	view.transform_by(Vector3(data[0], data[1], data[2]), data[3], data[4])
 
 
 func _drag(target: Node3D, delta: Vector3) -> void:
@@ -317,10 +368,8 @@ func _drag(target: Node3D, delta: Vector3) -> void:
 		return
 	if target == table:
 		table.position = Vector3.ZERO
-		if $Mixer.visible or $Latitude.visible:
-			return
-		table.rotate_y(delta.x * 5.0)
-		$Tilt.rotation.x = clampf($Tilt.rotation.x - delta.y * 2.0, 0.08, 0.46)
+		if not _panel_open():
+			view.drag(delta)
 
 
 static func breaker_phase(seconds: float) -> Vector2:
@@ -411,6 +460,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_N: _tap($Controls/Shuffle)
 			KEY_R: _tap($Controls/Reset)
 			KEY_M: _tap($Controls/Volume)
+			KEY_J: _tap($Header/BookTab)
 			KEY_ESCAPE:
 				if not $Header.visible:
 					_set_ui(true)
@@ -419,8 +469,8 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_SPACE: _tap($Controls/Pause)
 			KEY_S: _scale_world(1)
 			KEY_A, KEY_D:
-				if not $Latitude.visible and not $Mixer.visible:
-					table.rotate_y((-PI if event.keycode == KEY_A else PI) / 8)
+				if not _panel_open():
+					view.transform_by(Vector3.ZERO, 1.0, (-PI if event.keycode == KEY_A else PI) / 8)
 	elif event is InputEventMouseMotion and _dial_drag:
 		_desktop_latitude(event.position)
 	elif event is InputEventMouseMotion and _slider >= 0:
@@ -432,8 +482,9 @@ func _unhandled_input(event: InputEvent) -> void:
 		if event.pressed and event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
 			if $Latitude.visible:
 				dial.step(1 if event.button_index == MOUSE_BUTTON_WHEEL_UP else -1)
-			elif $Header.visible:
-				_scale_world(-1 if event.button_index == MOUSE_BUTTON_WHEEL_UP else 1)
+			elif not _panel_open():
+				var factor := TableView.STEP if event.button_index == MOUSE_BUTTON_WHEEL_UP else 1.0 / TableView.STEP
+				view.transform_by(Vector3.ZERO, factor, 0.0)
 		if event.button_index == MOUSE_BUTTON_LEFT:
 			_slider = -1
 			_dial_drag = false
@@ -453,13 +504,22 @@ func _desktop_button(point: Vector2) -> bool:
 	var camera := get_viewport().get_camera_3d()
 	if not camera:
 		return false
-	for button: Node3D in $Controls.get_children() + [$Header/Latitude, $Header/Hide]:
+	if $Book.visible:
+		var panel: Node3D = $Book
+		var at: Variant = Plane(panel.global_basis.z, panel.global_position).intersects_ray(
+				camera.project_ray_origin(point), camera.project_ray_normal(point))
+		if at != null and book.hit(panel.to_local(at)):
+			return true
+	for button: Node3D in $Controls.get_children() + $View.get_children() + [$Header/Latitude, $Header/Hide, $Header/BookTab]:
+		if not button.get_meta("pico_selectable", false):
+			continue
 		var ray := camera.project_ray_normal(point)
 		var hit: Variant = Plane(button.global_basis.z, button.global_position).intersects_ray(
 				camera.project_ray_origin(point), ray)
 		if hit != null:
 			var local := button.to_local(hit)
-			if absf(local.x) < 0.077 and absf(local.y) < 0.034:
+			var half: Vector2 = button.get_meta("hit_size", Vector2(0.154, 0.068)) * 0.5
+			if absf(local.x) < half.x and absf(local.y) < half.y:
 				_tap(button)
 				return true
 	return false

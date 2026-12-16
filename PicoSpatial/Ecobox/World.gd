@@ -4,6 +4,7 @@ const LandscapeGlb = preload("res://Ecobox/LandscapeGlb.gd")
 const Terrain = preload("res://Ecobox/Terrain.gd")
 const Soundscape = preload("res://Ecobox/Soundscape.gd")
 const Habitat = preload("res://Ecobox/Habitat.gd")
+const FieldGuide = preload("res://Ecobox/FieldGuide.gd")
 const FORMS := Terrain.FORMS
 const BIOMES := ["rainforest", "temperate", "arid", "alpine", "tundra"]
 const SPANS := Terrain.SPANS
@@ -33,6 +34,7 @@ func prepare(world_seed: int, meters: int, age: int, native: bool, latitude_over
 		for point: Vector3 in surface[Mesh.ARRAY_VERTEX]:
 			summit = maxf(summit, point.y)
 	var result := {
+		"sightings": FieldGuide.sightings(species),
 		"acoustics": Soundscape.scan(_land, species, world_seed),
 		"surf": _land.surf_zones(), "swells": _land.swells,
 		"wave_axis": _land.wave_axis, "dominant_current": _land.dominant_current,

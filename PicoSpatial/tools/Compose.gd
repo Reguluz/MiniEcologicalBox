@@ -4,10 +4,11 @@ const Exporter = preload("res://addons/pico_spatial/scene_exporter.gd")
 const Runtime = preload("res://addons/pico_spatial/pico_spatial_runtime.gd")
 const Game = preload("res://Diorama.gd")
 const CloudBanks = preload("res://Ecobox/Sky.gd")
+const ComposeBook = preload("res://tools/ComposeBook.gd")
 const World = preload("res://Ecobox/World.gd")
 const GENERATED := "res://Generated/"
 const RUNTIME_SCENE := GENERATED + "Runtime.tscn"
-const CREAM := Color("fff8ea")
+const CREAM := Color("fff0c9")
 
 var stage := Node3D.new()
 var faces := {}
@@ -30,11 +31,11 @@ func _compose() -> bool:
 	stage.set_script(Game)
 	stage.set_meta("pico_window_title", "InModifiedYear")
 	stage.set_meta("pico_track_changes", true)
-	stage.set_meta("pico_window_size_m", Vector3(1.08, 0.88, 1.24))
+	stage.set_meta("pico_window_size_m", Game.TableView.WINDOW)
 	var bridge := _add(stage, Node.new(), "PicoSpatialRuntime")
 	bridge.set_script(Runtime)
 	bridge.set_meta("pico_ignore", true)
-	var tilt := _group(stage, "Tilt", Vector3(0, -0.087, -0.035))
+	var tilt := _group(stage, "Tilt", Game.TableView.HOME)
 	tilt.rotation.x = Game.FIRST_TILT
 	var table := _group(tilt, "Turntable")
 	table.rotation.y = Game.FIRST_ROTATION
@@ -53,11 +54,13 @@ func _compose() -> bool:
 	_controls()
 	_mixer()
 	_latitude(table)
+	_view_controls()
+	ComposeBook.compose(self)
 	_birds(table)
 	CloudBanks.compose(stage)
 	_breakers(table)
 	_swells(table)
-	for moving in [tilt, table] + table.get_node("Birds").get_children():
+	for moving in [tilt, table, stage.get_node("Sky")] + table.get_node("Birds").get_children():
 		moving.set_meta("pico_animated", true)
 	_desktop_preview()
 	if missing or not _save(GENERATED + "Diorama.scn"):
@@ -166,7 +169,9 @@ func _face(parent: Node, id: String, size: Vector2, pos := Vector3.ZERO) -> Mesh
 		var material := StandardMaterial3D.new()
 		material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 		material.albedo_texture = ImageTexture.create_from_image(image)
-		if id in ["Header", "MixPanel", "Less", "More", "Mute", "Unmute", "Apply", "Cancel", "LatLess", "LatMore"] or is_equal_approx(size.x, 0.15):
+		if id in ["Header", "MixPanel", "Less", "More", "Mute", "Unmute", "Apply", "Cancel", "LatLess", "LatMore",
+				"BookTab", "BookLeaf", "Back", "Forward", "Here", "Close", "Rotate", "Pan", "Out", "In", "Center",
+				"Hands"] or is_equal_approx(size.x, 0.15):
 			faces[id] = _card(size, 0, material)
 		else:
 			var quad := QuadMesh.new()
@@ -183,8 +188,8 @@ func _legend(parent: Node, id: String, keys: Array, active: String, at: Vector2,
 
 
 func _header(first: Dictionary) -> void:
-	var header := _group(stage, "Header", Vector3(0, 0.334, -0.352))
-	header.rotation.x = -0.18
+	var header := _group(stage, "Header", Vector3(0, 0.364, 0.61))
+	header.rotation.x = -0.10
 	_frame(header, Vector2(0.708, 0.108))
 	_face(header, "Header", Vector2(0.7, 0.1))
 	_legend(header, "Landforms", World.FORMS + ["basin"], first.landform, Vector2(1195, 98), Vector2(486, 124))
@@ -199,18 +204,34 @@ func _header(first: Dictionary) -> void:
 	_face(header, "BasinTitle", Vector2(0.18, 0.028), Vector3(-0.166, -0.021, 0.002)).hide()
 	_button(header, "Latitude", Vector3(-0.446, 0, 0.002), Vector2(0.15, 0.068))
 	_button(header, "Hide", Vector3(0.446, 0, 0.002), Vector2(0.15, 0.068))
+	_button(header, "BookTab", Vector3(-0.20, 0.0195, 0.015), Vector2(0.222, 0.05))
 
 
 func _button(parent: Node3D, key: String, at: Vector3, size: Vector2) -> void:
 	var button := _group(parent, key, at)
 	button.set_meta("pico_selectable", true)
+	button.set_meta("hit_size", size + Vector2(0.008, 0.008))
 	_frame(button, size + Vector2(0.008, 0.008))
 	var label := _face(button, key, size)
 	label.set_meta("pico_selectable", false)
 
 
+func _view_controls() -> void:
+	var row := _group(stage, "View", Vector3(0, -0.398, 0.691))
+	row.rotation.x = -0.65
+	var x := -0.443
+	for id in ["Rotate", "Pan", "Out", "In", "Center"]:
+		if id == "Out":
+			x = 0.147
+		_button(row, id, Vector3(x, 0, 0), Vector2(0.128, 0.05))
+		x += 0.148
+	_face(row, "Hands", Vector2(0.276, 0.05), Vector3(-0.074, 0, 0))
+	_box(row, "Selected", Vector3(0.074, 0.004, 0.003), Color("547630"), Vector3(-0.443, -0.021, 0.002))
+	row.get_node("Selected").set_meta("pico_animated", true)
+
+
 func _controls() -> void:
-	var controls := _group(stage, "Controls", Vector3(0, -0.318, 0.482))
+	var controls := _group(stage, "Controls", Vector3(0, -0.318, 0.63))
 	controls.rotation.x = -0.65
 	for id: String in ["Shuffle", "Default", "Reset", "Scale", "Pause", "Volume"]:
 		var x := (controls.get_child_count() - 2.5) * 0.17
@@ -232,8 +253,8 @@ func _controls() -> void:
 
 func _mixer() -> void:
 	# Keep the rear of the panel clear of the rotating tray, including its
-	# front corner at maximum tilt, within the 62 cm window half-depth.
-	var mixer := _group(stage, "Mixer", Vector3(0, 0.07, 0.519))
+	# front corner at maximum tilt and magnification.
+	var mixer := _group(stage, "Mixer", Vector3(0, 0.07, 0.665))
 	mixer.rotation.x = -0.35
 	_frame(mixer, Vector2(0.57, 0.382))
 	_face(mixer, "MixPanel", Vector2(0.56, 0.372))
@@ -337,7 +358,7 @@ func _swells(table: Node3D) -> void:
 
 
 func _latitude(table: Node3D) -> void:
-	var panel := _group(stage, "Latitude", Vector3(0, -0.09, 0.557))
+	var panel := _group(stage, "Latitude", Vector3(0, -0.09, 0.643))
 	panel.rotation.x = -0.30
 	_frame(panel, Vector2(0.57, 0.186))
 	# The exact value stays centred. Muted geographic ticks glide past it.
@@ -391,9 +412,9 @@ func _desktop_preview() -> void:
 	var preview := _group(stage, "DesktopPreview")
 	preview.set_meta("pico_ignore", true)
 	var camera := _add(preview, Camera3D.new(), "Camera") as Camera3D
-	camera.position = Vector3(0, 0.73, 1.52)
-	camera.rotation.x = -0.492
-	camera.fov = 41
+	camera.position = Vector3(0, 0.90, 1.98)
+	camera.rotation.x = -0.55
+	camera.fov = 44
 	camera.current = true
 	var light := _add(preview, DirectionalLight3D.new(), "Sun") as DirectionalLight3D
 	light.rotation = Vector3(-1, -0.65, 0)

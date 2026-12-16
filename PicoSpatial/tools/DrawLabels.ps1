@@ -7,15 +7,15 @@ Set-StrictMode -Version Latest
 Add-Type -AssemblyName System.Drawing
 $generated = Join-Path $PSScriptRoot '..\Generated'
 $output = [IO.Directory]::CreateDirectory((Join-Path $generated 'EcoLabels')).FullName
-$fonts = [Text.InstalledFontCollection]::new()
-$family = @('Noto Sans SC', 'Microsoft YaHei UI', 'Microsoft YaHei', 'SimHei') |
-    Where-Object { $fonts.Families.Name -contains $_ } | Select-Object -First 1
-if (!$family) { throw 'Install Noto Sans SC or Microsoft YaHei to render the PICO labels.' }
-$font = [FontFamily]::new($family)
-$ink = '#36584D'
-$cream = '#FFF8EA'
-$mint = '#D9E9CE'
-$gold = '#F7DFB8'
+$fonts = [Text.PrivateFontCollection]::new()
+$fonts.AddFontFile((Resolve-Path -LiteralPath "$PSScriptRoot\..\..\Resources\Fonts\NotoSansSC.ttf").Path)
+$family = 'Noto Sans SC'
+$font = [FontFamily]::new($family, $fonts)
+# Same palette as PaperHud in the desktop sandbox.
+$ink = '#503520'
+$cream = '#FFF0C9'
+$mint = '#E5E9BF'
+$gold = '#FFD276'
 
 function New-Panel([int]$width, [int]$height, $background) {
     $script:bitmap = [Bitmap]::new($width, $height, [Imaging.PixelFormat]::Format24bppRgb)
@@ -102,15 +102,16 @@ Save-Panel 'Launcher'
 
 # The dashboard and changeable legends share a 2100 x 300 layout grid.
 New-Panel 2100 300 $cream
-Draw-Disc $mint 145 150 82
-Draw-Shape $ink (138,191, 141,146, 163,128, 149,169, 152,191)
-Draw-Shape $ink (141,153, 138,125, 154,103, 195,94, 190,124, 168,148)
-Draw-Shape $ink (137,171, 112,164, 95,137, 125,141, 138,153)
-Draw-Label '沙盒 · 生态盒' 286 98 568 88 $ink
+# Keep the paper rim. The top left is occupied by the physical book tab.
+$paper = [Bitmap]::new((Resolve-Path -LiteralPath "$PSScriptRoot\..\..\Resources\Interface\Paper.png").Path)
+try {
+    $canvas.DrawImage($paper, [Rectangle]::new(0,0,2100,300), 14,55,1508,948,[GraphicsUnit]::Pixel)
+} finally { $paper.Dispose() }
+Draw-Shape $cream (32,23, 2068,23, 2068,277, 32,277)
 Draw-Label '种子' 292 214 135 54 $ink -regular
 Draw-Stroke '#DFD7C5' 4 899 50 899 250
 Draw-Stroke '#DFD7C5' 4 1458 50 1458 250
-Draw-Label '拖动底座旋转' 1552 214 445 54 $ink -regular
+Draw-Label '单手拖动底座' 1552 214 445 54 $ink -regular
 Save-Panel 'Header'
 
 New-Panel 540 84 $cream
@@ -267,6 +268,40 @@ Save-Panel 'Mute'
 New-Panel 360 224 $gold
 Draw-Label '恢复' 66 112 236 110 $ink
 Save-Panel 'Unmute'
+
+foreach ($mode in @(@('Rotate','旋转'), @('Pan','平移'), @('Out','缩小'), @('In','放大'))) {
+    New-Panel 640 250 $mint
+    if ($mode[0] -eq 'Rotate') {
+        $sweep = [Pen]::new([ColorTranslator]::FromHtml($ink), 12)
+        $canvas.DrawArc($sweep, 70, 75, 157, 93, 97, 302)
+        $sweep.Dispose()
+        Draw-Shape $ink (175,123, 229,156, 175,178)
+    } elseif ($mode[0] -eq 'Pan') {
+        Draw-Stroke $ink 11 82 119 214 119
+        Draw-Stroke $ink 11 148 56 148 182
+        Draw-Shape $ink (56,119, 96,93, 96,145)
+        Draw-Shape $ink (240,119, 200,93, 200,145)
+        Draw-Shape $ink (148,31, 123,72, 173,72)
+        Draw-Shape $ink (148,207, 123,166, 173,166)
+    } else {
+        $lens = [Pen]::new([ColorTranslator]::FromHtml($ink), 12)
+        $canvas.DrawEllipse($lens, 72, 43, 123, 123)
+        $lens.Dispose()
+        Draw-Stroke $ink 20 181 151 228 198
+        Draw-Stroke $ink 10 103 105 164 105
+        if ($mode[0] -eq 'In') { Draw-Stroke $ink 10 133 75 133 135 }
+    }
+    Draw-Label $mode[1] 304 120 261 109 $ink
+    Save-Panel $mode[0]
+}
+New-Panel 640 250 $gold
+Draw-Label '视角复位' 121 125 398 97 $ink
+Save-Panel 'Center'
+New-Panel 1380 250 $cream
+Draw-Label '双手捏住底座' 447 75 505 75 $ink
+Draw-Label '拉开放大  ·  合拢缩小  ·  同向平移' 124 175 1132 64 $ink -regular
+Save-Panel 'Hands'
+. "$PSScriptRoot\DrawBook.ps1"
 $font.Dispose()
 $fonts.Dispose()
 Write-Output "PICO labels rendered with $family to $output"

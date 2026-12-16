@@ -17,21 +17,23 @@ namespace InModifiedYear.UI;
 public partial class CozyScenarioHud : Control
 {
     private GameBootstrap _game = null!;
+    private Func<bool> _journalIsOpen = static () => false;
+    private bool JournalOpen => _journalIsOpen();
+    partial void BuildJournal(Node header);
     private ScenarioDefinition Scenario => _game.Scenario!;
     private SimulationPipeline Pipeline => _game.Pipeline!;
     private EcologySimulationSystem Ecology => _game.Ecology!;
     private SimulationParameters Climate => Pipeline.Parameters!;
-    private PanelContainer _guide = null!, _banner = null!, _toast = null!;
+    private PanelContainer _guide = null!, _banner = null!, _toast = null!; // Inline sections of the navigation panel.
     private VBoxContainer _body = null!, _metrics = null!;
     private Label _title = null!, _notice = null!, _progressText = null!, _holdText = null!;
     private ProgressBar _progress = null!, _hold = null!;
     private readonly List<Action> _refresh = [];
-    private readonly Dictionary<string, Button> _tabs = new();
     private readonly List<Action> _sync = [];
     private string[] _preview = [];
     private ImageTexture? _map;
     private double _toastTime;
-    private static readonly Color Ink = new("36584d"), Sage = new("d9e9ce"), Honey = new("f7dfb8");
+    private static readonly Color Ink = PaperHud.Ink, Sage = PaperHud.Leaf, Honey = PaperHud.Gold;
 
     private static StyleBoxFlat Box(Color color, int radius, int x = 0, int y = 0)
     {
@@ -58,34 +60,6 @@ public partial class CozyScenarioHud : Control
         return column;
     }
 
-    private PanelContainer Card(string name, float anchor, int x, int y, int radius = 20, bool bottom = false)
-    {
-        var card = Put(this, new PanelContainer
-        {
-            Name = name, MouseFilter = MouseFilterEnum.Stop, MouseForcePassScrollEvents = false,
-            AnchorLeft = anchor, AnchorRight = anchor, OffsetLeft = x, OffsetRight = x, OffsetTop = y, OffsetBottom = y,
-            AnchorTop = bottom ? 1 : 0, AnchorBottom = bottom ? 1 : 0,
-            GrowVertical = bottom ? GrowDirection.Begin : GrowDirection.End,
-            GrowHorizontal = anchor == 1 ? GrowDirection.Begin : anchor == 0 ? GrowDirection.End : GrowDirection.Both
-        });
-        var style = Box(new Color("fff8eaf2"), radius, 16, 13);
-        style.ShadowSize = 8;
-        style.ShadowOffset = new(0, 3);
-        style.ShadowColor = new Color("37241620");
-        style.BorderColor = new Color("ffffffce");
-        style.SetBorderWidthAll(1);
-        card.AddThemeStyleboxOverride("panel", style);
-        // Follow minimum size on collapse and when changing scenarios.
-        void Fit()
-        {
-            card.ResetSize();
-            card.Position = new Vector2((Size.X - card.Size.X) * anchor + x, bottom ? Size.Y - card.Size.Y + y : y);
-        }
-        card.MinimumSizeChanged += Fit;
-        Resized += Fit;
-        return card;
-    }
-
     private static Label Text(Node parent, string text, int size = 16, bool expand = false)
     {
         var label = Put(parent, new Label { Text = text, MouseFilter = MouseFilterEnum.Ignore });
@@ -102,10 +76,7 @@ public partial class CozyScenarioHud : Control
             Text = text, FocusMode = FocusModeEnum.None, MouseFilter = MouseFilterEnum.Stop,
             CustomMinimumSize = new(0, 34)
         });
-        b.AddThemeStyleboxOverride("normal", Box(color ?? new Color("edeadf"), 16, 13));
-        b.AddThemeStyleboxOverride("hover", Box(new Color("c6e5d5"), 16, 13));
-        b.AddThemeStyleboxOverride("pressed", Box(new Color("acd5be"), 16, 13));
-        b.AddThemeStyleboxOverride("hover_pressed", Box(new Color("acd5be"), 16, 13));
+        PaperHud.ButtonStyle(b, color);
         b.Pressed += () => _game.Audio.Touch();
         if (pressed != null) b.Pressed += pressed;
         return b;
@@ -125,44 +96,47 @@ public partial class CozyScenarioHud : Control
     public void Initialize(GameBootstrap game)
     {
         _game = game;
-        BuildDayControls();
-        var header = Row(Card("ChapterBar", 0.5f, 0, 22, 32));
-        header.AddThemeConstantOverride("separation", 9);
-        foreach (var s in game.Scenarios.All)
-        {
-            var tab = Chip(header, s.DisplayName,
-                () => { if (s.Id != Scenario.Id) game.SwitchScenario(s.Id); });
-            tab.TooltipText = game.Climates.TryGet(s.TargetClimateId, out var profile)
-                ? $"{s.DisplayName}  ·  {profile.DisplayName}" : s.DisplayName;
-            tab.ToggleMode = true;
-            tab.Pressed += () => tab.SetPressedNoSignal(s.Id == Scenario.Id);
-            _tabs.Add(s.Id, tab);
-        }
-        _metrics = Column(header, 2);
+        _paper = new PaperHud();
+        BuildStatus();
+        bool hasLessons = game.Scenarios.All.Any(s => s.IsTeaching);
+        var header = BuildNavigation(hasLessons);
+        _metrics = Column(_page, 2);
         _metrics.CustomMinimumSize = new(212, 0);
         var labels = Row(_metrics);
         _progressText = Text(labels, "", 14, true);
         _holdText = Text(labels, "", 14);
         _progress = Meter(_metrics, new Color("69ad87"));
         _hold = Meter(_metrics, new Color("e3a75b"));
-        Chip(header, "?  玩法与地形指引", () => ShowGuide(!_guide.Visible), Honey).Name = "GuideButton";
-        BuildMixer(header);
-
-        var column = Column(Card("Recipe", 1, -22, 22), 10);
+        var column = Column(_page, 7);
         var title = Row(column);
+        title.AddThemeConstantOverride("separation", 9);
+        _stageNumber = Put(title, new PanelContainer { Name = "StageNumber", CustomMinimumSize = new(36, 32) });
+        _stageNumber.SizeFlagsVertical = SizeFlags.ShrinkCenter;
+        _stageNumber.AddThemeStyleboxOverride("panel", Box(new Color("88512e"), 10, 4, 1));
+        _number = Text(_stageNumber, "", 17);
+        _number.AddThemeColorOverride("font_color", new Color("fff6d8"));
+        _number.HorizontalAlignment = HorizontalAlignment.Center;
+        PaperHud.Emphasize(_number);
         _title = Text(title, "", 19, true);
-        BuildViewToggle(title);
+        _title.Name = "StageTitle";
+        PaperHud.Emphasize(_title, 740);
         var toggle = Chip(title, "收起", null);
         toggle.Name = "Fold";
-        _body = Column(column, 9);
+        _body = Column(column, 6);
         _body.CustomMinimumSize = new(292, 0);
         toggle.Pressed += () =>
         {
+            if (Scenario.IsCreative)
+            {
+                _sandboxOpen = false;
+                RefreshPage();
+                return;
+            }
             _body.Visible = !_body.Visible;
-            toggle.Text = _body.Visible ? "收起" : "展开";
+            UpdateFold(toggle);
             Highlight([]);
         };
-        _banner = Card("Celebration", 0.5f, 0, 109, 27);
+        _banner = Inset(_right, "Celebration");
         var glow = Box(new Color("fff5dffa"), 28, 18, 13);
         glow.SetBorderWidthAll(2);
         glow.BorderColor = new Color("fffdf2");
@@ -179,11 +153,29 @@ public partial class CozyScenarioHud : Control
             var list = game.Scenarios.All.ToArray();
             game.SwitchScenario(list[(Array.IndexOf(list, Scenario) + 1) % list.Length].Id);
         }, Honey);
-        _toast = Card("Toast", 0.5f, 0, 109);
+        _toast = Inset(_right, "Toast");
         _notice = Text(_toast, "");
+        _notice.AutowrapMode = TextServer.AutowrapMode.WordSmart;
+        _notice.CustomMinimumSize = new(280, 0);
         _toast.Hide();
         if (game.Scenarios.All.Any(s => s.Tutorial.Length > 0)) BuildTutorial();
         BuildGuide();
+        if (hasLessons)
+        {
+            BuildLessonPicker();
+            _picker.VisibilityChanged += RefreshPanels;
+        }
+        BuildJournal(header);
+        if (header.GetNodeOrNull<Button>("JournalButton") is { } journalButton)
+        {
+            header.MoveChild(journalButton, 1);
+            _paper.Mark(journalButton, 2);
+            journalButton.AddThemeFontSizeOverride("font_size", 14);
+            journalButton.CustomMinimumSize = new(PaperHud.English ? 162 : 137, 34);
+            journalButton.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+        }
+        _mixer.VisibilityChanged += RefreshPage;
+        _guide.VisibilityChanged += RefreshPage;
         game.Goals.ScenarioCompleted += Celebrate;
         Pipeline.SimulationReset += Rebuild;
         Pipeline.SnapshotUpdated += Snapshot;
@@ -197,7 +189,6 @@ public partial class CozyScenarioHud : Control
 
     private void BuildViewToggle(Node row)
     {
-        _hudLayer = GetParent<CanvasLayer>();
         var hide = Chip(row, "隐藏界面  F1", () => SetViewing(true), Sage);
         hide.Name = "HideInterface";
         hide.TooltipText = "纯净观景  ·  按 F1 或 Esc 恢复界面";
@@ -301,11 +292,12 @@ public partial class CozyScenarioHud : Control
     private void BuildMixer(Node header)
     {
         var mix = _game.Audio.Mix;
-        _mixer = Card("AudioMixer", 1, -408, 184, 22);
+        _mixer = Inset(_right, "AudioMixer");
         _mixer.Hide();
         var toggle = Chip(header, "声音与景深", () =>
         {
             if (_guide.Visible) ShowGuide(false);
+            _menu.Hide();
             _mixer.Visible = !_mixer.Visible;
         }, Sage);
         toggle.Name = "Volume";
@@ -366,7 +358,7 @@ public partial class CozyScenarioHud : Control
         BuildFocusControl(content);
     }
 
-    private PanelContainer _tutorial = null!;
+    private PanelContainer? _tutorial;
     private VBoxContainer _stepBody = null!;
     private Label _stepTitle = null!, _gesture = null!, _cause = null!, _toolName = null!;
     private ProgressBar _stepMeter = null!;
@@ -379,7 +371,7 @@ public partial class CozyScenarioHud : Control
 
     private void BuildTutorial()
     {
-        _tutorial = Card("Tutorial", 0, 22, 295);
+        _tutorial = Inset(_page, "Tutorial");
         var stack = Column(_tutorial, 10);
         var row = Row(stack);
         _stepTitle = Text(row, "", 17, true);
@@ -414,7 +406,7 @@ public partial class CozyScenarioHud : Control
         bool valid = steps.All(s => _game.ToolController!.Tools.TryGet(s.ToolId, out var tool) &&
             (!s.Reverse || tool.SupportsReverseMode));
         if (!valid) GD.PushWarning($"Unknown tool or unsupported tutorial mode in {Scenario.Id}.");
-        _tutorial.Visible = steps.Length > 0 && valid;
+        _tutorial.Visible = !Scenario.IsTeaching && steps.Length > 0 && valid;
         _stepIndex = 0;
         _skipped = !valid;
         _shown = null;
@@ -450,6 +442,11 @@ public partial class CozyScenarioHud : Control
 
     private void TrackStep(string id, bool reverse, Vector2 start, Vector2 uv, float dt)
     {
+        if (Scenario.IsTeaching)
+        {
+            OnLessonStroke(id, reverse, start, uv);
+            return;
+        }
         if (Step is not { } step || id != step.ToolId || reverse != step.Reverse ||
             start.DistanceTo(step.StartUv) > step.RadiusUv) return;
         var path = step.EndUv - step.StartUv;
@@ -471,7 +468,7 @@ public partial class CozyScenarioHud : Control
     {
         if (_shown == null && Step == null) return;
         if (_shown != Step && _guideAlpha == 0) _shown = Step;
-        float target = _shown == Step && _shown != null && !_guide.Visible ? 1 : 0;
+        float target = _shown == Step && _shown != null && !_guide.Visible && !BlockingWorldInput ? 1 : 0;
         _guideAlpha = Mathf.MoveToward(_guideAlpha, target, 4 * dt);
         if (_shown is { } step)
         {
@@ -497,8 +494,7 @@ public partial class CozyScenarioHud : Control
         {
             Name = "TerrainScaleSlider", MinValue = 0, MaxValue = octaves, Step = 0,
             TickCount = (int)octaves + 1,
-            CustomMinimumSize = new(292, 30), FocusMode = FocusModeEnum.None, Scrollable = false,
-            TooltipText = "以盒心为原点，每格边长翻倍。新露出的土地会随时间长出植物。"
+            CustomMinimumSize = new(292, 30), FocusMode = FocusModeEnum.None, Scrollable = false
         });
         _scale.AddThemeStyleboxOverride("slider", Box(new Color("e7dbc5"), 4, 0, 4));
         _scale.AddThemeStyleboxOverride("grabber_area", Box(new Color("ca9251"), 4, 0, 4));
@@ -525,7 +521,8 @@ public partial class CozyScenarioHud : Control
     private void BuildDayControls()
     {
         var clock = _game.Lighting;
-        var location = Column(Card("Latitude", 1, -22, -22, 24, bottom: true), 2);
+        var location = Column(_environment, 2);
+        location.Name = "Latitude";
         BuildScaleControl(location);
         var caption = Row(location);
         Text(caption, "纬度", 16);
@@ -577,19 +574,19 @@ public partial class CozyScenarioHud : Control
             _dayLength.Text = "光照配置不可用";
             return;
         }
-        var card = Card("DayControls", 0, 22, -22, 28, bottom: true);
-        var row = Row(card);
+        var row = Row(_environment);
+        row.Name = "DayControls";
         row.AddThemeConstantOverride("separation", 5);
-        _time = Text(row, "", 16);
-        _time.CustomMinimumSize = new(58, 0);
         _auto = Chip(row, "自动", () => clock.Automatic = !clock.Automatic, Honey);
         _auto.TooltipText = "自动流转跟随暂停与倍速  ·  再按锁定当前时刻";
         _auto.ToggleMode = true;
+        PaperHud.ButtonStyle(_auto);
         foreach (var phase in clock.Profile.Phases.Where(p => p.Shortcut).OrderBy(p => p.Hour == 0 ? 24 : p.Hour))
         {
             var button = Chip(row, phase.DisplayName, () => clock.LockPhase(phase.Id),
                 phase.Zenith.Lerp(Colors.White, 0.72f));
             button.ToggleMode = true;
+            PaperHud.ButtonStyle(button);
             button.TooltipText = $"锁定光照  ·  {TimeText((int)(phase.Hour * 60))}";
             _times.Add((button, phase.Hour));
         }
@@ -600,13 +597,14 @@ public partial class CozyScenarioHud : Control
     private void UpdateDayControls()
     {
         var clock = _game.Lighting;
-        _scale.Editable = Pipeline.IsInitialized;
+        _scale.Editable = Pipeline.IsInitialized && !Scenario.IsTeaching;
         float meters = Pipeline.DomainMeters;
         if (_lastDomain != meters)
         {
             _lastDomain = meters;
             _scale.SetValueNoSignal(Math.Log2(meters / SimulationPipeline.MinMeters));
-            _span.Text = "地形尺度   " + (meters < 1000 ? $"{meters:0} m" : $"{meters/1000:0.0} km");
+            _span.Text = (Scenario.IsTeaching ? "尺度锁定   " : "地形尺度   ") +
+                (meters < 1000 ? $"{meters:0} m" : $"{meters/1000:0.0} km");
             int n = Pipeline.ActivePixels;
             _pixels.Text = $"{n} × {n}   ·   {SimulationPipeline.PixelMeters:0.0} m/px";
         }
@@ -659,6 +657,7 @@ public partial class CozyScenarioHud : Control
 
     private void Rebuild()
     {
+        if (LessonPickerOpen) CloseLessonPicker();
         SetViewing(false);
         _mixer.Hide();
         Highlight([]);
@@ -676,8 +675,21 @@ public partial class CozyScenarioHud : Control
             child.QueueFree();
         }
         _body.Show();
-        _title.GetParent().GetNode<Button>("Fold").Text = "收起";
-        foreach (var (id, tab) in _tabs) tab.SetPressedNoSignal(Scenario.Id == id);
+        var fold = _title.GetParent().GetNode<Button>("Fold");
+        fold.Visible = !Scenario.IsCreative;
+        _stageNumber.Visible = Scenario.IsTeaching;
+        _title.AddThemeFontSizeOverride("font_size", Scenario.IsTeaching ? 23 : 19);
+        _body.AddThemeConstantOverride("separation", Scenario.IsTeaching ? 9 : 6);
+        UpdateFold(fold);
+        _sandboxOpen = false;
+        _environment.Hide();
+        _game.DebugPanel!.Hide();
+        CloseOptions();
+        RefreshPanels();
+        _return.Visible = !Scenario.IsCreative;
+        _lastDomain = 0;
+        _scale.TooltipText = Scenario.IsTeaching ? "本关范围固定，在自由沙盒中可调节尺度。" :
+            "以盒心为原点，每格边长翻倍。新露出的土地会随时间长出植物。";
         _metrics.Visible = Scenario.HasGoals;
         _latitude.Editable = Scenario.IsCreative;
         _latitude.GetParent<Control>().Visible = Scenario.IsCreative;
@@ -698,13 +710,19 @@ public partial class CozyScenarioHud : Control
             _title.MouseFilter = MouseFilterEnum.Pass;
         }
         else _title.MouseFilter = MouseFilterEnum.Ignore;
+        if (Scenario is TeachingScenario lesson)
+        {
+            BuildLessonCard(lesson);
+            return;
+        }
         if (_game.Goals.Target is { } target)
         {
             ClimateCard(target);
             Snapshot(0);
             return;
         }
-        if (Scenario.IsCreative) Creative();
+        var legend = _body;
+        if (Scenario.IsCreative) legend = Creative();
         else
         {
             Text(_body, "生态配方   /   悬停查看适生区", 14);
@@ -717,7 +735,7 @@ public partial class CozyScenarioHud : Control
             hint.AutowrapMode = TextServer.AutowrapMode.WordSmart;
             hint.CustomMinimumSize = new(286, 0);
         }
-        var key = Row(_body);
+        var key = Row(legend);
         Text(key, "●  适宜", 14, true).AddThemeColorOverride("font_color", new Color("337851"));
         Text(key, "●  接近适宜，需调节", 14).AddThemeColorOverride("font_color", new Color("a46c23"));
         Snapshot(0);
@@ -862,6 +880,7 @@ public partial class CozyScenarioHud : Control
         if (_game == null) return;
         if (_saveFocusAfter != 0 && Time.GetTicksMsec() >= _saveFocusAfter) SaveFocusWidth();
         UpdateDayControls();
+        RefreshStatus();
         if (!_viewing) AnimateTutorial((float)delta);
         if (_metrics.Visible)
         {
@@ -873,16 +892,46 @@ public partial class CozyScenarioHud : Control
         if (!_viewing && _toastTime > 0 && (_toastTime -= delta) <= 0) _toast.Hide();
     }
 
-    private void Creative()
+    private VBoxContainer Creative()
     {
-        var actions = Row(_body);
+        var tabs = Row(_body);
+        var weather = Column(_body);
+        var box = Column(_body);
+        var monitor = Column(_body);
+        var pages = new[] { weather, box, monitor };
+        var selectors = new List<Button>();
+        void Select(VBoxContainer page)
+        {
+            Highlight([]);
+            for (int i = 0; i < pages.Length; i++)
+            {
+                pages[i].Visible = pages[i] == page;
+                selectors[i].SetPressedNoSignal(pages[i].Visible);
+            }
+        }
+        void Tab(string id, string label, int icon, VBoxContainer page)
+        {
+            page.Name = id + "Page";
+            var button = Chip(tabs, label, () => Select(page));
+            button.Name = id;
+            button.ToggleMode = true;
+            button.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+            _paper.Mark(button, icon);
+            PaperHud.ButtonStyle(button, quiet: true);
+            selectors.Add(button);
+        }
+        Tab("ClimateTab", "天气", 0, weather);
+        Tab("BoxTab", "沙盘", 1, box);
+        Tab("SpeciesTab", "监测", 4, monitor);
+        Select(weather);
+        var actions = Row(box);
         Chip(actions, "回到初始", _game.RestoreSandbox, Sage).TooltipText =
-            "清除种子和编辑，恢复 256 m 默认溪谷、北纬 38° 和闭环玻璃缸";
+            "恢复 256 m 默认溪谷、北纬 38° 和闭环玻璃缸";
         Chip(actions, "重置当前", Pipeline.ResetSimulation).TooltipText =
-            "Backspace  ·  保留种子与尺度，清除编辑，从当前盒的初始地形和气候重新演替";
+            "Backspace  ·  保留种子与尺度，从当前盒的初始地形和气候重新演替";
         Chip(actions, "随机", _game.RandomizeSandbox, Honey).TooltipText =
             "保留尺度，换一颗新种子生成地貌与气候，仍可调节纬度";
-        var demos = Row(_body);
+        var demos = Row(weather);
         Text(demos, "开放海域", 15);
         _weatherPresets.Clear();
         foreach (var preset in Scenario.WeatherPresets)
@@ -896,7 +945,7 @@ public partial class CozyScenarioHud : Control
         }
         void Slider(string title, double min, double max, double step, Func<double> get, Action<double> set, string unit)
         {
-            var row = Row(_body);
+            var row = Row(weather);
             Text(row, title, 15);
             var slider = Put(row, new HSlider
             {
@@ -925,10 +974,12 @@ public partial class CozyScenarioHud : Control
 
         void Pair(string a, string b, Func<bool> first, Action<bool> select)
         {
-            var row = Row(_body);
+            var row = Row(box);
             var left = Chip(row, a, () => select(true));
             var right = Chip(row, b, () => select(false));
             left.ToggleMode = right.ToggleMode = true;
+            PaperHud.ButtonStyle(left);
+            PaperHud.ButtonStyle(right);
             left.SizeFlagsHorizontal = right.SizeFlagsHorizontal = SizeFlags.ExpandFill;
             _sync.Add(() =>
             {
@@ -940,27 +991,13 @@ public partial class CozyScenarioHud : Control
             wood => _game.Renderer!.ApplyContainerStyle(wood ? "core:wooden_tray" : "core:glass_terrarium_cube"));
         Pair("开放海域", "闭环生态瓶", () => Climate.BoundaryPolicyId == "core:open_sea",
             open => Climate.BoundaryPolicyId = open ? "core:open_sea" : "core:closed_terrarium");
-        Chip(_body, "导出生态瓶预设 JSON", ExportPreset, Honey);
-        SpeciesMonitor();
-    }
-
-    private void SpeciesMonitor()
-    {
-        // At 720p the expanded list shares the right rail with the latitude panel.
-        var settings = _body.GetChildren().OfType<Control>().Skip(1).ToArray();
-        var monitor = Chip(_body, $"物种监测  ·  {Ecology.Species.Count} 种    ＋", null, Sage);
-        var scroll = Put(_body, new ScrollContainer
+        box.MoveChild(actions, -1);
+        Chip(box, "导出生态瓶预设 JSON", ExportPreset, Honey);
+        var scroll = Put(monitor, new ScrollContainer
         {
-            Visible = false, CustomMinimumSize = new(280, 235),
+            CustomMinimumSize = new(280, 235),
             HorizontalScrollMode = ScrollContainer.ScrollMode.Disabled, MouseForcePassScrollEvents = false
         });
-        monitor.Pressed += () =>
-        {
-            scroll.Visible = !scroll.Visible;
-            foreach (var setting in settings) setting.Visible = !scroll.Visible;
-            monitor.Text = $"物种监测  ·  {Ecology.Species.Count} 种    " + (scroll.Visible ? "－" : "＋");
-            Highlight([]);
-        };
         var list = Column(scroll, 3);
         list.SizeFlagsHorizontal = SizeFlags.ExpandFill;
         foreach (var d in Ecology.Species.All.OrderByDescending(d => d.CategoryId))
@@ -970,6 +1007,7 @@ public partial class CozyScenarioHud : Control
             SpeciesRow(list, d.DisplayName + (plant ? "  ·  格" : "  ·  只"), [d.Id], () => counts.GetValueOrDefault(d.Id));
         }
         foreach (var sync in _sync) sync();
+        return monitor;
     }
 
     private void ExportPreset()
@@ -1082,6 +1120,7 @@ public partial class CozyScenarioHud : Control
         if (show)
         {
             _mixer.Hide();
+            _menu.Hide();
             _restoreBanner = _banner.Visible;
             _banner.Hide();
             _toast.Hide();
@@ -1092,7 +1131,24 @@ public partial class CozyScenarioHud : Control
 
     public override void _Input(InputEvent e)
     {
-        if (_game == null || e is not InputEventKey { Pressed: true } key) return;
+        if (_game == null || JournalOpen) return;
+        // A reset is asynchronous. Never let an edit on the previous display
+        // texture become part of the new lesson's baseline.
+        if (Scenario.IsTeaching && Pipeline.LatestSnapshot is not { TickIndex: > 0 } &&
+            e is InputEventMouseButton { ButtonIndex: MouseButton.Left, Pressed: true } &&
+            GetViewport().GuiGetHoveredControl() == null)
+        {
+            GetViewport().SetInputAsHandled();
+            return;
+        }
+        if (e is not InputEventKey { Pressed: true } key) return;
+        if (LessonPickerOpen)
+        {
+            if (key.Keycode == Key.Escape && !key.Echo) CloseLessonPicker();
+            else if (key.Keycode is Key.Tab or Key.Up or Key.Down or Key.Left or Key.Right or Key.Enter or Key.KpEnter or Key.Space) return;
+            GetViewport().SetInputAsHandled();
+            return;
+        }
         if (key.Keycode == Key.F1 || (_viewing && key.Keycode == Key.Escape))
         {
             if (!key.Echo) SetViewing(!_viewing);
@@ -1106,28 +1162,33 @@ public partial class CozyScenarioHud : Control
             return;
         }
         if (key.Keycode != Key.Escape || key.Echo) return;
-        if (_mixer.Visible)
+        if (_menu.Visible || _mixer.Visible || _guide.Visible) CloseOptions();
+        else if (_game.DebugPanel!.Visible) _game.DebugPanel.Hide();
+        else if (_environment.Visible) _environment.Hide();
+        else if (_sandboxOpen)
         {
-            _mixer.Hide();
-            GetViewport().SetInputAsHandled();
+            _sandboxOpen = false;
+            RefreshPage();
         }
-        else if (_guide.Visible)
-        {
-            ShowGuide(false);
-            GetViewport().SetInputAsHandled();
-        }
+        else return;
+        GetViewport().SetInputAsHandled();
     }
 
     private void BuildGuide()
     {
-        _guide = Card("GuideDrawer", 0.5f, -212, 108);
+        _guide = Inset(_right, "GuideDrawer");
         _guide.Hide();
         var drawer = Column(_guide, 14);
         var head = Row(drawer);
         Text(head, "玩法与地形指引", 21, true);
         Chip(head, "关闭  Esc", () => ShowGuide(false));
         var tabs = Row(drawer);
-        var terrain = Column(drawer, 12);
+        var scroller = Put(drawer, new ScrollContainer
+        {
+            CustomMinimumSize = new(490, 540),
+            HorizontalScrollMode = ScrollContainer.ScrollMode.Disabled, MouseForcePassScrollEvents = false
+        });
+        var terrain = Column(scroller, 9);
         var scroll = Put(drawer, new ScrollContainer
         {
             CustomMinimumSize = new(490, Mathf.Clamp(Size.Y - 260, 250, 620)),
@@ -1135,11 +1196,23 @@ public partial class CozyScenarioHud : Control
         });
         var tools = Column(scroll, 8);
         scroll.Hide();
-        var a = Chip(tabs, "地表颜色与材质", terrain.Show, Sage);
+        var a = Chip(tabs, "地表颜色与材质", scroller.Show, Sage);
         var b = Chip(tabs, "观察与气候", scroll.Show, Honey);
         a.Pressed += scroll.Hide;
-        b.Pressed += terrain.Hide;
+        b.Pressed += scroller.Hide;
         a.SizeFlagsHorizontal = b.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+        var license = ScrollColumn(drawer, 490);
+        var licenseScroll = license.GetParent<ScrollContainer>();
+        licenseScroll.CustomMinimumSize = new(490, 540);
+        licenseScroll.Hide();
+        var fonts = Chip(tabs, PaperHud.L("字体许可", "Font license"), licenseScroll.Show);
+        fonts.Name = "FontLicense";
+        fonts.Pressed += scroller.Hide;
+        fonts.Pressed += scroll.Hide;
+        a.Pressed += licenseScroll.Hide;
+        b.Pressed += licenseScroll.Hide;
+        PaperHud.Emphasize(Text(license, "Noto Sans SC", 18));
+        Paragraph(license, FileAccess.GetFileAsString("res://Resources/Fonts/OFL.txt"), 15, 451);
 
         static void Entry(Node parent, string color, string title, string body)
         {
@@ -1166,6 +1239,7 @@ public partial class CozyScenarioHud : Control
         Entry(tools, "dfa56b", "随机生态与默认生态", "换一盒会生成新种子。回到默认生态会重新载入初始湖盆，重置则保留当前种子和尺度。");
         Entry(tools, "93bacc", "纬度与来风", "随机生成后可拖动或滚轮调纬。来自赤道的风偏暖，来自极地的风偏冷，南北半球相反。山地可冷到海平面温区以下。");
         Entry(tools, "57afbf", "洋流与海浪", "海浪会沿主要洋流方向滚动。风会把水汽和冷暖带上岸。");
+        Entry(tools, "8ab67a", "空格暂停  ·  1 / 2 / 3 变速", "点左上角气温展开环境与光照。F1 隐藏界面，F2 查看模拟详情，Tab 切换视图，J 打开图鉴。");
         Entry(tools, "57afbf", "雪线供水与溢流", "山顶凝霜，雪底缓慢排水。下游遇堤先蓄湖，持续来水会漫顶并冲刷松土。闭环瓶的供水受瓶内水量限制。");
     }
 }

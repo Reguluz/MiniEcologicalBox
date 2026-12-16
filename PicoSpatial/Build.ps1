@@ -42,7 +42,7 @@ function Invoke-SpatialGodot([string]$name, [string]$directory, [string[]]$argum
     Write-Host "Godot - $name"
     $out = Join-Path $logs "$name.log"
     $err = Join-Path $logs "$name.err.log"
-    $quoted = (@('--headless') + $arguments) | ForEach-Object { '"' + $_ + '"' }
+    $quoted = (@('--headless', '--audio-driver', 'Dummy', '--disable-crash-handler') + $arguments) | ForEach-Object { '"' + $_ + '"' }
     $proc = Start-Process -FilePath $Godot -WindowStyle Hidden -WorkingDirectory $directory -ArgumentList $quoted -PassThru -RedirectStandardOutput $out -RedirectStandardError $err
     # Preserve the exit code on Windows PowerShell 5.1.
     $null = $proc.Handle

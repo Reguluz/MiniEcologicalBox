@@ -36,6 +36,7 @@ internal object BridgeMessage {
     const val ERROR = 7
     const val ECOBOX = 8
     const val ECOBOX_RESULT = 9
+    const val TABLE_TRANSFORM = 10
 }
 
 internal fun connectRuntime(context: Context, scene: SpatialScene, tree: SpatialEntityTree,
@@ -144,6 +145,12 @@ private class GodotConnection(
         if (active && ready) send(BridgeMessage.DRAG, Bundle().apply {
             putString("id", id)
             putFloatArray("delta", floatArrayOf(delta.x, delta.y, delta.z))
+        })
+    }
+
+    override fun transformTable(delta: TableGesture.Delta) {
+        if (active && ready) send(BridgeMessage.TABLE_TRANSFORM, Bundle().apply {
+            putFloatArray("delta", floatArrayOf(delta.x, delta.y, delta.z, delta.scale, delta.yaw))
         })
     }
 

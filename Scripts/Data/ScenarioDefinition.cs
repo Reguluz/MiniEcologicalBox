@@ -30,7 +30,8 @@ public partial class ScenarioDefinition : IdentifiableResource
     public const string SandboxId = "core:creative_terrarium";
     public const string LegacyRandomId = "core:random_ecobox";
     public bool IsCreative => ModeId is SandboxId or LegacyRandomId;
-    public bool HasGoals => !IsCreative;
+    public bool IsTeaching => this is TeachingScenario;
+    public bool HasGoals => !IsCreative && !IsTeaching;
 
     public override bool Validate(out string error)
     {

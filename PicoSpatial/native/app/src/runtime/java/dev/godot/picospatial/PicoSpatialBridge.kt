@@ -55,6 +55,7 @@ internal class PicoSpatialBridge(godot: Godot, private val cache: EcoboxCache,
     override fun getPluginSignals() = setOf(
         SignalInfo("entity_tapped", String::class.java),
         SignalInfo("entity_dragged", String::class.java, FloatArray::class.java),
+        SignalInfo("table_transformed", FloatArray::class.java),
         // JNI registers boxed primitives as Object, while GodotPlugin rejects
         // primitive Class.isInstance() checks. Use one stable "revision:status" string.
         SignalInfo("ecobox_published_token", String::class.java),
@@ -119,4 +120,5 @@ internal class PicoSpatialBridge(godot: Godot, private val cache: EcoboxCache,
 
     fun tap(id: String) = emitSignal("entity_tapped", id)
     fun drag(id: String, delta: FloatArray) = emitSignal("entity_dragged", id, delta)
+    fun transformTable(delta: FloatArray) = emitSignal("table_transformed", delta)
 }

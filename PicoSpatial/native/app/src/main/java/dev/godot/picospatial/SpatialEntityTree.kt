@@ -152,6 +152,12 @@ internal class SpatialEntityTree : Closeable {
 
     fun drag(id: String, rootDelta: Vector3, session: RuntimeSession?): Vector3? {
         val anchor = anchors[id] ?: return null
+        if (!rootDelta.x.isFinite() || !rootDelta.y.isFinite() || !rootDelta.z.isFinite()) return null
+        // Table motion should not speed up as the user shrinks the diorama.
+        if (session != null && id == TableGesture.TARGET) {
+            session.drag(id, rootDelta)
+            return rootDelta
+        }
         val parent = anchor.getParent() ?: return null
         // The gesture is in the SpatialView frame. Transform the vector through the parent's
         // inverse basis, including rotated and scaled ancestors, by subtracting two points.

@@ -13,6 +13,10 @@ public partial class TutorialStep : Resource
     [Export] public float RadiusUv { get; set; } = 0.06f;
     [Export] public float Seconds { get; set; } = 1;
     [Export] public bool Reverse { get; set; }
+    // In observation stages these describe a visible change, never an unlock.
+    [Export] public string ActionLabel { get; set; } = "";
+    [Export] public string Watch { get; set; } = "";
+    [Export] public float HighlightDelta { get; set; }
     public bool Drag => StartUv != EndUv;
 
     public bool IsValidStep() => !string.IsNullOrWhiteSpace(ToolId) && Instruction.Length > 0 &&

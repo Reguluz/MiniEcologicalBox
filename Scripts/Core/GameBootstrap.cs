@@ -32,6 +32,9 @@ public partial class GameBootstrap : Node3D
     public ModRegistry<ScenarioDefinition> Scenarios { get; } = new();
     public ScenarioDefinition? Scenario { get; private set; }
     private ScenarioDefinition? _randomTemplate;
+    private CozyScenarioHud? _hud;
+    private int _sandboxSeed;
+    private SimulationClock.SpeedPreset _sandboxSpeed = SimulationClock.SpeedPreset.Normal;
     public GoalEvaluator Goals { get; private set; } = null!;
     public LatitudeCompass Compass { get; private set; } = null!;
     public TimeOfDay Lighting { get; private set; } = null!;
@@ -45,6 +48,9 @@ public partial class GameBootstrap : Node3D
 
     private string _gpuStats = "GPU 初始化中";
     private string _weather = "";
+    internal string Sky { get; private set; } = "";
+    internal string Conditions => _weather;
+    internal string LifeSummary => _lifeSummary;
     private Label? _weatherDetails;
     private string _lifeSummary = "";
     private string _lifeDetails = "";
@@ -125,16 +131,16 @@ public partial class GameBootstrap : Node3D
                 GD.PushWarning($"Skipping {file}: {error}");
         }
         const string folder = "res://Resources/Scenarios/";
-        foreach (var file in ResourceLoader.ListDirectory(folder).Order(System.StringComparer.Ordinal))
+        // The PICO comparison scene uses only the sandbox and its random template.
+        foreach (var file in new[] { "Scenario06_CreativeTerrarium.tres", "Scenario07_RandomEcobox.tres" })
         {
-            if (!file.EndsWith(".tres")) continue;
             var scenario = GD.Load<ScenarioDefinition>(folder + file);
-            if (scenario == null || scenario.HasGoals) continue;
-            if (scenario.Id == ScenarioDefinition.LegacyRandomId)
+            if (scenario?.Id == ScenarioDefinition.LegacyRandomId)
             {
                 _randomTemplate = scenario;
                 continue;
             }
+            if (scenario?.Id != ScenarioDefinition.SandboxId) continue;
             if (scenario.TargetClimateId.Length > 0 && !Climates.TryGet(scenario.TargetClimateId, out _))
             {
                 GD.PushWarning($"Skipping {file}: unknown climate {scenario.TargetClimateId}");
@@ -145,7 +151,7 @@ public partial class GameBootstrap : Node3D
         }
         Lighting = GetNode<TimeOfDay>("TimeOfDay");
         Lighting.BindLatitude(Pipeline!);
-        Scenario = Scenarios.All.FirstOrDefault(s => s.Id == ScenarioDefinition.SandboxId);
+        Scenario = Scenarios.GetOrDefault(ScenarioDefinition.SandboxId);
         if (Scenario != null && _randomTemplate != null && Pipeline != null)
         {
             Pipeline.TerrainSeed = System.Random.Shared.Next(100000, 1000000);
@@ -195,6 +201,13 @@ public partial class GameBootstrap : Node3D
 
     internal void RandomizeSandbox() => SwitchScenario(ScenarioDefinition.LegacyRandomId);
 
+    internal void ReturnToSandbox()
+    {
+        if (Scenario?.IsCreative == true) return;
+        if (SwitchScenario(ScenarioDefinition.SandboxId, _sandboxSeed))
+            SimClock?.SetSpeed(_sandboxSpeed);
+    }
+
     private bool SelectScenario(string id, int seed, bool restoreScale)
     {
         bool legacy = id == ScenarioDefinition.LegacyRandomId;
@@ -212,6 +225,12 @@ public partial class GameBootstrap : Node3D
         }
         else seed = 0;
         if (Renderer?.ContainerStyles.GetOrDefault(scenario.DefaultContainerStyleId) == null) return false;
+        if (Scenario?.IsCreative == true && !scenario.IsCreative)
+        {
+            _sandboxSeed = Pipeline.TerrainSeed;
+            _sandboxSpeed = SimClock!.CurrentSpeed;
+        }
+        if (scenario.IsCreative && Scenario?.IsTeaching == true) CameraController?.ResetView();
         ToolController?.SelectTool(null);
         Pipeline.TerrainSeed = seed;
         Scenario = scenario;
@@ -245,11 +264,11 @@ public partial class GameBootstrap : Node3D
                 GD.PushWarning($"Invalid simulation parameters: {error}");
             Pipeline.SnapshotUpdated += OnSnapshotUpdated;
             if (Renderer != null && ToolDock != null)
-                ToolController?.Initialize(Pipeline, Renderer, ToolDock);
+                ToolController?.Initialize(Pipeline, Renderer, ToolDock, observationOnly: true);
             Pipeline.SimulationReset += OnSimulationReset;
         }
 
-        _weatherDetails = DebugPanel?.GetNodeOrNull<Label>("Grid/Weather");
+        _weatherDetails = DebugPanel?.GetNodeOrNull<Label>("Readout/Grid/Weather");
         _lens = CameraController?.GetNodeOrNull<Camera3D>("Camera3D");
         _focus = _lens?.Attributes as CameraAttributesPractical;
         ProcessPriority = 1; // Update the HUD after the clock and camera.
@@ -268,7 +287,11 @@ public partial class GameBootstrap : Node3D
             }
             Audio = new Soundscape { Name = "Soundscape" };
             AddChild(Audio);
-            if (Scenario != null) GetNode<CozyScenarioHud>("CozyHud/ScenarioHud").Initialize(this);
+            if (Scenario != null)
+            {
+                _hud = GetNode<CozyScenarioHud>("CozyHud/ScenarioHud");
+                _hud.Initialize(this);
+            }
             if (ToolDock?.GetParent() is Control dock)
                 foreach (Button button in dock.FindChildren("*", "Button", true, false))
                     button.Pressed += () => Audio.Touch();
@@ -297,7 +320,9 @@ public partial class GameBootstrap : Node3D
     private void BeginScenario(ScenarioDefinition scenario)
     {
         Goals.Begin(scenario);
-        ToolController?.Recommend(scenario.IsCreative ? [] : scenario.RecommendedToolIds);
+        // The stage marker follows the selected action. Only legacy objectives
+        // have a persistent list of recommended tools across the whole board.
+        ToolController?.Recommend(scenario.HasGoals ? scenario.RecommendedToolIds : []);
     }
 
     private void OnSimulationReset()
@@ -312,7 +337,7 @@ public partial class GameBootstrap : Node3D
         }
         UpdateSpecies();
         _gpuStats = "GPU 重置中";
-        _weather = "";
+        _weather = Sky = "";
         if (_weatherDetails != null) _weatherDetails.Text = "";
         _resetFeedback = 1.5;
         UpdateHud();
@@ -320,6 +345,7 @@ public partial class GameBootstrap : Node3D
 
     public override void _Input(InputEvent @event)
     {
+        if (_hud?.BlockingWorldInput == true) return;
         // Stop-filtered HUD controls must not interrupt an orbit or pan crossing them.
         if (@event is InputEventMouseMotion motion &&
             (motion.ButtonMask & (MouseButtonMask.Right | MouseButtonMask.Middle)) != 0 &&
@@ -372,6 +398,7 @@ public partial class GameBootstrap : Node3D
         if (flurries > area / 100) events.Add(snow > 1.5f ? "大雪" : "飘雪");
         if (fog > area / 50) events.Add(fog > area / 3 ? "浓雾" : "薄雾");
         string sky = events.Count == 0 ? "晴朗" : string.Join(" · ", events);
+        Sky = sky;
         _weather = $"全盘  {zone}    {state.X:F1} °C\n全盘天气  {sky}\n";
         if (_weatherDetails != null)
             _weatherDetails.Text = $"全盘平均（水当量）\n雨 {rain:F2} mm/s\n雪 {snow:F2} mm/s\n土湿 {moisture:P0}  ·  雾区 {(float)fog / area:P0}";
@@ -390,7 +417,7 @@ public partial class GameBootstrap : Node3D
 
     private void UpdateHud()
     {
-        if (StatusLabel == null || SimClock == null || CameraController == null)
+        if (DebugPanel?.Visible != true || StatusLabel == null || SimClock == null || CameraController == null)
             return;
 
         string speed = SimClock.IsPaused ? "暂停" : $"{SimClock.SpeedMultiplier}×";
@@ -411,9 +438,6 @@ public partial class GameBootstrap : Node3D
             "空格 暂停    1–3 变速    R 复位\n" +
             "右键 旋转    中键 平移    滚轮 缩放\n" +
             (Scenario?.IsCreative == true ? "F2 详情    Backspace 重置当前盒\n保留种子与尺度" : "F2 详情    Backspace 重置地形与气候");
-        if (DebugPanel?.Visible == true)
-            StatusLabel.Text += $"\n距离 {CameraController.Distance:F1} m  ·  俯角 {CameraController.PitchDeg:F1}°\n{gpu}\n{_lifeDetails}";
-        else if (Pipeline?.IsInitialized != true)
-            StatusLabel.Text += $"\n{gpu}";
+        StatusLabel.Text += $"\n距离 {CameraController.Distance:F1} m  ·  俯角 {CameraController.PitchDeg:F1}°\n{gpu}\n{_lifeDetails}";
     }
 }

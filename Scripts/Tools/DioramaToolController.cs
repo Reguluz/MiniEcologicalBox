@@ -5,6 +5,7 @@ using InModifiedYear.Data;
 using InModifiedYear.Modding;
 using InModifiedYear.Rendering;
 using InModifiedYear.Simulation;
+using InModifiedYear.UI;
 
 namespace InModifiedYear.Tools;
 
@@ -16,6 +17,7 @@ public partial class DioramaToolController : Node
     private readonly Dictionary<string, Button> _tabs = new();
     private string[] _recommended = [];
     private bool _viewing;
+    internal bool ObservationOnly { get; private set; }
     private ToolDefinition? _selected;
     public ToolDefinition? ActiveTool => _viewing ? null : _selected;
     public float RadiusMeters { get; private set; }
@@ -27,6 +29,9 @@ public partial class DioramaToolController : Node
     private HBoxContainer _dock = null!;
     private Label _radius = null!;
     private Button _mode = null!;
+    private Button _smaller = null!, _larger = null!;
+    private PaperHud? _paper;
+    private VSeparator _brushDivider = null!;
     public bool IsPainting => _painting;
     public event System.Action<string, bool, Vector2, Vector2, float>? StrokeApplied;
     private readonly Panel[] _halos = [new(), new()];
@@ -63,7 +68,8 @@ public partial class DioramaToolController : Node
 
     private float DomainMeters => _pipeline.DomainMeters;
 
-    public void Initialize(SimulationPipeline pipeline, DioramaRenderer renderer, HBoxContainer dock)
+    public void Initialize(SimulationPipeline pipeline, DioramaRenderer renderer, HBoxContainer dock,
+        bool observationOnly = false)
     {
         _pipeline = pipeline;
         _renderer = renderer;
@@ -73,10 +79,29 @@ public partial class DioramaToolController : Node
         _radius = dock.GetNode<Label>("Radius");
         _mode = dock.GetNode<Button>("Mode");
         _mode.Pressed += ToggleMode;
+        Button SizeStep(string text, int step)
+        {
+            var button = new Button
+            {
+                Text = text, Name = step < 0 ? "SmallerBrush" : "LargerBrush",
+                FocusMode = Control.FocusModeEnum.None, CustomMinimumSize = new(32, 32),
+                TooltipText = step < 0 ? "缩小笔刷  [" : "放大笔刷  ]"
+            };
+            dock.AddChild(button);
+            button.Pressed += () => ResizeBrush(step);
+            return button;
+        }
+        _brushDivider = new VSeparator { Name = "BrushDivider" };
+        dock.AddChild(_brushDivider);
+        dock.MoveChild(_brushDivider, _radius.GetIndex());
+        _smaller = SizeStep("−", -1);
+        _larger = SizeStep("＋", 1);
+        dock.MoveChild(_smaller, _radius.GetIndex());
+        dock.MoveChild(_larger, _mode.GetIndex());
         _pipeline.SimulationReset += ResetTools;
-        // PICO keeps the merged sandbox in observation mode even with its HUD visible.
-        _dock.GetParent<Control>().Hide();
-        _viewing = true;
+        ObservationOnly = observationOnly;
+        _viewing = ObservationOnly;
+        if (ObservationOnly) _dock.GetParent<Control>().Hide();
         const string categories = "res://Resources/ToolCategories/";
         foreach (var file in ResourceLoader.ListDirectory(categories).Order(System.StringComparer.Ordinal))
         {
@@ -87,16 +112,16 @@ public partial class DioramaToolController : Node
             {
                 Text = category.DisplayName, TooltipText = category.Description, ToggleMode = true,
                 FocusMode = Control.FocusModeEnum.None, MouseFilter = Control.MouseFilterEnum.Stop,
-                CustomMinimumSize = new(74, 40)
+                CustomMinimumSize = new(57, 34)
             };
-            tab.AddThemeStyleboxOverride("normal", Pill(new Color("ebe7d9")));
-            tab.AddThemeStyleboxOverride("pressed", Pill(new Color("93caac")));
-            tab.AddThemeStyleboxOverride("hover_pressed", Pill(new Color("a4d4b8")));
             tab.Pressed += () => SelectCategory(category.Id);
             _tabs.Add(category.Id, tab);
             _dock.AddChild(tab);
             _dock.MoveChild(tab, _tabs.Count - 1);
         }
+        var divider = new VSeparator { Name = "CategoryDivider" };
+        dock.AddChild(divider);
+        dock.MoveChild(divider, _tabs.Count);
         CategoryId = Categories.All.First().Id;
         const string tools = "res://Resources/Tools/";
         foreach (var file in ResourceLoader.ListDirectory(tools).Order(System.StringComparer.Ordinal))
@@ -108,6 +133,21 @@ public partial class DioramaToolController : Node
                 GD.PushError($"Cannot register {file}: {error}");
         }
         UpdateDock();
+    }
+
+    internal void ApplyPaper(PaperHud paper)
+    {
+        _paper = paper;
+        foreach (var tab in _tabs.Values) PaperHud.ButtonStyle(tab, quiet: true);
+        foreach (var (id, button) in _buttons) StyleTool(button, Tools.GetOrDefault(id)!);
+        foreach (var control in new[] { _smaller, _larger, _mode }) PaperHud.ButtonStyle(control);
+    }
+
+    private void StyleTool(Button button, ToolDefinition tool)
+    {
+        if (_paper == null) return;
+        PaperHud.ButtonStyle(button, quiet: true);
+        _paper.Mark(button, PaperHud.ToolIcon(tool.KernelOpId), 24);
     }
 
     public void Recommend(string[] ids)
@@ -137,22 +177,19 @@ public partial class DioramaToolController : Node
             button = new Button
             {
                 FocusMode = Control.FocusModeEnum.None, MouseFilter = Control.MouseFilterEnum.Stop,
-                ToggleMode = true, CustomMinimumSize = new Vector2(92, 40)
+                ToggleMode = true, CustomMinimumSize = new Vector2(PaperHud.English ? 150 : 129, 36)
             };
             button.Pressed += () => SelectTool(ActiveTool?.Id == id ? null : id);
             _buttons.Add(id, button);
             _dock.AddChild(button);
-            _dock.MoveChild(button, _tabs.Count + _buttons.Count - 1);
+            _dock.MoveChild(button, _tabs.Count + _buttons.Count);
         }
         string hint = tool.Description;
         button.Visible = tool.CategoryId == CategoryId;
         button.Text = $"{tool.ShortcutKeyLabel}   {tool.DisplayName}";
         button.TooltipText = tool.PrimaryModeLabel + (tool.SupportsReverseMode ? $"  /  Alt  {tool.SecondaryModeLabel}" : "")
             + (hint.Length > 0 ? $"\n{hint}" : "");
-        button.AddThemeStyleboxOverride("normal", Pill(new Color(tool.AccentColor, 0.14f)));
-        button.AddThemeStyleboxOverride("hover", Pill(new Color(tool.AccentColor, 0.4f)));
-        button.AddThemeStyleboxOverride("pressed", Pill(tool.AccentColor));
-        button.AddThemeStyleboxOverride("hover_pressed", Pill(tool.AccentColor.Lightened(0.1f)));
+        StyleTool(button, tool);
         if (ActiveTool?.Id == id) SelectTool(id);
         return true;
     }
@@ -186,8 +223,9 @@ public partial class DioramaToolController : Node
         // Never resume a held stroke. Keep the selected tool, radius and mode.
         EndStroke();
         HideBrush();
-        _viewing = viewing;
-        _alt = !viewing && Input.IsKeyPressed(Key.Alt);
+        // Closing a modal such as the journal must not enable editing on PICO.
+        _viewing = ObservationOnly || viewing;
+        _alt = !_viewing && Input.IsKeyPressed(Key.Alt);
         UpdateDock();
     }
 
@@ -203,20 +241,24 @@ public partial class DioramaToolController : Node
         {
             tab.SetPressedNoSignal(CategoryId == id);
             bool suggested = _recommended.Any(key => Tools.GetOrDefault(key)?.CategoryId == id);
-            tab.Text = Categories.GetOrDefault(id)!.DisplayName + (suggested ? " •" : "");
+            tab.Text = PaperHud.Copy(Categories.GetOrDefault(id)!.DisplayName) + (suggested ? " •" : "");
         }
         foreach (var (id, button) in _buttons)
         {
             var tool = Tools.GetOrDefault(id)!;
             button.Visible = tool.CategoryId == CategoryId || _guidedTool == id;
             string mark = _recommended.Contains(id) ? "★ " : "";
-            button.Text = $"{mark}{tool.ShortcutKeyLabel}  {tool.DisplayName}";
+            button.Text = $"{mark}{tool.ShortcutKeyLabel}  {PaperHud.Copy(tool.DisplayName)}";
             button.SetPressedNoSignal(ActiveTool?.Id == id);
         }
-        _radius.Text = ActiveTool == null ? "选择工具" : $"半径  {RadiusMeters:0.#} m";
+        _brushDivider.Visible = _radius.Visible = _smaller.Visible = _larger.Visible = _mode.Visible = ActiveTool != null;
+        _radius.Text = $"{RadiusMeters:0.#} m";
+        _smaller.Disabled = ActiveTool == null || RadiusMeters <= ActiveTool.MinRadiusMeters;
+        _larger.Disabled = ActiveTool == null || RadiusMeters >= ActiveTool.MaxRadiusMeters;
         _mode.Disabled = ActiveTool?.SupportsReverseMode != true;
         _mode.Text = ActiveTool == null ? "观察模式" :
-            Reverse ? ActiveTool.SecondaryModeLabel : ActiveTool.PrimaryModeLabel;
+            PaperHud.Copy(Reverse ? ActiveTool.SecondaryModeLabel : ActiveTool.PrimaryModeLabel);
+        if (!_mode.Disabled) _mode.Text += " ⇄";
         _mode.TooltipText = _mode.Disabled ? "" : "点击切换模式，按住 Alt 临时反向";
     }
 

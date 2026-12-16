@@ -50,7 +50,11 @@ class SpatialGodotService : Service(), GodotHost {
             BridgeMessage.DRAG -> {
                 val id = data.getString("id")
                 val delta = data.getFloatArray("delta")
-                if (id != null && delta?.size == 3) bridge.drag(id, delta)
+                if (id != null && delta?.size == 3 && delta.all { it.isFinite() }) bridge.drag(id, delta)
+            }
+            BridgeMessage.TABLE_TRANSFORM -> {
+                val delta = data.getFloatArray("delta")
+                if (delta?.size == 5 && delta.all { it.isFinite() } && delta[3] > 0f) bridge.transformTable(delta)
             }
         }
         true

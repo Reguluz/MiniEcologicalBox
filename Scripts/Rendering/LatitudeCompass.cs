@@ -18,10 +18,7 @@ public partial class LatitudeCompass : Node3D
     private const float FadeSeconds = 0.48f;
     private static readonly StringName Weight = "visibility_weight";
     private static readonly StringName Emphasis = "emphasis";
-    private readonly SystemFont _font = new()
-    {
-        FontNames = ["Microsoft YaHei UI", "PingFang SC", "Noto Sans CJK SC"], FontWeight = 650
-    };
+    private readonly Font _font = GD.Load<Font>("res://Resources/Fonts/Strong.tres");
 
     private Label3D Letter(string text, Vector3 position, int size)
     {
