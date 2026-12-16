@@ -32,8 +32,8 @@ public partial class CozyScenarioHud
         private Button _button = null!;
         private SimulationClock.SpeedPreset _speed;
         private Control? _oldFocus;
-        private bool _cameraActive;
-        internal bool Open => _shade.Visible;
+        private bool _cameraActive, _debugVisible, _tutorialVisible;
+        internal bool Open => _cover.Visible;
         private PanelContainer _notice = null!;
         private Label _message = null!;
         private JournalModel _mini = null!;
@@ -125,7 +125,16 @@ public partial class CozyScenarioHud
 
         public override void _Input(InputEvent e)
         {
-            if (_hud == null || e is not InputEventKey key || _hud._viewing || _hud.LessonPickerOpen) return;
+            if (_hud == null || _hud._viewing || _hud.LessonPickerOpen) return;
+            if (Open && e is InputEventMouseButton { Pressed: true } click &&
+                !_cover.GetGlobalRect().HasPoint(click.Position))
+            {
+                // Consume the dismissing click before re-enabling the terrain brush.
+                GetViewport().SetInputAsHandled();
+                if (click.ButtonIndex == MouseButton.Left) CloseBook();
+                return;
+            }
+            if (e is not InputEventKey key) return;
             if (key.Keycode == Key.J || (Open && key.Keycode == Key.Escape))
             {
                 if (key is { Pressed: true, Echo: false })
@@ -173,7 +182,11 @@ public partial class CozyScenarioHud
             _announcement = false;
             _noticeId = null;
             _newCount = _shownCount = 0;
-            _shade.Show();
+            _debugVisible = Game.DebugPanel?.Visible == true;
+            _tutorialVisible = _hud._tutorial.Visible;
+            Game.DebugPanel?.Hide();
+            _hud._tutorial.Hide();
+            _cover.Show();
             MoveToFront();
             if (id != null) SelectEntry(id);
             else ShowCatalogue(_section, _selected);
@@ -182,7 +195,9 @@ public partial class CozyScenarioHud
         internal void CloseBook()
         {
             if (!Open) return;
-            _shade.Hide();
+            _cover.Hide();
+            if (_debugVisible) Game.DebugPanel?.Show();
+            if (_tutorialVisible) _hud._tutorial.Show();
             Game.CameraController!.SetProcess(_cameraActive);
             Game.ToolController!.SetViewing(false);
             Game.SimClock!.SetSpeed(_speed);

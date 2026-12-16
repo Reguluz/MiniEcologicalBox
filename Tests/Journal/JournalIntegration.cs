@@ -62,42 +62,73 @@ public partial class JournalIntegration : Node
     private string CardText(string id, string field) =>
         ((Label)ControlNamed<Button>(id).FindChild(field, true, false)).Text;
 
+    private bool AtLeftEdge()
+    {
+        var view = ControlNamed<Control>("SpeciesJournal").GetGlobalRect();
+        var book = ControlNamed<PanelContainer>("JournalBook").GetGlobalRect();
+        var status = _stage.GetNode<Control>("CozyHud/Card").GetGlobalRect();
+        var day = ControlNamed<Control>("DayControls").GetGlobalRect();
+        return book.Position.X == status.Position.X && book.End.X <= view.Size.X * 0.25f &&
+            book.Position.Y >= status.End.Y + 10 && book.End.Y <= day.Position.Y - 10;
+    }
+
     private async Task CheckPages()
     {
         await Frames(3);
-        var cover = ControlNamed<PanelContainer>("JournalCover");
+        var cover = ControlNamed<PanelContainer>("JournalBook");
         var list = ControlNamed<Control>("Catalogue");
         var detail = ControlNamed<Control>("SpeciesDetail");
         int VisibleCards() => list.FindChildren("*", "TextureRect", true, false)
             .OfType<JournalModel>().Count(c => c.IsVisibleInTree());
-        int FittingSummaries() => list.FindChildren("Summary", "Label", true, false).OfType<Label>()
-            .Count(label => label.IsVisibleInTree() && label.GetThemeFont("font").GetStringSize(label.Text,
-                fontSize: label.GetThemeFontSize("font_size")).X <= label.Size.X);
-        int fitted = FittingSummaries();
+        int fitted = 0;
+        async Task CheckEntries()
+        {
+            foreach (var card in list.FindChildren("*", "Button", true, false).OfType<Button>()
+                         .Where(b => b.IsVisibleInTree() && b.FindChild("Summary", true, false) != null))
+            {
+                var label = (Label)card.FindChild("Summary", true, false);
+                if (label.GetThemeFont("font").GetStringSize(label.Text, fontSize: label.GetThemeFontSize("font_size")).X > label.Size.X)
+                    throw new InvalidOperationException($"Clipped summary for {card.Name}");
+                Press(card.Name);
+                await Frames(3);
+                if (!AtLeftEdge() || cover.Size.X > 420 || cover.Size.Y > 500 ||
+                    detail.FindChildren("*", "Label", true, false).OfType<Label>()
+                        .Any(l => l.IsVisibleInTree() && !cover.GetGlobalRect().Encloses(l.GetGlobalRect())))
+                    throw new InvalidOperationException($"Detail overflow for {card.Name} {cover.GetGlobalRect()}");
+                fitted++;
+                Press("BackToList");
+                await Frames(2);
+            }
+        }
         var size = cover.Size;
-        GD.Print($"Catalogue {size}, cards {VisibleCards()}");
-        Check(list.Visible && !detail.Visible && size.X <= 860 && size.Y <= 490 && VisibleCards() == 8,
-            "book opens to a compact spread of eight miniature cards");
+        var anchor = cover.GlobalPosition;
+        GD.Print($"Catalogue {cover.GetGlobalRect()}, cards {VisibleCards()}, viewport {GetViewport().GetVisibleRect().Size}");
+        Check(list.Visible && !detail.Visible && size.X <= 420 && size.Y <= 650 && VisibleCards() == 6,
+            "book opens to a single column of six miniature cards");
+        Check(AtLeftEdge() && cover.GetParent<Control>().MouseFilter == Control.MouseFilterEnum.Ignore &&
+            !cover.GetParent().GetChildren().OfType<ColorRect>().Any(), "left rail clears status, day controls and centre without a veil");
+        await CheckEntries();
+        Press("NextPage");
+        await Frames(2);
+        await CheckEntries();
+        var lastSize = cover.Size;
+        Check(VisibleCards() == 5 && ControlNamed<Button>("NextPage").Disabled && lastSize.Y < size.Y &&
+            cover.GlobalPosition == anchor, "shorter last page stays anchored");
         Check(CardText("core_reed", "Summary").Contains("8～26°C") && CardText("core_reed", "Summary").Contains("0～0.35 m")
             && CardText("core_reed", "Status") == "未发现", "summary shows only the main habitat values and state");
-        Press("NextSpread");
-        await Frames(2);
-        fitted += FittingSummaries();
-        var lastSize = cover.Size;
-        Check(VisibleCards() == 3 && ControlNamed<Button>("NextSpread").Disabled && lastSize.Y < size.Y,
-            "last spread fits three entries");
         Press("core_saxoul");
         await Frames(3);
-        GD.Print($"Detail {cover.Size}");
-        Check(detail.Visible && !list.Visible && cover.Size.X <= 620 && cover.Size.Y <= 382 &&
-            ControlNamed<Control>("Conditions").GetChildCount() == 7, "dedicated smaller page retains all enabled ranges");
+        GD.Print($"Detail {cover.GetGlobalRect()}");
+        Check(detail.Visible && !list.Visible && cover.Size.X == size.X && cover.Size.Y <= 500 &&
+            cover.GlobalPosition == anchor && AtLeftEdge() && ControlNamed<Control>("Conditions").GetChildCount() == 7,
+            "dedicated detail stays on the left and retains all enabled ranges");
         Press("BackToList");
         await Frames(2);
         Check(GetViewport().GuiGetFocusOwner() == ControlNamed<Button>("core_saxoul") &&
-            VisibleCards() == 3 && cover.Size.IsEqualApprox(lastSize), "back restores spread and focused card");
+            VisibleCards() == 5 && cover.Size.IsEqualApprox(lastSize), "back restores page and focused card");
         Press("Forms");
         await Frames(2);
-        fitted += FittingSummaries();
+        await CheckEntries();
         Press("visual_date_palm");
         await Frames(2);
         Check(ControlNamed<Label>("FieldNotes").Text.Contains("胡杨") &&
@@ -105,17 +136,20 @@ public partial class JournalIntegration : Node
         Press("BackToList");
         Press("Animals");
         await Frames(2);
-        fitted += FittingSummaries();
-        Check(fitted == 24, "every summary fits without clipping across the four spreads");
+        await CheckEntries();
         Press("core_egret");
         await Frames(2);
         Check(ControlNamed<Label>("FieldNotes").Text.Contains("芦苇") &&
             ControlNamed<Control>("Conditions").GetChildCount() == 5, "animal page preserves dependencies and skips disabled fields");
         Press("BackToList");
-        Press("Plants");
-        Press("PreviousSpread");
+        Press("NextPage");
         await Frames(2);
-        Check(VisibleCards() == 8 && LoadBook().Missing.Count == 24, "browsing leaves all records untouched");
+        await CheckEntries();
+        Check(fitted == 24 && VisibleCards() == 2 && AtLeftEdge(), "all summaries and details fit across five pages");
+        Press("PreviousPage");
+        Press("Plants");
+        await Frames(2);
+        Check(VisibleCards() == 5 && LoadBook().Missing.Count == 24, "browsing leaves all records untouched");
     }
 
     private void Readback(SimulationSnapshot? snapshot)
@@ -145,6 +179,10 @@ public partial class JournalIntegration : Node
         {
             Check(DisplayServer.GetName() == "headless" && OS.GetUserDataDir().Contains("imy-journal-test-") &&
                 !System.IO.File.Exists(Path), "isolated, empty headless profile");
+            // The dummy display is square. Exercise the minimum game canvas instead.
+            GetWindow().ContentScaleAspect = Window.ContentScaleAspectEnum.Ignore;
+            await Frames(2);
+            Check(GetViewport().GetVisibleRect().Size == new Vector2(1920, 1080), "widescreen logical canvas");
             Start();
             await Frames(6);
             var flora = _stage.GetNode<FloraMultiMeshRenderer>("FloraMultiMeshRenderer");
@@ -171,9 +209,13 @@ public partial class JournalIntegration : Node
             Press("Track");
             Check(_hud.BlockingWorldInput && _stage.SimClock.IsPaused && !_stage.CameraController!.IsProcessing() &&
                 LoadBook().Target == Reed && LoadBook().Missing.Count == 24, "preview and tracking do not collect");
-            Press("CloseBook");
+            GetViewport().PushInput(new InputEventMouseButton
+            {
+                ButtonIndex = MouseButton.Left, Pressed = true, Position = GetViewport().GetVisibleRect().GetCenter()
+            }, true);
             Check(!_hud.BlockingWorldInput && _stage.SimClock.CurrentSpeed == SimulationClock.SpeedPreset.Fast &&
-                _stage.CameraController!.IsProcessing(), "book restores camera and speed");
+                _stage.CameraController!.IsProcessing() && GetViewport().IsInputHandled(),
+                "outside click is consumed and restores camera and speed");
             _stage.SimClock.SetSpeed(SimulationClock.SpeedPreset.Normal);
             flora.Hide();
             fauna.Hide();
@@ -194,8 +236,16 @@ public partial class JournalIntegration : Node
                 !note.Contains("追踪") && !note.Contains('\n'), "quiet single-line ambient observation");
             await Frames(83);
             Check(!notice.Visible, "three-second clue expires before the next reminder");
+            _stage.DebugPanel!.Show();
+            await Frames(3);
             Press("JournalButton");
+            Press("PreviousPage");
+            await Frames(4);
+            Check(!_stage.DebugPanel.Visible && AtLeftEdge(), "full catalogue fits below weather after folding debug details");
+            Press("NextPage");
             Press("CloseBook");
+            Check(_stage.DebugPanel.Visible, "closing restores the debug panel");
+            _stage.DebugPanel.Hide();
             await Frames(25);
             Check(!notice.Visible, "reopening the book does not immediately repeat a hint");
             var hot = Wetland(0.6, 30);
@@ -265,9 +315,15 @@ public partial class JournalIntegration : Node
             _stage.SimClock.SetSpeed(SimulationClock.SpeedPreset.Paused);
             var tool = _stage.ToolController!.ActiveTool;
             Press("JournalButton");
+            await Frames(3);
+            Check(AtLeftEdge() && !ControlNamed<Control>("JournalBook").GetGlobalRect().Intersects(
+                ControlNamed<Control>("Recipe").GetGlobalRect()), "lesson panel and left journal stay apart");
             Check(LoadBook()[Reed] is { Unread: true } && CardText("core_reed", "Status").Contains("新"),
                 "catalogue preserves unread records until detail opens");
             Press("core_reed");
+            await Frames(3);
+            Check(AtLeftEdge() && ControlNamed<Control>("JournalBook").Size.X <= 420,
+                "a collected entry with its origin stays on the left");
             Press("CloseBook");
             Check(_stage.Scenario?.IsTeaching == true && _stage.SimClock.IsPaused &&
                 _stage.ToolController.ActiveTool == tool && LoadBook()[Reed]!.Seconds == first,
@@ -279,6 +335,7 @@ public partial class JournalIntegration : Node
             Start();
             await Frames(5);
             Press("JournalButton");
+            Press("NextPage");
             Check(CardText("core_reed", "Status") == "已收录" && LoadBook()[Reed] is { Unread: false },
                 "fresh stage reloads the collected entry");
             Press("CloseBook");

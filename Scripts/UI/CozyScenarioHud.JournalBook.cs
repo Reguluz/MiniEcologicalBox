@@ -11,14 +11,14 @@ public partial class CozyScenarioHud
 {
     private sealed partial class JournalLayer
     {
-        private const int CardsPerPage = 4, Spread = CardsPerPage * 2;
+        private const int CardsPerPage = 6;
         private sealed record CardSlot(Button Button, JournalModel Model, Label Title, Label Status, Label Summary)
         {
             internal string Id = "";
         }
 
-        private ColorRect _shade = null!;
         private PanelContainer _cover = null!;
+        private Control? _statusCard, _dayControls;
         private VBoxContainer _catalogue = null!, _detail = null!;
         private Label _count = null!, _name = null!, _state = null!, _origin = null!, _facts = null!, _page = null!;
         private Button _track = null!, _close = null!, _back = null!, _previous = null!, _next = null!;
@@ -57,8 +57,8 @@ public partial class CozyScenarioHud
 
         private void CycleFocus(bool backwards)
         {
-            var choices = _chapters.Values.Concat(_slots.Select(slot => slot.Button))
-                .Append(_previous).Append(_next).Append(_back).Append(_track).Append(_close)
+            var choices = new[] { _back, _previous, _next }.Concat(_chapters.Values)
+                .Concat(_slots.Select(slot => slot.Button)).Append(_track).Append(_close)
                 .Where(b => b.IsVisibleInTree() && !b.Disabled).ToArray();
             int index = Array.IndexOf(choices, GetViewport().GuiGetFocusOwner() as Button);
             choices[(index + (backwards ? -1 : 1) + choices.Length) % choices.Length].GrabFocus();
@@ -66,46 +66,47 @@ public partial class CozyScenarioHud
 
         private void FitBook()
         {
-            int rows = Math.Max(1, (_slots.Count(slot => slot.Button.Visible) + 1) / 2);
-            var limit = _detail.Visible ? new Vector2(620, 382) : new Vector2(860, 490 - (CardsPerPage - rows) * 85);
-            _cover.Size = (_shade.Size - new Vector2(36, 48)).Min(limit);
-            _cover.Position = ((_shade.Size - _cover.Size) * 0.5f).Round();
+            if (!Open) return;
+            _cover.ResetSize();
+            // Keep the top edge fixed when turning pages or reading a shorter entry.
+            float top = _statusCard is { Visible: true } ? _statusCard.GetRect().End.Y + 14 : 22;
+            float bottom = _dayControls is { Visible: true } ? _dayControls.Position.Y - 14 : Size.Y - 22;
+            _cover.Position = new Vector2(22, Mathf.Clamp(top, 22, Mathf.Max(22, bottom - _cover.Size.Y)));
         }
 
         private void BuildBook()
         {
-            _shade = Put(this, new ColorRect
-            {
-                Name = "JournalBook", Color = new("112f325e"), MouseFilter = MouseFilterEnum.Stop,
-                MouseForcePassScrollEvents = false, Visible = false
-            });
-            _shade.SetAnchorsAndOffsetsPreset(LayoutPreset.FullRect);
-            _cover = Paper(_shade, new Color("526f5a"), 6, 20);
-            _cover.Name = "JournalCover";
-            _cover.SetAnchorsPreset(LayoutPreset.Center);
-            var shell = Column(Paper(_cover, new Color("f7f1df"), 13, 15), 9);
-            _catalogue = Column(shell, 10);
+            _statusCard = Game.StatusLabel?.GetParent() as Control;
+            _dayControls = _hud.GetNodeOrNull<Control>("DayControls");
+            _cover = Paper(this, new Color("526f5a"), 5, 18);
+            _cover.Name = "JournalBook";
+            _cover.CustomMinimumSize = new(416, 0);
+            _cover.MouseFilter = MouseFilterEnum.Stop;
+            _cover.MouseForcePassScrollEvents = false;
+            _cover.Hide();
+            var shell = Column(Paper(_cover, new Color("f7f1df"), 12, 14), 9);
+            _catalogue = Column(shell, 8);
             _catalogue.Name = "Catalogue";
             _catalogue.SizeFlagsVertical = SizeFlags.ExpandFill;
             var heading = Row(_catalogue);
             heading.AddThemeConstantOverride("separation", 9);
-            Text(heading, "自然图鉴", 23, true);
+            Text(heading, "自然图鉴", 21, true);
+            _previous = ActionButton(heading, "上页", () => TurnPage(-1), Colors.WhiteSmoke);
+            _previous.Name = "PreviousPage";
+            _page = Text(heading, "", 15);
+            _next = ActionButton(heading, "下页", () => TurnPage(1), Colors.WhiteSmoke);
+            _next.Name = "NextPage";
+            var tabs = Row(_catalogue);
+            tabs.AddThemeConstantOverride("separation", 6);
             foreach (var section in Enum.GetValues<JournalSection>())
             {
-                var tab = ActionButton(heading, "", () => ShowCatalogue(section), Sage);
+                var tab = ActionButton(tabs, "", () => ShowCatalogue(section), Sage);
+                tab.SizeFlagsHorizontal = SizeFlags.ExpandFill;
                 tab.Name = section.ToString();
                 _chapters.Add(section, tab);
             }
-            var pages = Row(_catalogue);
-            pages.AddThemeConstantOverride("separation", 5);
-            pages.SizeFlagsVertical = SizeFlags.ExpandFill;
-            for (int leaf = 0; leaf < 2; leaf++)
-            {
-                var paper = Paper(pages, new Color(leaf == 0 ? "eee8d5" : "f0ebd9"), 9);
-                paper.SizeFlagsHorizontal = SizeFlags.ExpandFill;
-                var list = Column(paper, 7);
-                for (int i = 0; i < CardsPerPage; i++) BuildCard(list);
-            }
+            var list = Column(_catalogue, 6);
+            for (int i = 0; i < CardsPerPage; i++) BuildCard(list);
 
             _detail = Column(shell, 9);
             _detail.Name = "SpeciesDetail";
@@ -116,13 +117,9 @@ public partial class CozyScenarioHud
             _back.Name = "BackToList";
             _name = Text(title, "", 23, true);
             _state = Text(title, "", 15);
-            var body = Row(_detail);
-            body.AddThemeConstantOverride("separation", 12);
-            body.SizeFlagsVertical = SizeFlags.ExpandFill;
-            _portrait = Put(Paper(body, new Color("e3ecd9"), 6),
-                new JournalModel { Name = "Portrait", CustomMinimumSize = new(144, 142), Resolution = 256 });
-            var conditions = Column(body, 6);
-            conditions.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+            _portrait = Put(Paper(_detail, new Color("e3ecd9"), 6),
+                new JournalModel { Name = "Portrait", CustomMinimumSize = new(0, 112), Resolution = 256 });
+            var conditions = Column(_detail, 6);
             Text(conditions, "适宜环境", 16);
             _ranges = Put(conditions, new GridContainer { Columns = 2, Name = "Conditions" });
             _ranges.AddThemeConstantOverride("h_separation", 6);
@@ -137,11 +134,6 @@ public partial class CozyScenarioHud
             var footer = Row(shell);
             footer.AddThemeConstantOverride("separation", 9);
             _count = Text(footer, "", 15, true);
-            _previous = ActionButton(footer, "上页", () => TurnPage(-1), Colors.WhiteSmoke);
-            _previous.Name = "PreviousSpread";
-            _page = Text(footer, "", 15);
-            _next = ActionButton(footer, "下页", () => TurnPage(1), Colors.WhiteSmoke);
-            _next.Name = "NextSpread";
             _track = ActionButton(footer, "留意", () =>
             {
                 _book.Track(_selected!);
@@ -150,16 +142,18 @@ public partial class CozyScenarioHud
             _track.Name = "Track";
             _close = ActionButton(footer, "合书  J", CloseBook, Sage);
             _close.Name = "CloseBook";
-            _shade.Resized += FitBook;
+            Resized += FitBook;
+            if (_statusCard != null) _statusCard.Resized += FitBook;
+            if (_dayControls != null) _dayControls.Resized += FitBook;
             _cover.MinimumSizeChanged += FitBook;
         }
 
         private void BuildCard(Node parent)
         {
             var button = ActionButton(parent, "", null, new Color("fffaf0"));
-            button.CustomMinimumSize = new(0, 78);
+            button.CustomMinimumSize = new(0, 72);
             var row = Row(button);
-            row.SetAnchorsAndOffsetsPreset(LayoutPreset.FullRect, margin: 8);
+            row.SetAnchorsAndOffsetsPreset(LayoutPreset.FullRect, margin: 7);
             row.MouseFilter = MouseFilterEnum.Ignore;
             row.AddThemeConstantOverride("separation", 10);
             var model = Put(row, new JournalModel { CustomMinimumSize = new(58, 58), Resolution = 112 });
@@ -206,8 +200,8 @@ public partial class CozyScenarioHud
             _ => _book.Target == e.Id ? "留意中" : "未发现"
         };
 
-        private JournalEntry[] SpreadEntries() => _entries.Where(e => e.Section == _section)
-            .Skip(_pages.GetValueOrDefault(_section) * Spread).Take(Spread).ToArray();
+        private JournalEntry[] PageEntries() => _entries.Where(e => e.Section == _section)
+            .Skip(_pages.GetValueOrDefault(_section) * CardsPerPage).Take(CardsPerPage).ToArray();
 
         private void TurnPage(int step)
         {
@@ -223,7 +217,7 @@ public partial class CozyScenarioHud
             _detail.Hide();
             _catalogue.Show();
             _track.Hide();
-            int pages = Math.Max(1, (_entries.Count(e => e.Section == section) + Spread - 1) / Spread);
+            int pages = Math.Max(1, (_entries.Count(e => e.Section == section) + CardsPerPage - 1) / CardsPerPage);
             int current = Math.Clamp(_pages.GetValueOrDefault(section), 0, pages - 1);
             _pages[section] = current;
             _previous.Visible = _next.Visible = _page.Visible = pages > 1;
@@ -236,19 +230,17 @@ public partial class CozyScenarioHud
                 tab.Text = $"{Category(key)}  {all.Count(e => _book[e.Id] != null)}/{all.Length}";
                 tab.AddThemeStyleboxOverride("normal", Box(key == section ? new Color("b1d6b7") : new Color("e8e4d4"), 13, 12));
             }
-            _count.Text = section == JournalSection.Forms ? "水下随记   海草、枝状珊瑚和海龟仅供观察" :
+            _count.Text = section == JournalSection.Forms ? "海草、枝状珊瑚和海龟仅供观察" :
                 FoundCount == MainCount ? $"主册已集齐  {MainCount}/{MainCount}" : $"主册  {FoundCount}/{MainCount}";
             if (_book.SaveFailed) _count.Text = "图鉴暂时无法保存";
-            var entries = SpreadEntries();
-            int left = (entries.Length + 1) / 2;
+            var entries = PageEntries();
             Button focused = _chapters[section];
             for (int i = 0; i < _slots.Count; i++)
             {
                 var slot = _slots[i];
-                int index = i < CardsPerPage ? i : left + i - CardsPerPage;
-                slot.Button.Visible = i < left || (i >= CardsPerPage && index < entries.Length);
+                slot.Button.Visible = i < entries.Length;
                 if (!slot.Button.Visible) continue;
-                var e = entries[index];
+                var e = entries[i];
                 slot.Id = e.Id;
                 slot.Button.Name = e.Id.Replace(':', '_');
                 slot.Title.Text = e.Name;
@@ -268,13 +260,10 @@ public partial class CozyScenarioHud
             var entry = _book.Entries[id];
             _selected = id;
             _section = entry.Section;
-            _pages[_section] = _entries.Where(e => e.Section == _section).TakeWhile(e => e.Id != id).Count() / Spread;
+            _pages[_section] = _entries.Where(e => e.Section == _section).TakeWhile(e => e.Id != id).Count() / CardsPerPage;
             _book.Read(id);
             _catalogue.Hide();
             _detail.Show();
-            _previous.Hide();
-            _page.Hide();
-            _next.Hide();
             _name.Text = entry.Name;
             _portrait.ShowSpecies(entry, _book[id] != null);
             foreach (var child in _ranges.GetChildren())
