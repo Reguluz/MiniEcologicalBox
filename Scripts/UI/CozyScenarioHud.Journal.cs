@@ -15,7 +15,7 @@ public partial class CozyScenarioHud
     partial void BuildJournal(Node header)
     {
         _journalIsOpen = () => _journal?.Open == true;
-        var button = Chip(header, "图鉴  J", () => _journal?.ShowBook(), Sage);
+        var button = Chip(header, PaperHud.L("图鉴  J", "Journal  J"), () => _journal?.ShowBook(), Sage);
         button.Name = "JournalButton";
         _journal = Put(this, new JournalLayer { Name = "SpeciesJournal", ProcessPriority = 2 });
         _journal.Initialize(this, button);
@@ -74,7 +74,7 @@ public partial class CozyScenarioHud
             var open = Put(_notice, new Button
             {
                 Name = "ShowEntry", Flat = true, FocusMode = FocusModeEnum.None,
-                AccessibilityName = "查看图鉴", MouseDefaultCursorShape = CursorShape.PointingHand
+                AccessibilityName = PaperHud.L("查看图鉴", "Open journal"), MouseDefaultCursorShape = CursorShape.PointingHand
             });
             foreach (var state in new[] { "normal", "hover", "pressed" })
                 open.AddThemeStyleboxOverride(state, new StyleBoxEmpty());
@@ -120,9 +120,10 @@ public partial class CozyScenarioHud
         private void UpdateButton()
         {
             string badge = _book.SaveFailed ? " !" : _entries.Any(e => _book[e.Id]?.Unread == true) ? " •" : "";
-            _button.Text = $"图鉴 {FoundCount}/{MainCount}{badge}  J";
-            _button.TooltipText = _book.SaveFailed ? "图鉴进度未能读写，请检查存档目录。" :
-                _book.Target is { } id ? "留意中 · " + _book.Entries[id].Name : "查看物种与栖息环境";
+            _button.Text = $"{PaperHud.L("图鉴", "Journal")} {FoundCount}/{MainCount}{badge}  J";
+            _button.TooltipText = _book.SaveFailed ? PaperHud.L("图鉴进度未能读写，请检查存档目录。", "Check the journal save folder.") :
+                _book.Target is { } id ? PaperHud.L("留意中 · ", "Watching · ") + JournalCopy.Name(_book.Entries[id]) :
+                PaperHud.L("查看物种与栖息环境", "Explore species and habitats");
         }
 
         public override void _Input(InputEvent e)
@@ -277,8 +278,8 @@ public partial class CozyScenarioHud
                 _announcement = true;
                 _noticeId = _newId;
                 var entry = _book.Entries[_newId!];
-                string count = _newCount > 1 ? $" 等 {_newCount} 条" : "";
-                _message.Text = $"新收录 · {entry.Name}{count}";
+                string count = _newCount > 1 ? PaperHud.L($" 等 {_newCount} 条", $" +{_newCount - 1}") : "";
+                _message.Text = PaperHud.L("新收录 · ", "New · ") + JournalCopy.Name(entry) + count;
                 _mini.Show();
                 _mini.ShowSpecies(entry, true);
                 _notice.Show();
@@ -315,7 +316,8 @@ public partial class CozyScenarioHud
                 return;
             }
             var (fit, region, advice) = clue.Value;
-            string line = _nearby.ContainsKey(id) ? $"{region}隐约可见{candidate.Name}" :
+            string line = PaperHud.English ? JournalCopy.Observation(candidate, region, advice) :
+                _nearby.ContainsKey(id) ? $"{region}隐约可见{candidate.Name}" :
                 $"{candidate.Name} · {region}{advice}";
             if (_noticeId == null)
             {

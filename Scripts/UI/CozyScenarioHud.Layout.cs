@@ -97,7 +97,7 @@ public partial class CozyScenarioHud
     private void RefreshStatus()
     {
         var clock = _game.SimClock!;
-        _pause.Text = clock.IsPaused ? "继续" : "暂停";
+        _pause.Text = clock.IsPaused ? PaperHud.L("继续", "Resume") : PaperHud.L("暂停", "Pause");
         _speed.Text = $"{(int)clock.PlaybackSpeed}×";
         _overlay.Visible = _game.Renderer!.CurrentOverlayMode != 0;
         if (_overlay.Visible) _overlay.Text = _game.Renderer.CurrentOverlayName + "    ·    Tab 切换";
@@ -105,7 +105,7 @@ public partial class CozyScenarioHud
         var icon = _paper.Icon(rain ? 6 : 0);
         if (_conditions.Icon != icon) _conditions.Icon = icon;
         string temperature = Pipeline.LatestSnapshot is { TickIndex: > 0 } s
-            ? $"{s.MeanTemperatureC:0.0} °C" : Pipeline.IsInitializing ? "准备中" : "气象";
+            ? $"{s.MeanTemperatureC:0.0} °C" : Pipeline.IsInitializing ? PaperHud.L("准备中", "Loading") : PaperHud.L("气象", "Weather");
         _conditions.Text = temperature + (_environment.Visible ? "  −" : "  ＋");
         if (!_environment.Visible) return;
         _weatherData.Text = _game.Conditions.Length > 0 ? _game.Conditions.TrimEnd() :
@@ -136,13 +136,13 @@ public partial class CozyScenarioHud
         var rail = Row(_right);
         rail.Name = "ChapterBar";
         rail.AddThemeConstantOverride("separation", 6);
-        var stages = Chip(rail, "关卡", OpenLessonPicker);
+        var stages = Chip(rail, PaperHud.L("关卡", "Stages"), OpenLessonPicker);
         stages.Name = "ChooseLesson";
-        stages.CustomMinimumSize = new(80, 34);
+        stages.CustomMinimumSize = new(PaperHud.English ? 97 : 80, 34);
         _paper.Mark(stages, 1);
-        _return = Chip(rail, "自由沙盒", _game.ReturnToSandbox);
+        _return = Chip(rail, PaperHud.L("自由沙盒", "Sandbox"), _game.ReturnToSandbox);
         _return.Name = "ReturnToSandbox";
-        _return.CustomMinimumSize = new(81, 34);
+        _return.CustomMinimumSize = new(PaperHud.English ? 86 : 81, 34);
         _return.TooltipText = "离开当前关卡，按之前的种子与尺度重新生成自由沙盒";
         _sandbox = Chip(rail, "沙盒", () =>
         {
@@ -160,6 +160,10 @@ public partial class CozyScenarioHud
             RefreshPage();
         });
         _more.Name = "Options";
+        // Keep navigation visually quieter than the selected gesture and next action.
+        PaperHud.ButtonStyle(_return, quiet: true);
+        PaperHud.ButtonStyle(_more, quiet: true);
+        _more.CustomMinimumSize = new(PaperHud.English ? 58 : 48, 34);
         _menu = Row(_right);
         _menu.Name = "QuickOptions";
         _menu.Hide();
@@ -182,10 +186,10 @@ public partial class CozyScenarioHud
     private void RefreshPage()
     {
         bool other = _menu.Visible || _guide.Visible || _mixer.Visible;
-        _more.Text = other ? "返回" : "更多";
+        _more.Text = other ? PaperHud.L("返回", "Back") : PaperHud.L("更多", "More");
         _page.Visible = !other && (!Scenario.IsCreative || _sandboxOpen);
         _sandbox.Visible = Scenario.IsCreative;
-        _sandbox.Text = _page.Visible ? "收起" : "沙盒";
+        _sandbox.Text = _page.Visible ? PaperHud.L("收起", "Close") : PaperHud.L("沙盒", "Sandbox");
     }
 
     private void RefreshPanels()

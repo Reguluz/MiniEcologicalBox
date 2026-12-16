@@ -135,12 +135,18 @@ public partial class JourneyIntegration : Node
             Check(boards.Length == 15 && boards[0].Id == "core:observe_debris" && _game.Scenario == boards[0] &&
                 boards.Count(b => b.Tutorial.Length == 2) == 4, "fresh start goes straight to the first of fifteen stages");
             CheckReadings(boards[0]);
+            var body = Find("StagePurpose").GetThemeFont("font");
+            var title = Find("StageTitle").GetThemeFont("font");
+            Check(body is FontVariation { BaseFont: FontFile bodyFont } && title is FontVariation { BaseFont: FontFile titleFont } &&
+                bodyFont == titleFont && bodyFont.HasChar('鹿') && bodyFont.HasChar('G') && bodyFont.HasChar('°') &&
+                body.GetStringSize("Mountain Stage", fontSize: 24).X != title.GetStringSize("Mountain Stage", fontSize: 24).X,
+                "bundled Noto Sans SC has Chinese and Latin glyphs and distinct weights");
             for (int i = 0; i < boards.Length; i++)
             {
                 var board = boards[i];
                 Check(_game.Scenario == board && !board.HasGoals && !Clock.IsPaused &&
                     _game.ToolController!.ActiveTool?.Id == board.Tutorial[0].ToolId &&
-                    ((Label)Find("StagePurpose")).Text == board.Description, $"playable stage {i+1} {board.DisplayName}");
+                    ((Label)Find("StagePurpose")).Text == PaperHud.Copy(board.Description), $"playable stage {i+1} {board.DisplayName}");
                 if (board.Tutorial.Length > 1) CheckSequence(board);
                 foreach (string metric in board.Readings.Where(id => id is "deer" or "meadow"))
                 {
@@ -165,7 +171,7 @@ public partial class JourneyIntegration : Node
                     Check(gesture.Text.Contains("Alt"), "reverse action describes the shortcut");
                     toggle.EmitSignal(Button.SignalName.Pressed);
                     await Frames();
-                    Check(!gesture.Text.Contains("Alt") && gesture.Text.Contains("寒流"), "latched cold current needs no Alt");
+                    Check(!gesture.Text.Contains("Alt") && gesture.Text.Contains(PaperHud.L("寒流", "Cold current")), "latched cold current needs no Alt");
                     toggle.EmitSignal(Button.SignalName.Pressed);
                     _game.ToolController!._Input(new InputEventKey { Keycode = Key.Alt, Pressed = true });
                     await Frames();
@@ -178,6 +184,13 @@ public partial class JourneyIntegration : Node
                 await Frames(5);
                 Check(Find("StageReason").IsVisibleInTree() && Find("Recipe").GetGlobalRect().End.Y <
                     _game.ToolDock!.GetParent<Control>().GlobalPosition.Y, $"expanded card clears brush dock in {board.Id}");
+                var watch = board.Tutorial[0].Watch;
+                Check(Find("Recipe").Size.X <= (PaperHud.English ? 455 : 410) &&
+                    board.Readings.All(id => (Find("Measure_" + id).GetThemeStylebox("panel") as StyleBoxFlat)?.BorderWidthLeft ==
+                        (id == watch ? 3 : 0)) &&
+                    Find("Reading_" + watch).GetThemeFontSize("font_size") == 18 &&
+                    ((Label)Find("StageTitle")).GetLineCount() == 1,
+                    $"one highlighted reading and a compact title for {board.Id}");
                 Press("NextLesson");
                 if (Pipe.LatestSnapshot != null) throw new InvalidOperationException("Stale readings after a board switch");
             }
@@ -196,7 +209,7 @@ public partial class JourneyIntegration : Node
                 Press(item.Name);
                 await Frames(4);
                 pictures.Add(((TextureRect)Find("JourneyLandscape")).Texture);
-                Check(((Label)Find("JourneyTitle")).Text == boards[i].DisplayName &&
+                Check(((Label)Find("JourneyTitle")).Text == PaperHud.Copy(boards[i].DisplayName) &&
                     Find("JourneyGesture2").IsVisibleInTree() == (boards[i].Tutorial.Length == 2) &&
                     preview.GetGlobalRect().Encloses(Find("JourneyReadings").GetGlobalRect()) &&
                     grid.GetGlobalRect().Encloses(Find("Lesson15").GetGlobalRect()),

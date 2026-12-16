@@ -1,0 +1,10 @@
+[gd_resource type="FontVariation" format=3]
+
+[ext_resource type="FontFile" path="res://Resources/Fonts/NotoSansSC.ttf" id="1_noto"]
+
+[resource]
+base_font = ExtResource("1_noto")
+; OpenType wght
+variation_opentype = {
+2003265652: 450.0
+}

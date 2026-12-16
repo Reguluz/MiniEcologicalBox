@@ -108,7 +108,17 @@ public partial class CozyScenarioHud : Control
         _hold = Meter(_metrics, new Color("e3a75b"));
         var column = Column(_page, 7);
         var title = Row(column);
+        title.AddThemeConstantOverride("separation", 9);
+        _stageNumber = Put(title, new PanelContainer { Name = "StageNumber", CustomMinimumSize = new(36, 32) });
+        _stageNumber.SizeFlagsVertical = SizeFlags.ShrinkCenter;
+        _stageNumber.AddThemeStyleboxOverride("panel", Box(new Color("88512e"), 10, 4, 1));
+        _number = Text(_stageNumber, "", 17);
+        _number.AddThemeColorOverride("font_color", new Color("fff6d8"));
+        _number.HorizontalAlignment = HorizontalAlignment.Center;
+        PaperHud.Emphasize(_number);
         _title = Text(title, "", 19, true);
+        _title.Name = "StageTitle";
+        PaperHud.Emphasize(_title, 740);
         var toggle = Chip(title, "收起", null);
         toggle.Name = "Fold";
         _body = Column(column, 6);
@@ -122,7 +132,7 @@ public partial class CozyScenarioHud : Control
                 return;
             }
             _body.Visible = !_body.Visible;
-            toggle.Text = _body.Visible ? "收起" : "展开";
+            UpdateFold(toggle);
             Highlight([]);
         };
         _banner = Inset(_right, "Celebration");
@@ -155,7 +165,8 @@ public partial class CozyScenarioHud : Control
         {
             header.MoveChild(journalButton, 1);
             _paper.Mark(journalButton, 2);
-            journalButton.CustomMinimumSize = new(137, 34);
+            journalButton.AddThemeFontSizeOverride("font_size", 14);
+            journalButton.CustomMinimumSize = new(PaperHud.English ? 162 : 137, 34);
             journalButton.SizeFlagsHorizontal = SizeFlags.ExpandFill;
         }
         _picker.VisibilityChanged += RefreshPanels;
@@ -660,7 +671,10 @@ public partial class CozyScenarioHud : Control
         _body.Show();
         var fold = _title.GetParent().GetNode<Button>("Fold");
         fold.Visible = !Scenario.IsCreative;
-        fold.Text = "收起";
+        _stageNumber.Visible = Scenario.IsTeaching;
+        _title.AddThemeFontSizeOverride("font_size", Scenario.IsTeaching ? 23 : 19);
+        _body.AddThemeConstantOverride("separation", Scenario.IsTeaching ? 9 : 6);
+        UpdateFold(fold);
         _sandboxOpen = false;
         _environment.Hide();
         _game.DebugPanel!.Hide();
@@ -1181,6 +1195,18 @@ public partial class CozyScenarioHud : Control
         a.Pressed += scroll.Hide;
         b.Pressed += scroller.Hide;
         a.SizeFlagsHorizontal = b.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+        var license = ScrollColumn(drawer, 490);
+        var licenseScroll = license.GetParent<ScrollContainer>();
+        licenseScroll.CustomMinimumSize = new(490, 540);
+        licenseScroll.Hide();
+        var fonts = Chip(tabs, PaperHud.L("字体许可", "Font license"), licenseScroll.Show);
+        fonts.Name = "FontLicense";
+        fonts.Pressed += scroller.Hide;
+        fonts.Pressed += scroll.Hide;
+        a.Pressed += licenseScroll.Hide;
+        b.Pressed += licenseScroll.Hide;
+        PaperHud.Emphasize(Text(license, "Noto Sans SC", 18));
+        Paragraph(license, FileAccess.GetFileAsString("res://Resources/Fonts/OFL.txt"), 15, 451);
 
         static void Entry(Node parent, string color, string title, string body)
         {

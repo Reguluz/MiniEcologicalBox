@@ -32,7 +32,9 @@ public partial class CozyScenarioHud
 
         private static string Category(JournalSection section) => section switch
         {
-            JournalSection.Plants => "植被", JournalSection.Animals => "动物", _ => "外形"
+            JournalSection.Plants => PaperHud.L("植被", "Plants"),
+            JournalSection.Animals => PaperHud.L("动物", "Animals"),
+            _ => PaperHud.L("外形", "Forms")
         };
 
         private static PanelContainer Paper(Node parent, Color color, int padding, int radius = 12)
@@ -76,7 +78,7 @@ public partial class CozyScenarioHud
             _cover = Paper(this, new Color("526f5a"), 5, 18);
             _cover.Name = "JournalBook";
             _hud._paper.Frame(_cover, 10, 10);
-            _cover.CustomMinimumSize = new(416, 0);
+            _cover.CustomMinimumSize = new(PaperHud.English ? 448 : 416, 0);
             _cover.MouseFilter = MouseFilterEnum.Stop;
             _cover.MouseForcePassScrollEvents = false;
             _cover.Hide();
@@ -87,11 +89,11 @@ public partial class CozyScenarioHud
             var heading = Row(_catalogue);
             heading.AddThemeConstantOverride("separation", 9);
             Illustration(heading, "BookMark", 32, 32).Texture = _hud._paper.Icon(2);
-            Text(heading, "自然图鉴", 21, true);
-            _previous = ActionButton(heading, "上页", () => TurnPage(-1), Colors.WhiteSmoke);
+            PaperHud.Emphasize(Text(heading, PaperHud.L("自然图鉴", "Field journal"), 21, true));
+            _previous = ActionButton(heading, PaperHud.L("上页", "Prev"), () => TurnPage(-1), Colors.WhiteSmoke);
             _previous.Name = "PreviousPage";
             _page = Text(heading, "", 15);
-            _next = ActionButton(heading, "下页", () => TurnPage(1), Colors.WhiteSmoke);
+            _next = ActionButton(heading, PaperHud.L("下页", "Next"), () => TurnPage(1), Colors.WhiteSmoke);
             _next.Name = "NextPage";
             var tabs = Row(_catalogue);
             tabs.AddThemeConstantOverride("separation", 6);
@@ -112,9 +114,10 @@ public partial class CozyScenarioHud
             _detail.SizeFlagsVertical = SizeFlags.ExpandFill;
             var title = Row(_detail);
             title.AddThemeConstantOverride("separation", 12);
-            _back = ActionButton(title, "‹  目录", BackToList, Sage);
+            _back = ActionButton(title, PaperHud.L("‹  目录", "‹  List"), BackToList, Sage);
             _back.Name = "BackToList";
-            _name = Text(title, "", 23, true);
+            _name = Text(title, "", PaperHud.English ? 21 : 23, true);
+            PaperHud.Emphasize(_name);
             _state = Text(title, "", 15);
             var scene = Paper(_detail, new Color("f5e9c6"), 0);
             var field = Illustration(scene, "JournalLandscape", 0, 124);
@@ -122,7 +125,9 @@ public partial class CozyScenarioHud
             field.SelfModulate = new Color(1, 1, 1, .75f);
             _portrait = Put(scene, new JournalModel { Name = "Portrait", Resolution = 256 });
             var conditions = Column(_detail, 6);
-            Text(conditions, "适宜环境", 16).AddThemeColorOverride("font_color", new Color("496139"));
+            var headingText = Text(conditions, PaperHud.L("适宜环境", "Ideal conditions"), 16);
+            headingText.AddThemeColorOverride("font_color", new Color("496139"));
+            PaperHud.Emphasize(headingText, 600);
             _ranges = Put(conditions, new GridContainer { Columns = 2, Name = "Conditions" });
             _ranges.AddThemeConstantOverride("h_separation", 6);
             _ranges.AddThemeConstantOverride("v_separation", 5);
@@ -138,14 +143,14 @@ public partial class CozyScenarioHud
             var footer = Row(shell);
             footer.AddThemeConstantOverride("separation", 9);
             _count = Text(footer, "", 15, true);
-            _track = ActionButton(footer, "留意", () =>
+            _track = ActionButton(footer, PaperHud.L("留意", "Watch"), () =>
             {
                 _book.Track(_selected!);
                 RefreshDetail();
             }, Honey);
             _track.Name = "Track";
             PaperHud.ButtonStyle(_track, PaperHud.Green);
-            _close = ActionButton(footer, "合书  J", CloseBook, Sage);
+            _close = ActionButton(footer, PaperHud.L("合书  J", "Close  J"), CloseBook, Sage);
             _close.Name = "CloseBook";
             Resized += FitBook;
             if (_statusCard != null) _statusCard.Resized += FitBook;
@@ -175,6 +180,7 @@ public partial class CozyScenarioHud
             var heading = Row(text);
             heading.MouseFilter = MouseFilterEnum.Ignore;
             var title = Text(heading, "", 18, true);
+            PaperHud.Emphasize(title, 600);
             var status = Text(heading, "", 14);
             status.Name = "Status";
             var summary = Text(text, "", 15);
@@ -188,8 +194,8 @@ public partial class CozyScenarioHud
         private static string Summary(JournalEntry e)
         {
             var lines = new List<string>();
-            if (e.Host != null) lines.Add("伴生于" + e.Host.DisplayName);
-            else if (e.Species.MinElevationMeters > 0) lines.Add($"高程 ≥{Number(e.Species.MinElevationMeters)} m");
+            if (e.Host != null) lines.Add(PaperHud.L("伴生于", "With ") + JournalCopy.Species(e.Host.Id, e.Host.DisplayName));
+            else if (e.Species.MinElevationMeters > 0) lines.Add($"{PaperHud.L("高程", "Elevation")} ≥{Number(e.Species.MinElevationMeters)} m");
             foreach (var r in e.Ranges().OrderBy(r => r.Factor switch
             {
                 NicheFactor.Temperature => 0,
@@ -198,18 +204,21 @@ public partial class CozyScenarioHud
                 _ => 3
             }))
             {
-                lines.Add($"{r.Name} {r.Ideal}");
+                lines.Add($"{JournalCopy.Factor(r)} {JournalCopy.Value(r)}");
                 if (lines.Count == 2) break;
             }
-            return string.Join("   ·   ", lines);
+            return string.Join(PaperHud.L("   ·   ", "  ·  "), lines);
         }
 
         private string State(JournalEntry e) => _book[e.Id] switch
         {
-            { Unread: true } => "已收录 · 新",
-            not null => "已收录",
-            _ => _book.Target == e.Id ? "留意中" : "未发现"
+            { Unread: true } => PaperHud.L("已收录 · 新", "New"),
+            not null => PaperHud.L("已收录", "Logged"),
+            _ => _book.Target == e.Id ? PaperHud.L("留意中", "Watching") : PaperHud.L("未发现", "Unseen")
         };
+
+        private string CountLabel => _book.SaveFailed ? PaperHud.L("图鉴暂时无法保存", "Save failed") :
+            $"{PaperHud.L("主册", "Species")}  {FoundCount}/{MainCount}";
 
         private JournalEntry[] PageEntries() => _entries.Where(e => e.Section == _section)
             .Skip(_pages.GetValueOrDefault(_section) * CardsPerPage).Take(CardsPerPage).ToArray();
@@ -241,9 +250,9 @@ public partial class CozyScenarioHud
                 tab.Text = $"{Category(key)}  {all.Count(e => _book[e.Id] != null)}/{all.Length}";
                 tab.SetPressedNoSignal(key == section);
             }
-            _count.Text = section == JournalSection.Forms ? "海草、枝状珊瑚和海龟仅供观察" :
-                FoundCount == MainCount ? $"主册已集齐  {MainCount}/{MainCount}" : $"主册  {FoundCount}/{MainCount}";
-            if (_book.SaveFailed) _count.Text = "图鉴暂时无法保存";
+            _count.Text = _book.SaveFailed ? CountLabel : section == JournalSection.Forms
+                ? PaperHud.L("海草、枝状珊瑚和海龟仅供观察", "Scenery only · Seagrass, coral, turtles")
+                : FoundCount == MainCount ? $"{PaperHud.L("主册已集齐", "Complete")}  {MainCount}/{MainCount}" : CountLabel;
             var entries = PageEntries();
             Button focused = _chapters[section];
             for (int i = 0; i < _slots.Count; i++)
@@ -254,12 +263,12 @@ public partial class CozyScenarioHud
                 var e = entries[i];
                 slot.Id = e.Id;
                 slot.Button.Name = e.Id.Replace(':', '_');
-                slot.Title.Text = e.Name;
+                slot.Title.Text = JournalCopy.Name(e);
                 slot.Status.Text = State(e);
                 slot.Status.AddThemeColorOverride("font_color", StateColor(e));
                 slot.Summary.Text = Summary(e);
                 slot.Model.ShowSpecies(e, _book[e.Id] != null);
-                slot.Button.AccessibilityName = $"{e.Name}　{slot.Status.Text}　{slot.Summary.Text}";
+                slot.Button.AccessibilityName = $"{slot.Title.Text}　{slot.Status.Text}　{slot.Summary.Text}";
                 if (e.Id == focus) focused = slot.Button;
             }
             FitBook();
@@ -275,7 +284,7 @@ public partial class CozyScenarioHud
             _book.Read(id);
             _catalogue.Hide();
             _detail.Show();
-            _name.Text = entry.Name;
+            _name.Text = JournalCopy.Name(entry);
             _portrait.ShowSpecies(entry, _book[id] != null);
             foreach (var child in _ranges.GetChildren())
             {
@@ -291,32 +300,38 @@ public partial class CozyScenarioHud
                 Text(line, value, 15);
             }
             var d = entry.Species;
-            foreach (var range in entry.Ranges()) Requirement(range.Name, range.Ideal);
+            foreach (var range in entry.Ranges()) Requirement(JournalCopy.Factor(range), JournalCopy.Value(range));
             if (entry.Host == null)
             {
-                Requirement("高程", $"≥ {Number(d.MinElevationMeters)} m");
-                if (d.MinSedimentMeters > 0) Requirement("沉积", $"≥ {Number(d.MinSedimentMeters)} m");
+                Requirement(PaperHud.L("高程", "Elevation"), $"≥ {Number(d.MinElevationMeters)} m");
+                if (d.MinSedimentMeters > 0) Requirement(PaperHud.L("沉积", "Sediment"), $"≥ {Number(d.MinSedimentMeters)} m");
             }
             if (entry.Section == JournalSection.Animals)
             {
-                string food = string.Join("、", d.RequiredFloraIds.Select(key => _book.Entries.GetValueOrDefault(key)?.Name ?? key));
-                _facts.Text = food.Length == 0 ? "" :
-                    $"食源　{food}\n半径 {Number(d.DependencyRadiusMeters)} m 内，植被覆盖 ≥ {Number(d.MinFloraCoverage)}";
-                _facts.TooltipText = food.Length == 0 ? "" : "每格取以上植被中最高的生物量，再求区域平均值。";
+                string food = string.Join(PaperHud.L("、", ", "), d.RequiredFloraIds.Select(key =>
+                    _book.Entries.TryGetValue(key, out var foodEntry) ? JournalCopy.Name(foodEntry) : key));
+                _facts.Text = food.Length == 0 ? "" : PaperHud.L(
+                    $"食源　{food}\n半径 {Number(d.DependencyRadiusMeters)} m 内，植被覆盖 ≥ {Number(d.MinFloraCoverage)}",
+                    $"Food · {food}\nPlant cover ≥ {Number(d.MinFloraCoverage)} within {Number(d.DependencyRadiusMeters)} m");
+                _facts.TooltipText = food.Length == 0 ? "" : PaperHud.L("每格取以上植被中最高的生物量，再求区域平均值。",
+                    "Average the highest food plant biomass in each cell across the area.");
             }
             else
             {
-                string host = entry.Host == null ? "" : $"伴生于{entry.Host.DisplayName}　";
-                _facts.Text = $"{host}{(entry.Host == null ? "" : "宿主")}生物量 > {Number((entry.Host ?? d).VisibleThreshold)}";
+                string source = entry.Host is { } host
+                    ? PaperHud.L($"伴生于{host.DisplayName}　宿主生物量", $"{JournalCopy.Species(host.Id, host.DisplayName)} · Host biomass")
+                    : PaperHud.L("生物量", "Biomass");
+                _facts.Text = $"{source} > {Number((entry.Host ?? d).VisibleThreshold)}";
                 if (entry.Host == null && d.DisplayTemperatureC != new Vector4(-100, -100, 100, 100))
-                    _facts.Text += $"　外形适温 {new NicheRange(NicheFactor.DisplayTemperature, d.DisplayTemperatureC).Ideal}";
-                _facts.TooltipText = "还需有生长位置。靠近时更容易看清。";
+                    _facts.Text += PaperHud.L("　外形适温 ", " · Visible at ") +
+                        JournalCopy.Value(new NicheRange(NicheFactor.DisplayTemperature, d.DisplayTemperatureC));
+                _facts.TooltipText = PaperHud.L("还需有生长位置。靠近时更容易看清。", "Needs room to grow. Look closer to spot it.");
             }
             _facts.Visible = _facts.Text.Length > 0;
             _facts.MouseFilter = MouseFilterEnum.Pass;
             _origin.Visible = _book[id] != null;
             if (_book[id] is { } record)
-                _origin.Text = $"初见　{record.Scenario} · {record.Region} · 第 {record.Seconds:0.#} 秒";
+                _origin.Text = JournalCopy.FirstSeen(record);
             RefreshDetail();
             FitBook();
             _back.GrabFocus();
@@ -332,11 +347,11 @@ public partial class CozyScenarioHud
         private void RefreshDetail()
         {
             var e = _book.Entries[_selected!];
-            _state.Text = $"{Category(e.Section)}　{State(e)}";
+            _state.Text = Category(e.Section) + PaperHud.L("　", " · ") + State(e);
             _state.AddThemeColorOverride("font_color", StateColor(e));
             _track.Visible = _book[e.Id] == null;
-            _track.Text = _book.Target == e.Id ? "取消留意" : "留意";
-            _count.Text = _book.SaveFailed ? "图鉴暂时无法保存" : $"主册  {FoundCount}/{MainCount}";
+            _track.Text = _book.Target == e.Id ? PaperHud.L("取消留意", "Stop watching") : PaperHud.L("留意", "Watch");
+            _count.Text = CountLabel;
             UpdateButton();
         }
     }

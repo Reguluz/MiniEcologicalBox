@@ -172,7 +172,7 @@ public partial class DioramaToolController : Node
             button = new Button
             {
                 FocusMode = Control.FocusModeEnum.None, MouseFilter = Control.MouseFilterEnum.Stop,
-                ToggleMode = true, CustomMinimumSize = new Vector2(122, 36)
+                ToggleMode = true, CustomMinimumSize = new Vector2(PaperHud.English ? 150 : 129, 36)
             };
             button.Pressed += () => SelectTool(ActiveTool?.Id == id ? null : id);
             _buttons.Add(id, button);
@@ -235,14 +235,14 @@ public partial class DioramaToolController : Node
         {
             tab.SetPressedNoSignal(CategoryId == id);
             bool suggested = _recommended.Any(key => Tools.GetOrDefault(key)?.CategoryId == id);
-            tab.Text = Categories.GetOrDefault(id)!.DisplayName + (suggested ? " •" : "");
+            tab.Text = PaperHud.Copy(Categories.GetOrDefault(id)!.DisplayName) + (suggested ? " •" : "");
         }
         foreach (var (id, button) in _buttons)
         {
             var tool = Tools.GetOrDefault(id)!;
             button.Visible = tool.CategoryId == CategoryId || _guidedTool == id;
             string mark = _recommended.Contains(id) ? "★ " : "";
-            button.Text = $"{mark}{tool.ShortcutKeyLabel}  {tool.DisplayName}";
+            button.Text = $"{mark}{tool.ShortcutKeyLabel}  {PaperHud.Copy(tool.DisplayName)}";
             button.SetPressedNoSignal(ActiveTool?.Id == id);
         }
         _brushDivider.Visible = _radius.Visible = _smaller.Visible = _larger.Visible = _mode.Visible = ActiveTool != null;
@@ -251,7 +251,7 @@ public partial class DioramaToolController : Node
         _larger.Disabled = ActiveTool == null || RadiusMeters >= ActiveTool.MaxRadiusMeters;
         _mode.Disabled = ActiveTool?.SupportsReverseMode != true;
         _mode.Text = ActiveTool == null ? "观察模式" :
-            Reverse ? ActiveTool.SecondaryModeLabel : ActiveTool.PrimaryModeLabel;
+            PaperHud.Copy(Reverse ? ActiveTool.SecondaryModeLabel : ActiveTool.PrimaryModeLabel);
         if (!_mode.Disabled) _mode.Text += " ⇄";
         _mode.TooltipText = _mode.Disabled ? "" : "点击切换模式，按住 Alt 临时反向";
     }

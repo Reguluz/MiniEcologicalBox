@@ -31,7 +31,13 @@ internal static class LessonReadings
 
     internal static bool Known(string id) => Metrics.ContainsKey(id);
     internal static string Label(string id) => Metrics[id].Label;
-    internal static string Format(string id, float? value) => value?.ToString(Metrics[id].Format) ?? "—";
+    internal static string Format(string id, float? value, bool english = false)
+    {
+        if (value == null) return "—";
+        if (id == "deer" && english)
+            return value == 1 ? "1 cell" : $"{value:0} cells";
+        return value.Value.ToString(Metrics[id].Format);
+    }
 
     internal static float? Measure(string id, TutorialStep step, SimulationSnapshot s, EcologySimulationSystem ecology)
     {

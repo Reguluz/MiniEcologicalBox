@@ -7,6 +7,14 @@ namespace InModifiedYear.UI;
 // Keep texture ownership scoped to the stage, including when returning to the title.
 internal sealed class PaperHud
 {
+    // Opt in for layout review only. Existing saves and the default language stay Chinese.
+    internal static bool English { get; } = System.Array.Exists(OS.GetCmdlineUserArgs(), arg => arg == "--ui-en");
+    internal static string L(string zh, string en) => English ? en : zh;
+    internal static string Copy(string value) => JourneyCopy.Get(value, English);
+    internal static void Emphasize(Control control, int weight = 650) =>
+        control.AddThemeFontOverride("font", GD.Load<Font>(weight >= 700
+            ? "res://Resources/Fonts/Title.tres" : "res://Resources/Fonts/Strong.tres"));
+
     internal static readonly Color Ink = new("503520"), Cream = new("fff0c9"),
         Gold = new("ffd276"), Green = new("547630"), Leaf = new("e5e9bf");
     private readonly Texture2D _sheet = GD.Load<Texture2D>("res://Resources/Interface/FieldIcons.png");

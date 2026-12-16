@@ -60,6 +60,15 @@ public partial class HudLayoutIntegration : Node
         return false;
     }
 
+    private static bool FitsIcon(Button button)
+    {
+        var font = button.GetThemeFont("font");
+        float text = font.GetStringSize(button.Text, fontSize: button.GetThemeFontSize("font_size")).X;
+        float icon = button.GetThemeConstant("icon_max_width") + button.GetThemeConstant("h_separation");
+        float padding = button.GetThemeStylebox("normal").GetMinimumSize().X;
+        return button.Size.X >= text + icon + padding;
+    }
+
     public override async void _Ready()
     {
         try
@@ -73,6 +82,8 @@ public partial class HudLayoutIntegration : Node
             _layer = _stage.GetNode<CanvasLayer>("CozyHud");
             var clock = _stage.SimClock!;
             await Inspect("first", .13f);
+            Check(FitsIcon((Button)Find("ChooseLesson")) && FitsIcon((Button)Find("JournalButton")),
+                "navigation text leaves room for both icons");
             Press("StageHint");
             await Inspect("reason", .16f);
             Press("Fold");
@@ -127,6 +138,11 @@ public partial class HudLayoutIntegration : Node
             Press("Options");
             Press("GuideButton");
             await Inspect("help", .25f);
+            Press("FontLicense");
+            await Inspect("font-license", .25f);
+            Check(Find("GuideDrawer").FindChildren("*", "Label", true, false).OfType<Label>()
+                .Any(label => label.IsVisibleInTree() && label.Text.Contains("Copyright 2014-2021 Adobe") &&
+                    label.Text.Contains("SIL OPEN FONT LICENSE Version 1.1")), "the bundled font license is readable in the guide");
             Press("Options");
             Press("SandboxSettings");
             var tools = _stage.ToolController!;
@@ -134,6 +150,9 @@ public partial class HudLayoutIntegration : Node
             {
                 tools.SelectTool(def.Id);
                 await Inspect(def.ShortcutKeyLabel, .064f);
+                Check(Find("ToolDock").FindChildren("*", "Button", true, false).OfType<Button>()
+                    .Where(button => button.IsVisibleInTree() && button.Icon != null).All(FitsIcon),
+                    $"tool names and shortcut keys reserve full icon width for {def.ShortcutKeyLabel}");
                 Check(Find("Mode").Visible && Find("Radius").Visible, "brush context visible");
             }
             tools.SelectTool("core:tectonic_shift");

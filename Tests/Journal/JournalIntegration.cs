@@ -14,6 +14,7 @@ namespace InModifiedYear.Tests;
 // --fixed-fps 30. Synthetic readbacks feed the real ecology, renderers and HUD.
 public partial class JournalIntegration : Node
 {
+    private static int MaxWidth => PaperHud.English ? 450 : 420;
     private const string Reed = "core:reed", Egret = "core:egret";
     private GameBootstrap _stage = null!;
     private CozyScenarioHud _hud = null!;
@@ -91,7 +92,7 @@ public partial class JournalIntegration : Node
                     throw new InvalidOperationException($"Clipped summary for {card.Name}");
                 Press(card.Name);
                 await Frames(3);
-                if (!AtLeftEdge() || cover.Size.X > 420 || cover.Size.Y > 500 ||
+                if (!AtLeftEdge() || cover.Size.X > MaxWidth || cover.Size.Y > 500 ||
                     detail.FindChildren("*", "Label", true, false).OfType<Label>()
                         .Any(l => l.IsVisibleInTree() && !cover.GetGlobalRect().Encloses(l.GetGlobalRect())))
                     throw new InvalidOperationException($"Detail overflow for {card.Name} {cover.GetGlobalRect()}");
@@ -103,7 +104,7 @@ public partial class JournalIntegration : Node
         var size = cover.Size;
         var anchor = cover.GlobalPosition;
         GD.Print($"Catalogue {cover.GetGlobalRect()}, cards {VisibleCards()}, viewport {GetViewport().GetVisibleRect().Size}");
-        Check(list.Visible && !detail.Visible && size.X <= 420 && size.Y <= 650 && VisibleCards() == 6,
+        Check(list.Visible && !detail.Visible && size.X <= MaxWidth && size.Y <= 650 && VisibleCards() == 6,
             "book opens to a single column of six miniature cards");
         Check(AtLeftEdge() && cover.GetParent<Control>().MouseFilter == Control.MouseFilterEnum.Ignore &&
             !cover.GetParent().GetChildren().OfType<ColorRect>().Any(), "left rail clears the status strip and centre, with tools put away");
@@ -114,8 +115,8 @@ public partial class JournalIntegration : Node
         var lastSize = cover.Size;
         Check(VisibleCards() == 5 && ControlNamed<Button>("NextPage").Disabled && lastSize.Y < size.Y &&
             cover.GlobalPosition == anchor, "shorter last page stays anchored");
-        Check(CardText("core_reed", "Summary").Contains("8～26°C") && CardText("core_reed", "Summary").Contains("0～0.35 m")
-            && CardText("core_reed", "Status") == "未发现", "summary shows only the main habitat values and state");
+        Check(CardText("core_reed", "Summary").Contains(PaperHud.L("8～26°C", "8–26°C")) && CardText("core_reed", "Summary").Contains(PaperHud.L("0～0.35 m", "0–0.35 m"))
+            && CardText("core_reed", "Status") == PaperHud.L("未发现", "Unseen"), "summary shows only the main habitat values and state");
         Press("core_saxoul");
         await Frames(3);
         GD.Print($"Detail {cover.GetGlobalRect()}");
@@ -133,7 +134,7 @@ public partial class JournalIntegration : Node
         await CheckEntries();
         Press("visual_date_palm");
         await Frames(2);
-        Check(ControlNamed<Label>("FieldNotes").Text.Contains("胡杨") &&
+        Check(ControlNamed<Label>("FieldNotes").Text.Contains(PaperHud.L("胡杨", "Desert poplar")) &&
             ControlNamed<Control>("Conditions").GetChildCount() == 3, "form has host and its three appearance ranges");
         Press("BackToList");
         Press("Animals");
@@ -141,7 +142,7 @@ public partial class JournalIntegration : Node
         await CheckEntries();
         Press("core_egret");
         await Frames(2);
-        Check(ControlNamed<Label>("FieldNotes").Text.Contains("芦苇") &&
+        Check(ControlNamed<Label>("FieldNotes").Text.Contains(PaperHud.L("芦苇", "Reed")) &&
             ControlNamed<Control>("Conditions").GetChildCount() == 5, "animal page preserves dependencies and skips disabled fields");
         Press("BackToList");
         Press("NextPage");
@@ -278,7 +279,7 @@ public partial class JournalIntegration : Node
                 "centre observation records the reed, clears tracking, keeps unqualified palm locked");
             Check(ControlNamed<Control>("JournalNotice").Visible &&
                 ControlNamed<Control>("JournalNotice").FindChildren("*", "Label", true, false)
-                    .OfType<Label>().Any(label => label.Text.Contains("新收录 · 芦苇")),
+                    .OfType<Label>().Any(label => label.Text.Contains(PaperHud.L("新收录 · 芦苇", "New · Reed"))),
                 "discovery takes priority over hints and promotes the tracked species");
             Check(ControlNamed<Button>("ShowEntry").Size.X > 0 && notice.Size.Y <= 40,
                 "the compact discovery strip remains clickable");
@@ -330,12 +331,12 @@ public partial class JournalIntegration : Node
             Check(AtLeftEdge() && !ControlNamed<Control>("JournalBook").GetGlobalRect().Intersects(
                 ControlNamed<Control>("Recipe").GetGlobalRect()), "lesson panel and left journal stay apart");
             Press("Forms");
-            Check(LoadBook()["visual:palm"] is { Unread: true } && CardText("visual_palm", "Status").Contains("新"),
+            Check(LoadBook()["visual:palm"] is { Unread: true } && CardText("visual_palm", "Status").Contains(PaperHud.L("新", "New")),
                 "catalogue preserves unread records until detail opens");
             Press("Plants");
             Press("core_reed");
             await Frames(3);
-            Check(AtLeftEdge() && ControlNamed<Control>("JournalBook").Size.X <= 420,
+            Check(AtLeftEdge() && ControlNamed<Control>("JournalBook").Size.X <= MaxWidth,
                 "a collected entry with its origin stays on the left");
             Check(ControlNamed<Control>("FirstSeen").IsVisibleInTree() && !ControlNamed<Button>("Track").Visible &&
                 ControlNamed<TextureRect>("JournalLandscape").Texture != null, "collected detail includes provenance and backdrop");
@@ -357,7 +358,7 @@ public partial class JournalIntegration : Node
             await Frames(5);
             Press("JournalButton");
             Press("NextPage");
-            Check(CardText("core_reed", "Status") == "已收录" && LoadBook()[Reed] is { Unread: false },
+            Check(CardText("core_reed", "Status") == PaperHud.L("已收录", "Logged") && LoadBook()[Reed] is { Unread: false },
                 "fresh stage reloads the collected entry");
             Press("CloseBook");
             await Stop();

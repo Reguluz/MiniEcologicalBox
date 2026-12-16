@@ -23,6 +23,7 @@
 [ext_resource type="Script" path="res://Scripts/Rendering/TimeOfDay.cs" id="17_tod"]
 [ext_resource type="Resource" path="res://Resources/Configs/CartoonDay.tres" id="18_day"]
 [ext_resource type="Shader" path="res://Shaders/Spatial/backdrop.gdshader" id="19_backdrop"]
+[ext_resource type="FontVariation" path="res://Resources/Fonts/Body.tres" id="20_hud"]
 
 [sub_resource type="Environment" id="Environment_day"]
 resource_local_to_scene = true
@@ -85,13 +86,9 @@ shadow_color = Color(0.216, 0.144, 0.092, 0.12)
 shadow_size = 6
 shadow_offset = Vector2(0, 3)
 
-[sub_resource type="SystemFont" id="Font_hud"]
-font_names = PackedStringArray("Microsoft YaHei UI", "PingFang SC", "Noto Sans CJK SC")
-font_weight = 500
-
 [sub_resource type="LabelSettings" id="Label_hud"]
 line_spacing = 4.0
-font = SubResource("Font_hud")
+font = ExtResource("20_hud")
 font_size = 15
 font_color = Color(0.24, 0.198, 0.148, 1)
 
@@ -146,7 +143,7 @@ corner_radius_bottom_left = 20
 corner_radius_bottom_right = 20
 
 [sub_resource type="Theme" id="Theme_dock"]
-default_font = SubResource("Font_hud")
+default_font = ExtResource("20_hud")
 default_font_size = 15
 Button/colors/font_color = Color(0.24, 0.198, 0.148, 1)
 Button/colors/font_hover_color = Color(0.18, 0.14, 0.1, 1)
