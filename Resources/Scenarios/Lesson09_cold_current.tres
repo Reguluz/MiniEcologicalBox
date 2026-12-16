@@ -32,4 +32,4 @@ BasePrecipitation = 0.00003
 SeaSalinity = 0.85
 Readings = PackedStringArray("current", "temperature")
 Tutorial = [SubResource("gesture")]
-GuideHint = "松开 Alt 再沿原路拖一次，对比两次气温。"
+GuideHint = "换成暖流，沿原路再拖一次，对比两次气温。"

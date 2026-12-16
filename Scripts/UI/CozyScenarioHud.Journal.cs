@@ -34,6 +34,7 @@ public partial class CozyScenarioHud
         private Control? _oldFocus;
         private bool _cameraActive, _debugVisible, _environmentVisible, _tutorialVisible;
         internal bool Open => _cover.Visible;
+        internal bool HasEntry(string id) => _book.Entries.ContainsKey(id);
         private PanelContainer _notice = null!;
         private Label _message = null!;
         private JournalModel _mini = null!;

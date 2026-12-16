@@ -10,6 +10,8 @@ internal sealed class PaperHud
     internal static readonly Color Ink = new("503520"), Cream = new("fff0c9"),
         Gold = new("ffd276"), Green = new("547630"), Leaf = new("e5e9bf");
     private readonly Texture2D _sheet = GD.Load<Texture2D>("res://Resources/Interface/FieldIcons.png");
+    private readonly Texture2D _landscapes = GD.Load<Texture2D>("res://Resources/Interface/Journey.png");
+    private readonly Dictionary<int, AtlasTexture> _vistas = new();
     private readonly Dictionary<int, AtlasTexture> _icons = new();
     private readonly Texture2D? _frame;
 
@@ -75,6 +77,38 @@ internal sealed class PaperHud
         button.ExpandIcon = true;
         button.AddThemeConstantOverride("icon_max_width", size);
         button.AddThemeConstantOverride("h_separation", 5);
+    }
+
+    // Each row of the atlas holds two landscape studies. The last is a quiet
+    // backdrop for the actual specimen, never a substitute for its 3D model.
+    internal AtlasTexture Landscape(int index)
+    {
+        if (!_vistas.TryGetValue(index, out var texture))
+        {
+            int top = index switch { 0 => 48, 1 => 32, 2 => 28, 3 => 37, 4 => 20, _ => 80 };
+            texture = new AtlasTexture
+            {
+                Atlas = _landscapes, FilterClip = true,
+                Region = new Rect2(627 * (index % 2) + 5, 418 * (index / 2) + top, 617, index == 5 ? 210 : 300)
+            };
+            _vistas.Add(index, texture);
+        }
+        return texture;
+    }
+
+    internal static int ToolIcon(string operation) => operation switch
+    {
+        "seismic" => 9, "thermal_source" => 10, "wind" => 5, "front" => 6,
+        "subsidence" => 0, "current" or "dredge" => 12, "reclamation" => 11,
+        "terrace" => 1, _ => 8
+    };
+
+    internal static void FocusRing(Button button)
+    {
+        var focus = new StyleBoxFlat { DrawCenter = false, BorderColor = new Color("587341") };
+        focus.SetCornerRadiusAll(9);
+        focus.SetBorderWidthAll(2);
+        button.AddThemeStyleboxOverride("focus", focus);
     }
 
     private static StyleBoxFlat Face(Color fill, bool raised = true, bool quiet = false)

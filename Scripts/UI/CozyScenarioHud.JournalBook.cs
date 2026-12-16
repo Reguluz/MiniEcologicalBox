@@ -47,11 +47,7 @@ public partial class CozyScenarioHud
             var button = _hud.Chip(parent, text, action, color);
             button.FocusMode = FocusModeEnum.All;
             button.AddThemeFontSizeOverride("font_size", 16);
-            button.AddThemeColorOverride("font_focus_color", Ink);
-            var focus = Box(Colors.Transparent, 12);
-            focus.SetBorderWidthAll(2);
-            focus.BorderColor = new Color("659583");
-            button.AddThemeStyleboxOverride("focus", focus);
+            PaperHud.FocusRing(button);
             return button;
         }
 
@@ -90,6 +86,7 @@ public partial class CozyScenarioHud
             _catalogue.SizeFlagsVertical = SizeFlags.ExpandFill;
             var heading = Row(_catalogue);
             heading.AddThemeConstantOverride("separation", 9);
+            Illustration(heading, "BookMark", 32, 32).Texture = _hud._paper.Icon(2);
             Text(heading, "自然图鉴", 21, true);
             _previous = ActionButton(heading, "上页", () => TurnPage(-1), Colors.WhiteSmoke);
             _previous.Name = "PreviousPage";
@@ -101,6 +98,8 @@ public partial class CozyScenarioHud
             foreach (var section in Enum.GetValues<JournalSection>())
             {
                 var tab = ActionButton(tabs, "", () => ShowCatalogue(section), Sage);
+                tab.ToggleMode = true;
+                PaperHud.ButtonStyle(tab);
                 tab.SizeFlagsHorizontal = SizeFlags.ExpandFill;
                 tab.Name = section.ToString();
                 _chapters.Add(section, tab);
@@ -117,10 +116,13 @@ public partial class CozyScenarioHud
             _back.Name = "BackToList";
             _name = Text(title, "", 23, true);
             _state = Text(title, "", 15);
-            _portrait = Put(Paper(_detail, new Color("e3ecd9"), 6),
-                new JournalModel { Name = "Portrait", CustomMinimumSize = new(0, 112), Resolution = 256 });
+            var scene = Paper(_detail, new Color("f5e9c6"), 0);
+            var field = Illustration(scene, "JournalLandscape", 0, 124);
+            field.Texture = _hud._paper.Landscape(5);
+            field.SelfModulate = new Color(1, 1, 1, .75f);
+            _portrait = Put(scene, new JournalModel { Name = "Portrait", Resolution = 256 });
             var conditions = Column(_detail, 6);
-            Text(conditions, "适宜环境", 16);
+            Text(conditions, "适宜环境", 16).AddThemeColorOverride("font_color", new Color("496139"));
             _ranges = Put(conditions, new GridContainer { Columns = 2, Name = "Conditions" });
             _ranges.AddThemeConstantOverride("h_separation", 6);
             _ranges.AddThemeConstantOverride("v_separation", 5);
@@ -128,6 +130,8 @@ public partial class CozyScenarioHud
             _facts.Name = "FieldNotes";
             _facts.AutowrapMode = TextServer.AutowrapMode.WordSmart;
             _origin = Text(_detail, "", 14);
+            _origin.Name = "FirstSeen";
+            _origin.AddThemeColorOverride("font_color", new Color("77512f"));
             _origin.AutowrapMode = TextServer.AutowrapMode.WordSmart;
             _detail.Hide();
 
@@ -151,12 +155,19 @@ public partial class CozyScenarioHud
         private void BuildCard(Node parent)
         {
             var button = ActionButton(parent, "", null, new Color("fffaf0"));
+            var card = Box(new Color("fff6dc"), 10, 7, 7);
+            card.BorderColor = new Color("cdad75");
+            card.BorderWidthBottom = 1;
+            button.AddThemeStyleboxOverride("normal", card);
+            button.AddThemeStyleboxOverride("hover", Box(new Color("ffdf92"), 10, 7, 7));
             button.CustomMinimumSize = new(0, 72);
             var row = Row(button);
             row.SetAnchorsAndOffsetsPreset(LayoutPreset.FullRect, margin: 7);
             row.MouseFilter = MouseFilterEnum.Ignore;
             row.AddThemeConstantOverride("separation", 10);
-            var model = Put(row, new JournalModel { CustomMinimumSize = new(58, 58), Resolution = 112 });
+            var disk = Paper(row, new Color("e5eac9"), 2, 28);
+            disk.MouseFilter = MouseFilterEnum.Ignore;
+            var model = Put(disk, new JournalModel { CustomMinimumSize = new(54, 54), Resolution = 112 });
             var text = Column(row, 3);
             text.MouseFilter = MouseFilterEnum.Ignore;
             text.Alignment = BoxContainer.AlignmentMode.Center;
@@ -164,7 +175,7 @@ public partial class CozyScenarioHud
             var heading = Row(text);
             heading.MouseFilter = MouseFilterEnum.Ignore;
             var title = Text(heading, "", 18, true);
-            var status = Text(heading, "", 13);
+            var status = Text(heading, "", 14);
             status.Name = "Status";
             var summary = Text(text, "", 15);
             summary.Name = "Summary";
@@ -228,7 +239,7 @@ public partial class CozyScenarioHud
             {
                 var all = _entries.Where(e => e.Section == key).ToArray();
                 tab.Text = $"{Category(key)}  {all.Count(e => _book[e.Id] != null)}/{all.Length}";
-                tab.AddThemeStyleboxOverride("normal", Box(key == section ? PaperHud.Gold : PaperHud.Cream, 13, 12));
+                tab.SetPressedNoSignal(key == section);
             }
             _count.Text = section == JournalSection.Forms ? "海草、枝状珊瑚和海龟仅供观察" :
                 FoundCount == MainCount ? $"主册已集齐  {MainCount}/{MainCount}" : $"主册  {FoundCount}/{MainCount}";
@@ -245,7 +256,7 @@ public partial class CozyScenarioHud
                 slot.Button.Name = e.Id.Replace(':', '_');
                 slot.Title.Text = e.Name;
                 slot.Status.Text = State(e);
-                slot.Status.AddThemeColorOverride("font_color", _book[e.Id] == null ? new Color("817963") : Ink);
+                slot.Status.AddThemeColorOverride("font_color", StateColor(e));
                 slot.Summary.Text = Summary(e);
                 slot.Model.ShowSpecies(e, _book[e.Id] != null);
                 slot.Button.AccessibilityName = $"{e.Name}　{slot.Status.Text}　{slot.Summary.Text}";
@@ -311,10 +322,18 @@ public partial class CozyScenarioHud
             _back.GrabFocus();
         }
 
+        private Color StateColor(JournalEntry entry) => _book[entry.Id] switch
+        {
+            { Unread: true } => new Color("984a16"),
+            not null => new Color("496139"),
+            _ => _book.Target == entry.Id ? new Color("8c541a") : new Color("736b55")
+        };
+
         private void RefreshDetail()
         {
             var e = _book.Entries[_selected!];
             _state.Text = $"{Category(e.Section)}　{State(e)}";
+            _state.AddThemeColorOverride("font_color", StateColor(e));
             _track.Visible = _book[e.Id] == null;
             _track.Text = _book.Target == e.Id ? "取消留意" : "留意";
             _count.Text = _book.SaveFailed ? "图鉴暂时无法保存" : $"主册  {FoundCount}/{MainCount}";

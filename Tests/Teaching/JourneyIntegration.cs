@@ -111,6 +111,11 @@ public partial class JourneyIntegration : Node
             Check(!Find("StageReason").IsVisibleInTree(), "more rain does not count as clearing");
             Sample(0.4f, 0.001f);
             Check(Find("StageReason").IsVisibleInTree(), "falling rain rate reveals the second explanation");
+            var baseline = ((Label)Find("Before_rain")).Text;
+            Press("StageAction2");
+            Check(((Button)Find("StageAction2")).ButtonPressed && baseline != "—" &&
+                ((Label)Find("Before_rain")).Text == baseline && Find("StageReason").IsVisibleInTree(),
+                "pressing the selected step keeps its reading and explanation");
         }
         Press("StageAction1");
         Check(_game.ToolController!.ActiveTool?.Id == board.Tutorial[0].ToolId &&
@@ -137,6 +142,38 @@ public partial class JourneyIntegration : Node
                     _game.ToolController!.ActiveTool?.Id == board.Tutorial[0].ToolId &&
                     ((Label)Find("StagePurpose")).Text == board.Description, $"playable stage {i+1} {board.DisplayName}");
                 if (board.Tutorial.Length > 1) CheckSequence(board);
+                foreach (string metric in board.Readings.Where(id => id is "deer" or "meadow"))
+                {
+                    var tool = _game.ToolController!.ActiveTool;
+                    Press("Observe_" + metric);
+                    await Frames();
+                    Check(Clock.IsPaused && Find("SpeciesDetail").IsVisibleInTree() &&
+                        Find("Track").IsVisibleInTree() && Find("Recipe").IsVisibleInTree() &&
+                        !_game.ToolDock!.IsVisibleInTree(), $"{metric} opens an uncollected entry beside the stage");
+                    Press("BackToList");
+                    await Frames();
+                    var expected = metric == "deer" ? "core_sika_deer" : "core_meadow_grass";
+                    Check(GetViewport().GuiGetFocusOwner() == Find(expected), $"back focuses {expected}");
+                    Press("CloseBook");
+                    Check(!Clock.IsPaused && _game.ToolController.ActiveTool == tool, "close restores play");
+                }
+                if (board.Tutorial[0].Reverse)
+                {
+                    var gesture = (Label)Find("StageGesture");
+                    var dock = _game.ToolDock!.GetParent<Control>();
+                    var toggle = (Button)dock.FindChild("Mode", true, false);
+                    Check(gesture.Text.Contains("Alt"), "reverse action describes the shortcut");
+                    toggle.EmitSignal(Button.SignalName.Pressed);
+                    await Frames();
+                    Check(!gesture.Text.Contains("Alt") && gesture.Text.Contains("寒流"), "latched cold current needs no Alt");
+                    toggle.EmitSignal(Button.SignalName.Pressed);
+                    _game.ToolController!._Input(new InputEventKey { Keycode = Key.Alt, Pressed = true });
+                    await Frames();
+                    Check(!gesture.Text.Contains("Alt"), "temporary reverse mode uses the same guidance");
+                    _game.ToolController._Input(new InputEventKey { Keycode = Key.Alt, Pressed = false });
+                    await Frames();
+                    Check(gesture.Text.Contains("Alt"), "guidance resets when released");
+                }
                 Press("StageHint");
                 await Frames(5);
                 Check(Find("StageReason").IsVisibleInTree() && Find("Recipe").GetGlobalRect().End.Y <
@@ -149,12 +186,23 @@ public partial class JourneyIntegration : Node
             Press("ChooseLesson");
             await Frames(5);
             var grid = Find("Lesson01").GetParent().GetParent().GetParent<ScrollContainer>();
+            var preview = Find("JourneyLandscape").GetParent().GetParent<ScrollContainer>();
+            var pictures = new System.Collections.Generic.HashSet<Texture2D>();
             for (int i = 0; i < boards.Length; i++)
             {
                 var item = Find($"Lesson{i+1:00}");
                 if (!grid.GetGlobalRect().Encloses(item.GetGlobalRect()))
                     throw new InvalidOperationException($"Stage {i+1} clipped {item.GetGlobalRect()} in {grid.GetGlobalRect()}");
+                Press(item.Name);
+                await Frames(4);
+                pictures.Add(((TextureRect)Find("JourneyLandscape")).Texture);
+                Check(((Label)Find("JourneyTitle")).Text == boards[i].DisplayName &&
+                    Find("JourneyGesture2").IsVisibleInTree() == (boards[i].Tutorial.Length == 2) &&
+                    preview.GetGlobalRect().Encloses(Find("JourneyReadings").GetGlobalRect()) &&
+                    grid.GetGlobalRect().Encloses(Find("Lesson15").GetGlobalRect()),
+                    $"illustration, actions and readings fit without scrolling for {boards[i].DisplayName}");
             }
+            Check(pictures.Count == 5, "each section has its own landscape");
             Press("Lesson12");
             Check(Clock.IsPaused && _game.Scenario?.IsCreative == true && _hud.BlockingWorldInput, "preview pauses and isolates the sandbox");
             Press("CloseLessons");

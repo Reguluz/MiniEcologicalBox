@@ -13,8 +13,11 @@ public partial class CozyScenarioHud
     private Button _return = null!, _leave = null!, _enter = null!;
     private Button[] _choices = [];
     private ColorRect _picker = null!;
-    private Label _previewTitle = null!, _purpose = null!, _action = null!, _watch = null!,
+    private Label _previewTitle = null!, _purpose = null!, _watch = null!,
         _region = null!, _warning = null!, _feedback = null!;
+    private TextureRect _landscape = null!;
+    private (HBoxContainer Row, TextureRect Icon, Label Text)[] _route = [];
+    private int[] _sectionIndex = [];
     private Control? _previousFocus;
     private SimulationClock.SpeedPreset _previousSpeed;
     private bool _cameraActive;
@@ -51,13 +54,22 @@ public partial class CozyScenarioHud
         return column;
     }
 
-    private string Gesture(TutorialStep step)
+    private string Gesture(TutorialStep step, bool inMode = false)
     {
         var tool = _game.ToolController!.Tools.GetOrDefault(step.ToolId)!;
-        string time = step.Seconds > 0 ? $"约 {step.Seconds:0.#} 秒" : "";
-        string mode = step.Reverse ? "按住 Alt，" : "";
-        return $"{tool.ShortcutKeyLabel}   {tool.DisplayName}\n{mode}{step.Instruction}{time}";
+        string time = step.Seconds > 0 ? $"  ·  约 {step.Seconds:0.#} 秒" : "";
+        string mode = !step.Reverse ? "" : inMode ? $"  ·  {tool.SecondaryModeLabel}" :
+            $"  ·  切到「{tool.SecondaryModeLabel}」或按住 Alt";
+        return $"{tool.ShortcutKeyLabel}   {tool.DisplayName}{mode}{time}\n{step.Instruction}";
     }
+
+    private static TextureRect Illustration(Node parent, string name, int width, int height) =>
+        Put(parent, new TextureRect
+        {
+            Name = name, ExpandMode = TextureRect.ExpandModeEnum.IgnoreSize,
+            StretchMode = TextureRect.StretchModeEnum.KeepAspectCovered,
+            CustomMinimumSize = new(width, height), MouseFilter = MouseFilterEnum.Ignore
+        });
 
     private void BuildLessonPicker()
     {
@@ -76,59 +88,94 @@ public partial class CozyScenarioHud
         _picker.SetAnchorsAndOffsetsPreset(LayoutPreset.FullRect);
         var center = Put(_picker, new CenterContainer());
         center.SetAnchorsAndOffsetsPreset(LayoutPreset.FullRect);
-        var paper = Put(center, new PanelContainer { Name = "JourneyBook", CustomMinimumSize = new(1110, 700) });
+        var paper = Put(center, new PanelContainer { Name = "JourneyBook", CustomMinimumSize = new(1110, 644) });
         _paper.Frame(paper, 26, 23);
         var layout = Column(paper, 13);
         var head = Row(layout);
-        Text(head, "山海之旅", 30);
-        Text(head, "     从山谷出发，也可以直接去想玩的地方", 17, true);
+        head.AddThemeConstantOverride("separation", 12);
+        Illustration(head, "JourneyMark", 38, 38).Texture = _paper.Icon(1);
+        Text(head, "山海之旅", 28);
+        Text(head, "从山谷出发，或去任意一处探索", 16, true)
+            .AddThemeColorOverride("font_color", new Color("80613e"));
         var close = Chip(head, "关闭  Esc", CloseLessonPicker);
         close.Name = "CloseLessons";
         close.FocusMode = FocusModeEnum.All;
+        PaperHud.FocusRing(close);
         var pages = Row(layout);
         pages.SizeFlagsVertical = SizeFlags.ExpandFill;
         pages.AddThemeConstantOverride("separation", 20);
         var list = ScrollColumn(pages, 624);
         list.AddThemeConstantOverride("separation", 7);
         _choices = new Button[_lessons.Length];
+        _sectionIndex = new int[_lessons.Length];
         GridContainer? group = null;
+        int section = -1;
         for (int i = 0; i < _lessons.Length; i++)
         {
             int index = i;
             var lesson = _lessons[i];
             if (i == 0 || lesson.Section != _lessons[i-1].Section)
             {
-                Text(list, lesson.Section, 18).AddThemeColorOverride("font_color", new Color("95612a"));
+                section++;
+                var chapter = Row(list);
+                chapter.AddThemeConstantOverride("separation", 9);
+                Text(chapter, lesson.Section, 18).AddThemeColorOverride("font_color", new Color("76532a"));
+                Put(chapter, new ColorRect
+                {
+                    Color = new Color("b07d4066"), CustomMinimumSize = new(0, 1),
+                    SizeFlagsHorizontal = SizeFlags.ExpandFill, SizeFlagsVertical = SizeFlags.ShrinkCenter
+                });
                 group = Put(list, new GridContainer { Columns = 3 });
                 group.AddThemeConstantOverride("h_separation", 10);
             }
+            _sectionIndex[i] = section % 5;
             var button = Chip(group!, "", () => PreviewLesson(index));
             button.Name = $"Lesson{i+1:00}";
             button.Alignment = HorizontalAlignment.Left;
             button.ToggleMode = true;
             PaperHud.ButtonStyle(button);
+            PaperHud.FocusRing(button);
             button.FocusMode = FocusModeEnum.All;
-            button.CustomMinimumSize = new(194, 52);
+            button.CustomMinimumSize = new(194, 48);
             button.SizeFlagsHorizontal = SizeFlags.ExpandFill;
-            button.AddThemeFontSizeOverride("font_size", 17);
+            button.AddThemeFontSizeOverride("font_size", 16);
             _choices[i] = button;
         }
         Put(pages, new VSeparator());
         var preview = ScrollColumn(pages, 396);
-        preview.AddThemeConstantOverride("separation", 18);
-        _region = Text(preview, "", 17);
+        preview.AddThemeConstantOverride("separation", 8);
+        _landscape = Illustration(preview, "JourneyLandscape", 0, 176);
+        _region = Text(preview, "", 15);
+        _region.Name = "JourneyRegion";
         _region.AddThemeColorOverride("font_color", new Color("95612a"));
-        _previewTitle = Paragraph(preview, "", 27, 358);
-        _purpose = Paragraph(preview, "", 20, 358);
-        var route = LessonInset(preview, new Color("f6e2b4"), 18);
-        _action = Paragraph(route, "", 17, 322);
-        _watch = Paragraph(preview, "", 16, 358);
+        _previewTitle = Paragraph(preview, "", 24, 358);
+        _previewTitle.Name = "JourneyTitle";
+        _purpose = Paragraph(preview, "", 17, 358);
+        _purpose.Name = "JourneyPurpose";
+        var route = LessonInset(preview, new Color("f6e2b4"), 10);
+        int maxSteps = _lessons.Select(l => l.Tutorial.Length).DefaultIfEmpty().Max();
+        _route = new (HBoxContainer, TextureRect, Label)[maxSteps];
+        for (int i = 0; i < _route.Length; i++)
+        {
+            var row = Row(route);
+            row.AddThemeConstantOverride("separation", 10);
+            var icon = Illustration(row, $"GestureMark{i+1}", 36, 36);
+            icon.SizeFlagsVertical = SizeFlags.ShrinkCenter;
+            var text = Paragraph(row, "", 16, 298);
+            text.Name = $"JourneyGesture{i+1}";
+            text.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+            _route[i] = (row, icon, text);
+        }
+        _watch = Paragraph(preview, "", 15, 358);
+        _watch.Name = "JourneyReadings";
+        _watch.AddThemeColorOverride("font_color", new Color("496139"));
         Put(layout, new HSeparator());
         var footer = Row(layout);
         _warning = Text(footer, "", 16, true);
         _leave = Chip(footer, "自由沙盒", () => { CloseLessonPicker(); _game.ReturnToSandbox(); });
         _leave.Name = "LeaveLessons";
         _leave.FocusMode = FocusModeEnum.All;
+        PaperHud.FocusRing(_leave);
         _enter = Chip(footer, "进入关卡", () =>
         {
             CloseLessonPicker();
@@ -138,6 +185,7 @@ public partial class CozyScenarioHud
         PaperHud.ButtonStyle(_enter, PaperHud.Green);
         _enter.CustomMinimumSize = new(168, 48);
         _enter.FocusMode = FocusModeEnum.All;
+        PaperHud.FocusRing(_enter);
         _enter.AddThemeFontSizeOverride("font_size", 19);
         _enter.FocusNext = _enter.GetPathTo(close);
         close.FocusPrevious = close.GetPathTo(_enter);
@@ -149,13 +197,23 @@ public partial class CozyScenarioHud
         var lesson = _lessons[index];
         for (int i = 0; i < _choices.Length; i++)
         {
-            _choices[i].Text = $"{i+1:00}   {_lessons[i].DisplayName}" + (Scenario == _lessons[i] ? "  •" : "");
+            _choices[i].Text = $"{i+1:00}  {_lessons[i].DisplayName}" + (Scenario == _lessons[i] ? " •" : "");
             _choices[i].SetPressedNoSignal(i == index);
         }
-        _region.Text = $"第 {index+1} 关    ·    {lesson.Section}" + (Scenario == lesson ? "    ·    正在游玩" : "");
+        _landscape.Texture = _paper.Landscape(_sectionIndex[index]);
+        _region.Text = $"{lesson.Section}    ·    第 {index+1:00} 关" + (Scenario == lesson ? "    ·    正在游玩" : "");
         _previewTitle.Text = lesson.DisplayName;
         _purpose.Text = lesson.Description;
-        _action.Text = string.Join("\n\n", lesson.Tutorial.Select(Gesture));
+        for (int i = 0; i < _route.Length; i++)
+        {
+            var (row, icon, text) = _route[i];
+            row.Visible = i < lesson.Tutorial.Length;
+            if (!row.Visible) continue;
+            var step = lesson.Tutorial[i];
+            var tool = _game.ToolController!.Tools.GetOrDefault(step.ToolId)!;
+            icon.Texture = _paper.Icon(PaperHud.ToolIcon(tool.KernelOpId));
+            text.Text = Gesture(step);
+        }
         _watch.Text = $"{SampleArea(lesson)}    {string.Join("  /  ", lesson.Readings.Select(LessonReadings.Label))}";
         _enter.Text = Scenario == lesson ? "继续游玩" : "进入关卡";
     }
@@ -195,6 +253,8 @@ public partial class CozyScenarioHud
     }
 
     private Button[] _actions = [];
+    private TextureRect _toolMark = null!;
+    private bool _reverseReady;
     private Button _hint = null!;
     private Label _instruction = null!, _reason = null!;
     private VBoxContainer _details = null!;
@@ -205,6 +265,32 @@ public partial class CozyScenarioHud
 
     private static string SampleArea(TeachingScenario lesson) =>
         lesson.Readings.Contains("neighbor") ? "圈内与邻坡" : "绿圈内";
+
+    private void ReadingLabel(Node row, string metric)
+    {
+        var entry = metric switch { "meadow" => "core:meadow_grass", "deer" => "core:sika_deer", _ => null };
+        string label = LessonReadings.Label(metric);
+        if (entry == null || _journal?.HasEntry(entry) != true)
+        {
+            Text(row, label, 16, true);
+            return;
+        }
+        var link = Put(row, new Button
+        {
+            Name = "Observe_" + metric, Text = label, Flat = true,
+            SizeFlagsHorizontal = SizeFlags.ExpandFill, Alignment = HorizontalAlignment.Left,
+            FocusMode = FocusModeEnum.None, MouseDefaultCursorShape = CursorShape.PointingHand,
+            TooltipText = metric == "deer" ? "查看梅花鹿图鉴。读数是适合栖息的格数。" : "查看野花草甸图鉴"
+        });
+        _paper.Mark(link, 2, 18);
+        link.AddThemeFontSizeOverride("font_size", 16);
+        foreach (var state in new[] { "normal", "hover", "pressed" })
+        {
+            link.AddThemeStyleboxOverride(state, Box(state == "normal" ? Colors.Transparent : PaperHud.Leaf, 5));
+            link.AddThemeColorOverride(state == "normal" ? "font_color" : $"font_{state}_color", new Color("496139"));
+        }
+        link.Pressed += () => _journal.ShowBook(entry);
+    }
 
     private void ShowClue(bool show)
     {
@@ -221,7 +307,9 @@ public partial class CozyScenarioHud
         tools.GuideTool(step.ToolId);
         for (int i = 0; i < _actions.Length; i++)
             _actions[i].SetPressedNoSignal(i == index);
-        _instruction.Text = Gesture(step);
+        _toolMark.Texture = _paper.Icon(PaperHud.ToolIcon(tools.Tools.GetOrDefault(step.ToolId)!.KernelOpId));
+        _reverseReady = step.Reverse && tools.ActiveTool?.Id == step.ToolId && tools.Reverse;
+        _instruction.Text = Gesture(step, _reverseReady);
         _reason.Text = step.Explanation;
         _observed = false;
         _prompt = step.Drag ? "从绿圈出发，沿金色箭头拖动。" : $"工具已选好，留意绿圈里的{LessonReadings.Label(step.Watch)}。";
@@ -272,7 +360,17 @@ public partial class CozyScenarioHud
             for (int i = 0; i < _actions.Length; i++)
             {
                 int action = i;
-                var button = Chip(route, $"{i+1}   {lesson.Tutorial[i].ActionLabel}", () => SelectAction(action, true));
+                var button = Chip(route, $"{i+1}   {lesson.Tutorial[i].ActionLabel}", () =>
+                {
+                    if (action != _stepIndex) SelectAction(action, true);
+                    else
+                    {
+                        // Re-focus this tool without losing the comparison or restarting a stroke.
+                        _actions[action].SetPressedNoSignal(true);
+                        var tool = lesson.Tutorial[action].ToolId;
+                        if (_game.ToolController!.ActiveTool?.Id != tool) _game.ToolController.SelectTool(tool);
+                    }
+                });
                 button.Name = $"StageAction{i+1}";
                 button.ToggleMode = true;
                 PaperHud.ButtonStyle(button);
@@ -281,8 +379,13 @@ public partial class CozyScenarioHud
                 _actions[i] = button;
             }
         }
-        var trial = LessonInset(_body, new Color("f6e2b4"));
-        _instruction = Paragraph(trial, "", 17, 320);
+        var trial = LessonInset(_body, new Color("f6e2b4"), 11);
+        var gesture = Row(trial);
+        gesture.AddThemeConstantOverride("separation", 9);
+        _toolMark = Illustration(gesture, "ActiveGestureMark", 36, 36);
+        _toolMark.SizeFlagsVertical = SizeFlags.ShrinkCenter;
+        _instruction = Paragraph(gesture, "", 16, 281);
+        _instruction.SizeFlagsHorizontal = SizeFlags.ExpandFill;
         _instruction.Name = "StageGesture";
         _feedback = Paragraph(trial, "", 15, 320);
         _feedback.Name = "LessonFeedback";
@@ -306,7 +409,7 @@ public partial class CozyScenarioHud
         {
             var row = Row(measurements);
             string id = lesson.Readings[i];
-            Text(row, LessonReadings.Label(id), 16, true);
+            ReadingLabel(row, id);
             _baselineLabels[i] = Text(row, "—", 16);
             current[i] = Text(row, "—", 16);
             _baselineLabels[i].Name = $"Before_{id}";
@@ -340,6 +443,12 @@ public partial class CozyScenarioHud
             var step = lesson.Tutorial[_stepIndex];
             var tools = _game.ToolController!;
             var tool = tools.Tools.GetOrDefault(step.ToolId)!;
+            bool ready = step.Reverse && tools.ActiveTool?.Id == step.ToolId && tools.Reverse;
+            if (ready != _reverseReady)
+            {
+                _reverseReady = ready;
+                _instruction.Text = Gesture(step, ready);
+            }
             _feedback.Text = !Pipeline.IsInitialized && !Pipeline.IsInitializing ? "模拟暂不可用，等待地形恢复。"
                 : _game.SimClock!.IsPaused ? "已暂停，按空格让时间继续。"
                 : Pipeline.LatestSnapshot is not { TickIndex: > 0 } ? "正在生成地形…"

@@ -128,6 +128,8 @@ public partial class JournalIntegration : Node
             VisibleCards() == 5 && cover.Size.IsEqualApprox(lastSize), "back restores page and focused card");
         Press("Forms");
         await Frames(2);
+        Check(ControlNamed<Button>("Forms").ButtonPressed && !ControlNamed<Button>("Plants").ButtonPressed,
+            "the active tab remains selected while browsing");
         await CheckEntries();
         Press("visual_date_palm");
         await Frames(2);
@@ -281,6 +283,12 @@ public partial class JournalIntegration : Node
             Check(ControlNamed<Button>("ShowEntry").Size.X > 0 && notice.Size.Y <= 40,
                 "the compact discovery strip remains clickable");
             double first = found[Reed]!.Seconds;
+            Press("ShowEntry");
+            await Frames(3);
+            Check(AtLeftEdge() && ControlNamed<Control>("SpeciesDetail").Visible &&
+                ControlNamed<Control>("FirstSeen").IsVisibleInTree() && LoadBook()[Reed] is { Unread: false },
+                "new sighting opens the announced reed and marks it read");
+            Press("CloseBook");
             Readback(Wetland(4, 18));
             await Frames(18);
             Check(LoadBook()[Reed]!.Seconds == first, "no duplicate discovery");
@@ -321,13 +329,23 @@ public partial class JournalIntegration : Node
             await Frames(3);
             Check(AtLeftEdge() && !ControlNamed<Control>("JournalBook").GetGlobalRect().Intersects(
                 ControlNamed<Control>("Recipe").GetGlobalRect()), "lesson panel and left journal stay apart");
-            Check(LoadBook()[Reed] is { Unread: true } && CardText("core_reed", "Status").Contains("新"),
+            Press("Forms");
+            Check(LoadBook()["visual:palm"] is { Unread: true } && CardText("visual_palm", "Status").Contains("新"),
                 "catalogue preserves unread records until detail opens");
+            Press("Plants");
             Press("core_reed");
             await Frames(3);
             Check(AtLeftEdge() && ControlNamed<Control>("JournalBook").Size.X <= 420,
                 "a collected entry with its origin stays on the left");
-            Press("CloseBook");
+            Check(ControlNamed<Control>("FirstSeen").IsVisibleInTree() && !ControlNamed<Button>("Track").Visible &&
+                ControlNamed<TextureRect>("JournalLandscape").Texture != null, "collected detail includes provenance and backdrop");
+            void Escape() => GetViewport().PushInput(new InputEventKey { Keycode = Key.Escape, Pressed = true }, true);
+            Escape();
+            await Frames(2);
+            Check(GetViewport().GuiGetFocusOwner() == ControlNamed<Button>("core_reed") &&
+                ControlNamed<Button>("Plants").ButtonPressed, "Esc restores the originating page, tab and card");
+            Escape();
+            await Frames(2);
             Check(_stage.Scenario?.IsTeaching == true && _stage.SimClock.IsPaused &&
                 _stage.ToolController.ActiveTool == tool && LoadBook()[Reed]!.Seconds == first,
                 "lesson, pause, tool and previous discovery survive reading");

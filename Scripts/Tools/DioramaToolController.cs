@@ -142,13 +142,7 @@ public partial class DioramaToolController : Node
     {
         if (_paper == null) return;
         PaperHud.ButtonStyle(button, quiet: true);
-        int icon = tool.KernelOpId switch
-        {
-            "seismic" => 9, "thermal_source" => 10, "wind" => 5, "front" => 6,
-            "subsidence" => 0, "current" or "dredge" => 12, "reclamation" => 11,
-            "terrace" => 1, _ => 8
-        };
-        _paper.Mark(button, icon, 24);
+        _paper.Mark(button, PaperHud.ToolIcon(tool.KernelOpId), 24);
     }
 
     public void Recommend(string[] ids)
