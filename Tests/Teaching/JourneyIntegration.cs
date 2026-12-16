@@ -140,7 +140,7 @@ public partial class JourneyIntegration : Node
                 Press("StageHint");
                 await Frames(5);
                 Check(Find("StageReason").IsVisibleInTree() && Find("Recipe").GetGlobalRect().End.Y <
-                    Find("Latitude").GlobalPosition.Y, $"expanded card clears lower controls in {board.Id}");
+                    _game.ToolDock!.GetParent<Control>().GlobalPosition.Y, $"expanded card clears brush dock in {board.Id}");
                 Press("NextLesson");
                 if (Pipe.LatestSnapshot != null) throw new InvalidOperationException("Stale readings after a board switch");
             }

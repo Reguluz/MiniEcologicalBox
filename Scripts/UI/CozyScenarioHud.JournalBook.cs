@@ -18,7 +18,7 @@ public partial class CozyScenarioHud
         }
 
         private PanelContainer _cover = null!;
-        private Control? _statusCard, _dayControls;
+        private Control? _statusCard;
         private VBoxContainer _catalogue = null!, _detail = null!;
         private Label _count = null!, _name = null!, _state = null!, _origin = null!, _facts = null!, _page = null!;
         private Button _track = null!, _close = null!, _back = null!, _previous = null!, _next = null!;
@@ -70,21 +70,21 @@ public partial class CozyScenarioHud
             _cover.ResetSize();
             // Keep the top edge fixed when turning pages or reading a shorter entry.
             float top = _statusCard is { Visible: true } ? _statusCard.GetRect().End.Y + 14 : 22;
-            float bottom = _dayControls is { Visible: true } ? _dayControls.Position.Y - 14 : Size.Y - 22;
+            float bottom = Size.Y - 22;
             _cover.Position = new Vector2(22, Mathf.Clamp(top, 22, Mathf.Max(22, bottom - _cover.Size.Y)));
         }
 
         private void BuildBook()
         {
-            _statusCard = Game.StatusLabel?.GetParent() as Control;
-            _dayControls = _hud.GetNodeOrNull<Control>("DayControls");
+            _statusCard = _hud._status;
             _cover = Paper(this, new Color("526f5a"), 5, 18);
             _cover.Name = "JournalBook";
+            _hud._paper.Frame(_cover, 10, 10);
             _cover.CustomMinimumSize = new(416, 0);
             _cover.MouseFilter = MouseFilterEnum.Stop;
             _cover.MouseForcePassScrollEvents = false;
             _cover.Hide();
-            var shell = Column(Paper(_cover, new Color("f7f1df"), 12, 14), 9);
+            var shell = Column(Paper(_cover, Colors.Transparent, 7, 12), 9);
             _catalogue = Column(shell, 8);
             _catalogue.Name = "Catalogue";
             _catalogue.SizeFlagsVertical = SizeFlags.ExpandFill;
@@ -140,11 +140,11 @@ public partial class CozyScenarioHud
                 RefreshDetail();
             }, Honey);
             _track.Name = "Track";
+            PaperHud.ButtonStyle(_track, PaperHud.Green);
             _close = ActionButton(footer, "合书  J", CloseBook, Sage);
             _close.Name = "CloseBook";
             Resized += FitBook;
             if (_statusCard != null) _statusCard.Resized += FitBook;
-            if (_dayControls != null) _dayControls.Resized += FitBook;
             _cover.MinimumSizeChanged += FitBook;
         }
 
@@ -228,7 +228,7 @@ public partial class CozyScenarioHud
             {
                 var all = _entries.Where(e => e.Section == key).ToArray();
                 tab.Text = $"{Category(key)}  {all.Count(e => _book[e.Id] != null)}/{all.Length}";
-                tab.AddThemeStyleboxOverride("normal", Box(key == section ? new Color("b1d6b7") : new Color("e8e4d4"), 13, 12));
+                tab.AddThemeStyleboxOverride("normal", Box(key == section ? PaperHud.Gold : PaperHud.Cream, 13, 12));
             }
             _count.Text = section == JournalSection.Forms ? "海草、枝状珊瑚和海龟仅供观察" :
                 FoundCount == MainCount ? $"主册已集齐  {MainCount}/{MainCount}" : $"主册  {FoundCount}/{MainCount}";

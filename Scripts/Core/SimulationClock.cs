@@ -19,6 +19,7 @@ public partial class SimulationClock : Node
     public double TotalSimTime { get; private set; }
     public long TotalTicks { get; private set; }
     public bool IsPaused => CurrentSpeed == SpeedPreset.Paused;
+    public SpeedPreset PlaybackSpeed => IsPaused ? _resumeSpeed : CurrentSpeed;
 
     private const int MaxTicksPerFrame = 8;
     private SpeedPreset _resumeSpeed = SpeedPreset.Normal;
@@ -44,6 +45,8 @@ public partial class SimulationClock : Node
 
         EmitSignal(SignalName.SpeedChanged, (int)speed);
     }
+
+    public void TogglePause() => SetSpeed(IsPaused ? _resumeSpeed : SpeedPreset.Paused);
 
     public override void _Process(double delta)
     {
@@ -72,7 +75,7 @@ public partial class SimulationClock : Node
 
         switch (key.Keycode)
         {
-            case Key.Space: SetSpeed(IsPaused ? _resumeSpeed : SpeedPreset.Paused); break;
+            case Key.Space: TogglePause(); break;
             case Key.Key1: SetSpeed(SpeedPreset.Normal); break;
             case Key.Key2: SetSpeed(SpeedPreset.Fast); break;
             case Key.Key3: SetSpeed(SpeedPreset.Ultra); break;

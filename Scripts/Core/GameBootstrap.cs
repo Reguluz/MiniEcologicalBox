@@ -48,6 +48,9 @@ public partial class GameBootstrap : Node3D
 
     private string _gpuStats = "GPU 初始化中";
     private string _weather = "";
+    internal string Sky { get; private set; } = "";
+    internal string Conditions => _weather;
+    internal string LifeSummary => _lifeSummary;
     private Label? _weatherDetails;
     private string _lifeSummary = "";
     private string _lifeDetails = "";
@@ -282,7 +285,7 @@ public partial class GameBootstrap : Node3D
             Pipeline.SimulationReset += OnSimulationReset;
         }
 
-        _weatherDetails = DebugPanel?.GetNodeOrNull<Label>("Grid/Weather");
+        _weatherDetails = DebugPanel?.GetNodeOrNull<Label>("Readout/Grid/Weather");
         _lens = CameraController?.GetNodeOrNull<Camera3D>("Camera3D");
         _focus = _lens?.Attributes as CameraAttributesPractical;
         ProcessPriority = 1; // Update the HUD after the clock and camera.
@@ -351,7 +354,7 @@ public partial class GameBootstrap : Node3D
         }
         UpdateSpecies();
         _gpuStats = "GPU 重置中";
-        _weather = "";
+        _weather = Sky = "";
         if (_weatherDetails != null) _weatherDetails.Text = "";
         _resetFeedback = 1.5;
         UpdateHud();
@@ -412,6 +415,7 @@ public partial class GameBootstrap : Node3D
         if (flurries > area / 100) events.Add(snow > 1.5f ? "大雪" : "飘雪");
         if (fog > area / 50) events.Add(fog > area / 3 ? "浓雾" : "薄雾");
         string sky = events.Count == 0 ? "晴朗" : string.Join(" · ", events);
+        Sky = sky;
         _weather = $"全盘  {zone}    {state.X:F1} °C\n全盘天气  {sky}\n";
         if (_weatherDetails != null)
             _weatherDetails.Text = $"全盘平均（水当量）\n雨 {rain:F2} mm/s\n雪 {snow:F2} mm/s\n土湿 {moisture:P0}  ·  雾区 {(float)fog / area:P0}";
@@ -430,7 +434,7 @@ public partial class GameBootstrap : Node3D
 
     private void UpdateHud()
     {
-        if (StatusLabel == null || SimClock == null || CameraController == null)
+        if (DebugPanel?.Visible != true || StatusLabel == null || SimClock == null || CameraController == null)
             return;
 
         string speed = SimClock.IsPaused ? "暂停" : $"{SimClock.SpeedMultiplier}×";
@@ -451,9 +455,6 @@ public partial class GameBootstrap : Node3D
             "空格 暂停    1–3 变速    R 复位\n" +
             "右键 旋转    中键 平移    滚轮 缩放\n" +
             (Scenario?.IsCreative == true ? "F2 详情    Backspace 重置当前盒\n保留种子与尺度" : "F2 详情    Backspace 重置地形与气候");
-        if (DebugPanel?.Visible == true)
-            StatusLabel.Text += $"\n距离 {CameraController.Distance:F1} m  ·  俯角 {CameraController.PitchDeg:F1}°\n{gpu}\n{_lifeDetails}";
-        else if (Pipeline?.IsInitialized != true)
-            StatusLabel.Text += $"\n{gpu}";
+        StatusLabel.Text += $"\n距离 {CameraController.Distance:F1} m  ·  俯角 {CameraController.PitchDeg:F1}°\n{gpu}\n{_lifeDetails}";
     }
 }

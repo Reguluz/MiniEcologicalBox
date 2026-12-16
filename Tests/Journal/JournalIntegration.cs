@@ -67,9 +67,9 @@ public partial class JournalIntegration : Node
         var view = ControlNamed<Control>("SpeciesJournal").GetGlobalRect();
         var book = ControlNamed<PanelContainer>("JournalBook").GetGlobalRect();
         var status = _stage.GetNode<Control>("CozyHud/Card").GetGlobalRect();
-        var day = ControlNamed<Control>("DayControls").GetGlobalRect();
+        var tools = _stage.ToolDock!.GetParent<Control>();
         return book.Position.X == status.Position.X && book.End.X <= view.Size.X * 0.25f &&
-            book.Position.Y >= status.End.Y + 10 && book.End.Y <= day.Position.Y - 10;
+            book.Position.Y >= status.End.Y + 10 && book.End.Y <= view.End.Y - 10 && !tools.Visible;
     }
 
     private async Task CheckPages()
@@ -106,7 +106,7 @@ public partial class JournalIntegration : Node
         Check(list.Visible && !detail.Visible && size.X <= 420 && size.Y <= 650 && VisibleCards() == 6,
             "book opens to a single column of six miniature cards");
         Check(AtLeftEdge() && cover.GetParent<Control>().MouseFilter == Control.MouseFilterEnum.Ignore &&
-            !cover.GetParent().GetChildren().OfType<ColorRect>().Any(), "left rail clears status, day controls and centre without a veil");
+            !cover.GetParent().GetChildren().OfType<ColorRect>().Any(), "left rail clears the status strip and centre, with tools put away");
         await CheckEntries();
         Press("NextPage");
         await Frames(2);
@@ -306,8 +306,11 @@ public partial class JournalIntegration : Node
                 LoadBook()["visual:date_palm"] != null, "date palm does not require the host model to display");
 
             Press("ChooseLesson");
-            Press("JournalButton");
-            Check(!ControlNamed<Control>("JournalBook").Visible, "lesson picker excludes journal");
+            // A queued action cannot open a second overlay after the button is hidden.
+            ControlNamed<Button>("JournalButton").EmitSignal(Button.SignalName.Pressed);
+            Check(!ControlNamed<Control>("JournalButton").IsVisibleInTree() &&
+                !ControlNamed<Control>("JournalBook").Visible && !_stage.ToolDock!.IsVisibleInTree(),
+                "lesson picker replaces the HUD and excludes journal");
             Press("Lesson09");
             Press("EnterLesson");
             Readback(null); // No GPU reset in the dummy renderer.

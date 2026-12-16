@@ -165,10 +165,10 @@ ActiveConfig = ExtResource("2_config")
 SimClock = NodePath("SimulationClock")
 Pipeline = NodePath("SimulationPipeline")
 CameraController = NodePath("DioramaCameraPivot")
-StatusLabel = NodePath("CozyHud/Card/StatusLabel")
-DebugPanel = NodePath("CozyHud/DebugPanel")
-GeoPreview = NodePath("CozyHud/DebugPanel/Grid/Geo")
-WaterPreview = NodePath("CozyHud/DebugPanel/Grid/Water")
+StatusLabel = NodePath("CozyHud/Card/StatusStack/DebugPanel/Readout/StatusLabel")
+DebugPanel = NodePath("CozyHud/Card/StatusStack/DebugPanel")
+GeoPreview = NodePath("CozyHud/Card/StatusStack/DebugPanel/Readout/Grid/Geo")
+WaterPreview = NodePath("CozyHud/Card/StatusStack/DebugPanel/Readout/Grid/Water")
 Renderer = NodePath("DioramaRenderer")
 ToolController = NodePath("DioramaToolController")
 ToolDock = NodePath("CozyHud/ToolDock/Row")
@@ -268,52 +268,62 @@ offset_bottom = 22.0
 mouse_filter = 0
 theme_override_styles/panel = SubResource("Style_hud")
 
-[node name="StatusLabel" type="Label" parent="CozyHud/Card"]
+[node name="StatusStack" type="VBoxContainer" parent="CozyHud/Card"]
+layout_mode = 2
+theme_override_constants/separation = 7
+
+[node name="DebugPanel" type="ScrollContainer" parent="CozyHud/Card/StatusStack"]
+visible = false
+layout_mode = 2
+custom_minimum_size = Vector2(364, 540)
+horizontal_scroll_mode = 0
+mouse_force_pass_scroll_events = false
+
+[node name="Readout" type="VBoxContainer" parent="CozyHud/Card/StatusStack/DebugPanel"]
+layout_mode = 2
+size_flags_horizontal = 3
+theme_override_constants/separation = 9
+
+[node name="StatusLabel" type="Label" parent="CozyHud/Card/StatusStack/DebugPanel/Readout"]
 layout_mode = 2
 mouse_filter = 2
+autowrap_mode = 3
 label_settings = SubResource("Label_hud")
 
-[node name="DebugPanel" type="PanelContainer" parent="CozyHud"]
-visible = false
-offset_left = 22.0
-offset_top = 635.0
-mouse_filter = 0
-theme_override_styles/panel = SubResource("Style_hud")
-
-[node name="Grid" type="GridContainer" parent="CozyHud/DebugPanel"]
+[node name="Grid" type="GridContainer" parent="CozyHud/Card/StatusStack/DebugPanel/Readout"]
 layout_mode = 2
 mouse_filter = 2
 theme_override_constants/h_separation = 14
 theme_override_constants/v_separation = 7
 columns = 2
 
-[node name="GeoLabel" type="Label" parent="CozyHud/DebugPanel/Grid"]
+[node name="GeoLabel" type="Label" parent="CozyHud/Card/StatusStack/DebugPanel/Readout/Grid"]
 layout_mode = 2
 mouse_filter = 2
 text = "地表高程  ·  Geo"
 label_settings = SubResource("Label_hud")
 
-[node name="WaterLabel" type="Label" parent="CozyHud/DebugPanel/Grid"]
+[node name="WaterLabel" type="Label" parent="CozyHud/Card/StatusStack/DebugPanel/Readout/Grid"]
 layout_mode = 2
 mouse_filter = 2
 text = "水深  ·  Water"
 label_settings = SubResource("Label_hud")
 
-[node name="Geo" type="TextureRect" parent="CozyHud/DebugPanel/Grid"]
+[node name="Geo" type="TextureRect" parent="CozyHud/Card/StatusStack/DebugPanel/Readout/Grid"]
 material = SubResource("Material_geo_preview")
 custom_minimum_size = Vector2(160, 160)
 layout_mode = 2
 mouse_filter = 2
 expand_mode = 1
 
-[node name="Water" type="TextureRect" parent="CozyHud/DebugPanel/Grid"]
+[node name="Water" type="TextureRect" parent="CozyHud/Card/StatusStack/DebugPanel/Readout/Grid"]
 material = SubResource("Material_water_preview")
 custom_minimum_size = Vector2(160, 160)
 layout_mode = 2
 mouse_filter = 2
 expand_mode = 1
 
-[node name="Weather" type="Label" parent="CozyHud/DebugPanel/Grid"]
+[node name="Weather" type="Label" parent="CozyHud/Card/StatusStack/DebugPanel/Readout/Grid"]
 layout_mode = 2
 mouse_filter = 2
 label_settings = SubResource("Label_hud")
@@ -337,14 +347,14 @@ mouse_filter = 0
 theme_override_constants/separation = 6
 
 [node name="Radius" type="Label" parent="CozyHud/ToolDock/Row"]
-custom_minimum_size = Vector2(112, 0)
+custom_minimum_size = Vector2(66, 0)
 layout_mode = 2
 mouse_filter = 0
 tooltip_text = "按 [ / ] 或 Ctrl + 滚轮调整半径，Esc 收起工具"
 horizontal_alignment = 1
 
 [node name="Mode" type="Button" parent="CozyHud/ToolDock/Row"]
-custom_minimum_size = Vector2(108, 40)
+custom_minimum_size = Vector2(93, 34)
 layout_mode = 2
 focus_mode = 0
 mouse_filter = 0

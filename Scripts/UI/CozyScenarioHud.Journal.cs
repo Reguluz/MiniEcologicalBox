@@ -32,7 +32,7 @@ public partial class CozyScenarioHud
         private Button _button = null!;
         private SimulationClock.SpeedPreset _speed;
         private Control? _oldFocus;
-        private bool _cameraActive, _debugVisible, _tutorialVisible;
+        private bool _cameraActive, _debugVisible, _environmentVisible, _tutorialVisible;
         internal bool Open => _cover.Visible;
         private PanelContainer _notice = null!;
         private Label _message = null!;
@@ -61,8 +61,9 @@ public partial class CozyScenarioHud
             _entries = _book.Entries.Values.ToArray();
             _flora = Game.GetNode<FloraMultiMeshRenderer>("FloraMultiMeshRenderer");
             _fauna = Game.GetNode<FaunaRoamController>("FaunaRoamController");
-            _notice = hud.Card("JournalNotice", 0.5f, 0, 92);
-            _notice.AddThemeStyleboxOverride("panel", Box(new Color("fff9e9d9"), 15, 10, 4));
+            _notice = Inset(hud._right, "JournalNotice");
+            _notice.SizeFlagsHorizontal = SizeFlags.ShrinkCenter;
+            _notice.AddThemeStyleboxOverride("panel", Box(new Color("f0e1b8"), 10, 8, 3));
             var row = Row(_notice);
             row.AddThemeConstantOverride("separation", 6);
             _mini = Put(row, new JournalModel { CustomMinimumSize = new(28, 28), Resolution = 72 });
@@ -170,8 +171,7 @@ public partial class CozyScenarioHud
             if (Open || _hud._viewing || _hud.LessonPickerOpen) return;
             _targetBeforeReading = _book.Target;
             _oldFocus = GetViewport().GuiGetFocusOwner();
-            if (_hud._guide.Visible) _hud.ShowGuide(false);
-            _hud._mixer.Hide();
+            _hud.CloseOptions();
             _speed = Game.SimClock!.CurrentSpeed;
             Game.SimClock.SetSpeed(SimulationClock.SpeedPreset.Paused);
             _cameraActive = Game.CameraController!.IsProcessing();
@@ -182,11 +182,14 @@ public partial class CozyScenarioHud
             _announcement = false;
             _noticeId = null;
             _newCount = _shownCount = 0;
+            _environmentVisible = _hud._environment.Visible;
+            _hud._environment.Hide();
             _debugVisible = Game.DebugPanel?.Visible == true;
             _tutorialVisible = _hud._tutorial.Visible;
             Game.DebugPanel?.Hide();
             _hud._tutorial.Hide();
             _cover.Show();
+            _hud.RefreshPanels();
             MoveToFront();
             if (id != null) SelectEntry(id);
             else ShowCatalogue(_section, _selected);
@@ -196,6 +199,8 @@ public partial class CozyScenarioHud
         {
             if (!Open) return;
             _cover.Hide();
+            _hud.RefreshPanels();
+            _hud._environment.Visible = _environmentVisible;
             if (_debugVisible) Game.DebugPanel?.Show();
             if (_tutorialVisible) _hud._tutorial.Show();
             Game.CameraController!.SetProcess(_cameraActive);
@@ -235,7 +240,7 @@ public partial class CozyScenarioHud
         }
 
         private bool Obscured => Open || _hud.LessonPickerOpen || _hud._viewing ||
-            _hud._guide.Visible || _hud._mixer.Visible || _hud._toast.Visible || _hud._banner.Visible;
+            _hud._menu.Visible || _hud._guide.Visible || _hud._mixer.Visible || _hud._toast.Visible || _hud._banner.Visible;
 
         public override void _Process(double delta)
         {
