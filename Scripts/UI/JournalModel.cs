@@ -7,9 +7,10 @@ namespace InModifiedYear.UI;
 // A still life in an isolated world. Render only on selection or scale changes.
 internal partial class JournalModel : TextureRect
 {
+    internal int Resolution { get; init; } = 112;
     private readonly SubViewport _view = new()
     {
-        Size = new(420, 420), OwnWorld3D = true, TransparentBg = true,
+        OwnWorld3D = true, TransparentBg = true,
         Msaa3D = Viewport.Msaa.Msaa4X, RenderTargetUpdateMode = SubViewport.UpdateMode.Disabled
     };
     private readonly MeshInstance3D _model = new();
@@ -18,6 +19,8 @@ internal partial class JournalModel : TextureRect
         CullMode = BaseMaterial3D.CullModeEnum.Disabled, VertexColorIsSrgb = true, Roughness = 1
     };
     private string? _id;
+    private bool _collected;
+    private float _scale;
     private Vector3 _center;
     private float _extent;
 
@@ -26,6 +29,7 @@ internal partial class JournalModel : TextureRect
         MouseFilter = MouseFilterEnum.Ignore;
         ExpandMode = ExpandModeEnum.IgnoreSize;
         StretchMode = StretchModeEnum.KeepAspectCentered;
+        _view.Size = new(Resolution, Resolution);
         AddChild(_view);
         _view.AddChild(new WorldEnvironment
         {
@@ -46,6 +50,9 @@ internal partial class JournalModel : TextureRect
 
     internal void ShowSpecies(JournalEntry entry, bool collected, float scale = 1)
     {
+        if (_id == entry.Id && _collected == collected && Mathf.IsEqualApprox(_scale, scale)) return;
+        _collected = collected;
+        _scale = scale;
         if (_id != entry.Id)
         {
             _id = entry.Id;

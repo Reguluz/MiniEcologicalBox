@@ -111,8 +111,7 @@ public partial class EcologySimulationSystem
                 {
                     if (Suitability(d, snapshot, i) <= 0 || HasFood(habitat, i, n)) continue;
                     uv = (new Vector2(i % n, i / n) + Vector2.One * 0.5f) / n;
-                    string plant = habitat.Food.Length == 0 ? "所需植被" : habitat.Food[0].Species.DisplayName;
-                    return new(0, SpeciesJournal.Region(uv), $"先增加{plant}等植被的覆盖，满足食源需求");
+                    return new(0, SpeciesJournal.Region(uv), "的植被还很稀疏");
                 }
             }
         }
@@ -129,14 +128,13 @@ public partial class EcologySimulationSystem
                     {
                         if (tracking && fit > 0 && blocker == null)
                             blocker = new(0, SpeciesJournal.Region(_sample[i] / Pipeline!.DomainMeters + Vector2.One * 0.5f),
-                                $"先让宿主{entry.Host.DisplayName}的生物量超过 {NicheRange.Number(entry.Host.VisibleThreshold)}");
+                                $"还少见{entry.Host.DisplayName}");
                         continue;
                     }
                     if (tracking && entry.Host == null && fit <= 0 && blocker == null && Suitability(d, _sites[i]) > 0)
                     {
-                        var display = new NicheRange(NicheFactor.DisplayTemperature, d.DisplayTemperatureC);
                         blocker = new(0, SpeciesJournal.Region(_sample[i] / Pipeline!.DomainMeters + Vector2.One * 0.5f),
-                            $"可以生长，但本体暂不显示。将气温调至 {display.Ideal}");
+                            _sites[i].Temperature < d.DisplayTemperatureC.Y ? "还有些凉" : "还有些热");
                     }
                     if (entry.Host == null) fit *= Suitability(d, _sites[i]);
                     if (fit <= score) continue;
@@ -150,14 +148,22 @@ public partial class EcologySimulationSystem
             }
         }
         if (!(score > 0)) return blocker;
-        string next = zoom ? "拉近镜头观察" : entry.Section == JournalSection.Animals ? "等待迁入" : "等待长出模型";
+        string next = zoom ? "的细处值得一看" : entry.Section == JournalSection.Animals ? "适合栖息" : "适合生长";
         float weakest = 1;
         void Check(NicheRange range, float value)
         {
             float factor = Trap(value, range.Limits);
             if (factor >= weakest) return;
             weakest = factor;
-            next = $"{range.Name} {NicheRange.Number(value)}{range.Unit} → {range.Ideal}";
+            bool low = value < range.Limits.Y;
+            next = range.Factor switch
+            {
+                NicheFactor.Moisture => low ? "的土还偏干" : "的土有些湿",
+                NicheFactor.Depth => low ? "的水还浅" : "的水有些深",
+                NicheFactor.Salinity => low ? "的水偏淡" : "的盐分偏高",
+                NicheFactor.Slope => low ? "的坡缓了些" : "的坡有点陡",
+                _ => low ? "还有些凉" : "还有些热"
+            };
         }
         foreach (var range in entry.Ranges())
             Check(range, range.Factor switch
@@ -172,11 +178,9 @@ public partial class EcologySimulationSystem
             float h = d.MinSedimentMeters;
             if (h > 0 && Mathf.SmoothStep(h * 0.5f, h, best.Sediment) < weakest)
             {
-                next = $"沉积 {NicheRange.Number(best.Sediment)} m → ≥{NicheRange.Number(h)} m";
-                weakest = Mathf.SmoothStep(h * 0.5f, h, best.Sediment);
+                next = "的沉积层还薄";
             }
         }
-        if (zoom && weakest < 1) next += " · 拉近镜头";
         return new(score, SpeciesJournal.Region(uv), next);
     }
 }

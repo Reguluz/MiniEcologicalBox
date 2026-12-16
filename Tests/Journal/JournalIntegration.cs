@@ -52,7 +52,71 @@ public partial class JournalIntegration : Node
 
     private T ControlNamed<T>(string name) where T : Control =>
         (T)(_hud.FindChild(name, true, false) ?? throw new InvalidOperationException($"Missing {name}"));
-    private void Press(string name) => ControlNamed<Button>(name).EmitSignal(Button.SignalName.Pressed);
+    private void Press(string name)
+    {
+        var button = ControlNamed<Button>(name);
+        if (!button.IsVisibleInTree() || button.Disabled) throw new InvalidOperationException($"Unavailable {name}");
+        button.EmitSignal(Button.SignalName.Pressed);
+    }
+
+    private string CardText(string id, string field) =>
+        ((Label)ControlNamed<Button>(id).FindChild(field, true, false)).Text;
+
+    private async Task CheckPages()
+    {
+        await Frames(3);
+        var cover = ControlNamed<PanelContainer>("JournalCover");
+        var list = ControlNamed<Control>("Catalogue");
+        var detail = ControlNamed<Control>("SpeciesDetail");
+        int VisibleCards() => list.FindChildren("*", "TextureRect", true, false)
+            .OfType<JournalModel>().Count(c => c.IsVisibleInTree());
+        int FittingSummaries() => list.FindChildren("Summary", "Label", true, false).OfType<Label>()
+            .Count(label => label.IsVisibleInTree() && label.GetThemeFont("font").GetStringSize(label.Text,
+                fontSize: label.GetThemeFontSize("font_size")).X <= label.Size.X);
+        int fitted = FittingSummaries();
+        var size = cover.Size;
+        GD.Print($"Catalogue {size}, cards {VisibleCards()}");
+        Check(list.Visible && !detail.Visible && size.X <= 860 && size.Y <= 490 && VisibleCards() == 8,
+            "book opens to a compact spread of eight miniature cards");
+        Check(CardText("core_reed", "Summary").Contains("8～26°C") && CardText("core_reed", "Summary").Contains("0～0.35 m")
+            && CardText("core_reed", "Status") == "未发现", "summary shows only the main habitat values and state");
+        Press("NextSpread");
+        await Frames(2);
+        fitted += FittingSummaries();
+        var lastSize = cover.Size;
+        Check(VisibleCards() == 3 && ControlNamed<Button>("NextSpread").Disabled && lastSize.Y < size.Y,
+            "last spread fits three entries");
+        Press("core_saxoul");
+        await Frames(3);
+        GD.Print($"Detail {cover.Size}");
+        Check(detail.Visible && !list.Visible && cover.Size.X <= 620 && cover.Size.Y <= 382 &&
+            ControlNamed<Control>("Conditions").GetChildCount() == 7, "dedicated smaller page retains all enabled ranges");
+        Press("BackToList");
+        await Frames(2);
+        Check(GetViewport().GuiGetFocusOwner() == ControlNamed<Button>("core_saxoul") &&
+            VisibleCards() == 3 && cover.Size.IsEqualApprox(lastSize), "back restores spread and focused card");
+        Press("Forms");
+        await Frames(2);
+        fitted += FittingSummaries();
+        Press("visual_date_palm");
+        await Frames(2);
+        Check(ControlNamed<Label>("FieldNotes").Text.Contains("胡杨") &&
+            ControlNamed<Control>("Conditions").GetChildCount() == 3, "form has host and its three appearance ranges");
+        Press("BackToList");
+        Press("Animals");
+        await Frames(2);
+        fitted += FittingSummaries();
+        Check(fitted == 24, "every summary fits without clipping across the four spreads");
+        Press("core_egret");
+        await Frames(2);
+        Check(ControlNamed<Label>("FieldNotes").Text.Contains("芦苇") &&
+            ControlNamed<Control>("Conditions").GetChildCount() == 5, "animal page preserves dependencies and skips disabled fields");
+        Press("BackToList");
+        Press("Plants");
+        Press("PreviousSpread");
+        await Frames(2);
+        Check(VisibleCards() == 8 && LoadBook().Missing.Count == 24, "browsing leaves all records untouched");
+    }
 
     private void Readback(SimulationSnapshot? snapshot)
     {
@@ -102,6 +166,7 @@ public partial class JournalIntegration : Node
 
             _stage.SimClock!.SetSpeed(SimulationClock.SpeedPreset.Fast);
             Press("JournalButton");
+            await CheckPages();
             Press("core_reed");
             Press("Track");
             Check(_hud.BlockingWorldInput && _stage.SimClock.IsPaused && !_stage.CameraController!.IsProcessing() &&
@@ -120,10 +185,19 @@ public partial class JournalIntegration : Node
             Readback(cold);
             await Frames(22);
             var clue = Eco.FindClue(reed, flora, cold);
-            Check(clue is { Fit: 0.5f } && clue.Value.Advice.Contains("8～26") &&
+            Check(clue is { Fit: 0.5f } && clue.Value.Advice.Contains("凉") &&
                 ControlNamed<Control>("JournalNotice").Visible && LoadBook()[Reed] == null, "5 C reed preview at half scale only");
-            await Frames(145);
-            Check(!ControlNamed<Control>("JournalNotice").Visible, "five-second clue expires before the next reminder");
+            var notice = ControlNamed<Control>("JournalNotice");
+            var note = ControlNamed<Label>("JournalMessage").Text;
+            GD.Print($"Hint {notice.Size}: {note}");
+            Check(notice.Size.Y <= 40 && notice.Size.X <= 340 && !note.Contains('%') && !note.Contains('→') &&
+                !note.Contains("追踪") && !note.Contains('\n'), "quiet single-line ambient observation");
+            await Frames(83);
+            Check(!notice.Visible, "three-second clue expires before the next reminder");
+            Press("JournalButton");
+            Press("CloseBook");
+            await Frames(25);
+            Check(!notice.Visible, "reopening the book does not immediately repeat a hint");
             var hot = Wetland(0.6, 30);
             Readback(hot);
             Check(Eco.FindClue(reed, flora, hot) is { Fit: 0.5f } &&
@@ -154,6 +228,8 @@ public partial class JournalIntegration : Node
                 ControlNamed<Control>("JournalNotice").FindChildren("*", "Label", true, false)
                     .OfType<Label>().Any(label => label.Text.Contains("新收录 · 芦苇")),
                 "discovery takes priority over hints and promotes the tracked species");
+            Check(ControlNamed<Button>("ShowEntry").Size.X > 0 && notice.Size.Y <= 40,
+                "the compact discovery strip remains clickable");
             double first = found[Reed]!.Seconds;
             Readback(Wetland(4, 18));
             await Frames(18);
@@ -189,6 +265,8 @@ public partial class JournalIntegration : Node
             _stage.SimClock.SetSpeed(SimulationClock.SpeedPreset.Paused);
             var tool = _stage.ToolController!.ActiveTool;
             Press("JournalButton");
+            Check(LoadBook()[Reed] is { Unread: true } && CardText("core_reed", "Status").Contains("新"),
+                "catalogue preserves unread records until detail opens");
             Press("core_reed");
             Press("CloseBook");
             Check(_stage.Scenario?.IsTeaching == true && _stage.SimClock.IsPaused &&
@@ -201,8 +279,7 @@ public partial class JournalIntegration : Node
             Start();
             await Frames(5);
             Press("JournalButton");
-            Press("core_reed");
-            Check(ControlNamed<Button>("core_reed").Text.Contains("已收录") && LoadBook()[Reed] is { Unread: false },
+            Check(CardText("core_reed", "Status") == "已收录" && LoadBook()[Reed] is { Unread: false },
                 "fresh stage reloads the collected entry");
             Press("CloseBook");
             await Stop();
