@@ -13,11 +13,11 @@ public partial class CozyScenarioHud
     private Button _return = null!, _leave = null!, _enter = null!;
     private Button[] _choices = [];
     private ColorRect _picker = null!;
-    private Label _previewTitle = null!, _question = null!, _action = null!, _watch = null!,
-        _why = null!, _again = null!, _warning = null!, _feedback = null!;
+    private Label _previewTitle = null!, _purpose = null!, _action = null!, _watch = null!,
+        _region = null!, _warning = null!, _feedback = null!;
     private Control? _previousFocus;
     private SimulationClock.SpeedPreset _previousSpeed;
-    private bool _cameraActive, _waitingForStroke, _warming;
+    private bool _cameraActive;
     private int _selection;
     private bool LessonPickerOpen => _picker?.Visible == true;
     internal bool BlockingWorldInput => JournalOpen || LessonPickerOpen;
@@ -51,26 +51,23 @@ public partial class CozyScenarioHud
         return column;
     }
 
-    private string Gesture(TeachingScenario lesson)
+    private string Gesture(TutorialStep step)
     {
-        var step = lesson.Tutorial[0];
         var tool = _game.ToolController!.Tools.GetOrDefault(step.ToolId)!;
         string time = step.Seconds > 0 ? $"约 {step.Seconds:0.#} 秒" : "";
         string mode = step.Reverse ? "按住 Alt，" : "";
-        return $"{tool.ShortcutKeyLabel}   {tool.DisplayName}    ·    {mode}{step.Instruction}{time}";
+        return $"{tool.ShortcutKeyLabel}   {tool.DisplayName}\n{mode}{step.Instruction}{time}";
     }
 
     private void BuildLessonPicker()
     {
         _lessons = _game.Scenarios.All.OfType<TeachingScenario>().Where(lesson =>
         {
-            var step = lesson.Tutorial[0];
-            if (_game.ToolController!.Tools.TryGet(step.ToolId, out var tool) &&
-                (!step.Reverse || tool.SupportsReverseMode)) return true;
+            if (lesson.Tutorial.All(step => _game.ToolController!.Tools.TryGet(step.ToolId, out var tool) &&
+                (!step.Reverse || tool.SupportsReverseMode))) return true;
             GD.PushWarning($"Missing tool or mode for {lesson.Id}");
             return false;
         }).ToArray();
-        _game.SimClock!.SimulationTicked += PrepareLesson;
         _picker = Put(this, new ColorRect
         {
             Name = "LessonPicker", Color = new Color("182e32a8"), Visible = false,
@@ -83,57 +80,58 @@ public partial class CozyScenarioHud
         paper.AddThemeStyleboxOverride("panel", Box(new Color("fff9ed"), 26, 36, 30));
         var layout = Column(paper, 20);
         var head = Row(layout);
-        Text(head, "自然观察课", 30);
-        Text(head, "     自由选课  ·  随时重试或离开", 17, true);
+        Text(head, "山海之旅", 30);
+        Text(head, "     从山谷出发，也可以直接去想玩的地方", 17, true);
         var close = Chip(head, "关闭  Esc", CloseLessonPicker);
         close.Name = "CloseLessons";
         close.FocusMode = FocusModeEnum.All;
         var pages = Row(layout);
         pages.SizeFlagsVertical = SizeFlags.ExpandFill;
         pages.AddThemeConstantOverride("separation", 30);
-        var list = ScrollColumn(pages, 350);
+        var list = ScrollColumn(pages, 710);
+        list.AddThemeConstantOverride("separation", 10);
         _choices = new Button[_lessons.Length];
-        string last = "";
+        GridContainer? group = null;
         for (int i = 0; i < _lessons.Length; i++)
         {
             int index = i;
             var lesson = _lessons[i];
-            if (lesson.Section != last)
+            if (i == 0 || lesson.Section != _lessons[i-1].Section)
             {
                 Text(list, lesson.Section, 18).AddThemeColorOverride("font_color", new Color("95612a"));
-                last = lesson.Section;
+                group = Put(list, new GridContainer { Columns = 3 });
+                group.AddThemeConstantOverride("h_separation", 10);
             }
-            var button = Chip(list, "", () => PreviewLesson(index));
+            var button = Chip(group!, "", () => PreviewLesson(index));
             button.Name = $"Lesson{i+1:00}";
             button.Alignment = HorizontalAlignment.Left;
             button.ToggleMode = true;
             button.FocusMode = FocusModeEnum.All;
-            button.CustomMinimumSize = new(0, 40);
+            button.CustomMinimumSize = new(220, 62);
+            button.SizeFlagsHorizontal = SizeFlags.ExpandFill;
             button.AddThemeFontSizeOverride("font_size", 17);
             _choices[i] = button;
         }
         Put(pages, new VSeparator());
-        var preview = ScrollColumn(pages, 740);
+        var preview = ScrollColumn(pages, 396);
         preview.AddThemeConstantOverride("separation", 18);
-        _previewTitle = Text(preview, "", 27);
-        _question = Paragraph(preview, "", 22, 690);
-        var experiment = LessonInset(preview, new Color("e2efdd"), 20);
-        _action = Paragraph(experiment, "", 20, 654);
-        _watch = Paragraph(experiment, "", 18, 654);
-        Text(preview, "为什么会这样", 18).AddThemeColorOverride("font_color", new Color("95612a"));
-        _why = Paragraph(preview, "", 19, 690);
-        Text(preview, "换个做法", 18).AddThemeColorOverride("font_color", new Color("95612a"));
-        _again = Paragraph(preview, "", 19, 690);
+        _region = Text(preview, "", 17);
+        _region.AddThemeColorOverride("font_color", new Color("95612a"));
+        _previewTitle = Paragraph(preview, "", 27, 358);
+        _purpose = Paragraph(preview, "", 20, 358);
+        var route = LessonInset(preview, new Color("e2efdd"), 18);
+        _action = Paragraph(route, "", 17, 322);
+        _watch = Paragraph(preview, "", 16, 358);
         Put(layout, new HSeparator());
         var footer = Row(layout);
         _warning = Text(footer, "", 16, true);
-        _leave = Chip(footer, "回沙盒", () => { CloseLessonPicker(); _game.ReturnToSandbox(); });
+        _leave = Chip(footer, "自由沙盒", () => { CloseLessonPicker(); _game.ReturnToSandbox(); });
         _leave.Name = "LeaveLessons";
         _leave.FocusMode = FocusModeEnum.All;
-        _enter = Chip(footer, "进入本课", () =>
+        _enter = Chip(footer, "进入关卡", () =>
         {
             CloseLessonPicker();
-            _game.SwitchScenario(_lessons[_selection].Id);
+            if (Scenario != _lessons[_selection]) _game.SwitchScenario(_lessons[_selection].Id);
         }, Honey);
         _enter.Name = "EnterLesson";
         _enter.CustomMinimumSize = new(168, 48);
@@ -149,16 +147,15 @@ public partial class CozyScenarioHud
         var lesson = _lessons[index];
         for (int i = 0; i < _choices.Length; i++)
         {
-            _choices[i].Text = $"{i+1:00}     {_lessons[i].DisplayName}" + (Scenario == _lessons[i] ? "     ·  当前" : "");
+            _choices[i].Text = $"{i+1:00}   {_lessons[i].DisplayName}" + (Scenario == _lessons[i] ? "  •" : "");
             _choices[i].SetPressedNoSignal(i == index);
         }
-        _previewTitle.Text = $"{index+1:00}    {lesson.DisplayName}";
-        _question.Text = lesson.Description;
-        _action.Text = Gesture(lesson);
-        _watch.Text = $"{SampleArea(lesson)}    {LessonReadings.Label(lesson.Readings[0])}  /  {LessonReadings.Label(lesson.Readings[1])}";
-        _why.Text = lesson.Tutorial[0].Explanation;
-        _again.Text = lesson.GuideHint;
-        _enter.Text = Scenario == lesson ? "重新开始本课" : "进入本课";
+        _region.Text = $"第 {index+1} 关    ·    {lesson.Section}" + (Scenario == lesson ? "    ·    正在游玩" : "");
+        _previewTitle.Text = lesson.DisplayName;
+        _purpose.Text = lesson.Description;
+        _action.Text = string.Join("\n\n", lesson.Tutorial.Select(Gesture));
+        _watch.Text = $"{SampleArea(lesson)}    {string.Join("  /  ", lesson.Readings.Select(LessonReadings.Label))}";
+        _enter.Text = Scenario == lesson ? "继续游玩" : "进入关卡";
     }
 
     private void OpenLessonPicker()
@@ -175,8 +172,8 @@ public partial class CozyScenarioHud
         _picker.MoveToFront();
         _picker.Show();
         _warning.Text = Scenario.IsCreative
-            ? "进入课程会清除当前沙盒的编辑与演替。返回时会按原种子和尺度重新生成。"
-            : "切换课程或回沙盒会重置本次实验。关闭选课可继续观察。";
+            ? "进入关卡会清除沙盒的编辑与演替。返回时按原种子和尺度重新生成。"
+            : "切换地点会重新生成地形。按 Esc 回到原处。";
         _leave.Visible = !Scenario.IsCreative;
         PreviewLesson(Scenario is TeachingScenario current ? Math.Max(0, Array.IndexOf(_lessons, current)) : _selection);
         _choices[_selection].GrabFocus();
@@ -196,118 +193,177 @@ public partial class CozyScenarioHud
         if (LessonPickerOpen) GetViewport().SetInputAsHandled();
     }
 
-    // Stop on the first real climate sample so a player can take time to read.
-    // A manual pause after that point belongs to the player.
-    private void PrepareLesson(long tick, float dt)
+    private Button[] _actions = [];
+    private Button _hint = null!;
+    private Label _instruction = null!, _reason = null!;
+    private VBoxContainer _details = null!;
+    private float?[] _live = [], _before = [];
+    private Label[] _baselineLabels = [];
+    private bool _observed;
+    private string _prompt = "";
+
+    private static string SampleArea(TeachingScenario lesson) =>
+        lesson.Readings.Contains("neighbor") ? "圈内与邻坡" : "绿圈内";
+
+    private void ShowClue(bool show)
     {
-        if (!Scenario.IsTeaching) return;
-        if (_waitingForStroke && tick > Climate.ReadbackIntervalTicks)
-        {
-            _waitingForStroke = false;
-            _feedback.Text = "正在自然演变，随时可以动手。";
-        }
-        if (!_warming || tick != Climate.ReadbackIntervalTicks) return;
-        _warming = false;
-        _waitingForStroke = true;
-        _game.SimClock!.SetSpeed(SimulationClock.SpeedPreset.Paused);
+        _details.Visible = show;
+        _hint.Text = show ? "收起提示" : "看提示";
+    }
+
+    private void SelectAction(int index, bool selectTool)
+    {
+        _stepIndex = index;
+        var step = Scenario.Tutorial[index];
+        var tools = _game.ToolController!;
+        if (selectTool) tools.SelectTool(step.ToolId);
+        tools.GuideTool(step.ToolId);
+        for (int i = 0; i < _actions.Length; i++)
+            _actions[i].SetPressedNoSignal(i == index);
+        _instruction.Text = Gesture(step);
+        _reason.Text = step.Explanation;
+        _observed = false;
+        _prompt = step.Drag ? "从绿圈出发，沿金色箭头拖动。" : $"工具已选好，留意绿圈里的{LessonReadings.Label(step.Watch)}。";
+        Array.Clear(_before);
+        foreach (var label in _baselineLabels) label.Text = "—";
+        ShowClue(false);
     }
 
     private void OnLessonStroke(string id, bool reverse, Vector2 start, Vector2 uv)
     {
-        _warming = false;
-        if (_waitingForStroke)
+        // A shortcut or the dock can select the second action too. Do not
+        // reselect its tool here: doing so would abort an in-flight stroke.
+        int index = Array.FindIndex(Scenario.Tutorial, s => s.ToolId == id && s.Reverse == reverse);
+        if (index < 0) return;
+        if (index != _stepIndex) SelectAction(index, false);
+        var step = Scenario.Tutorial[index];
+        if (start.DistanceTo(step.StartUv) > step.RadiusUv)
+            _prompt = "这一笔从圈外开始。读数仍取自绿圈。";
+        else
         {
-            _waitingForStroke = false;
-            _game.SimClock!.SetSpeed(SimulationClock.SpeedPreset.Normal);
+            if (_before.All(value => value == null) && Scenario is TeachingScenario lesson)
+            {
+                Array.Copy(_live, _before, _live.Length);
+                for (int i = 0; i < _before.Length; i++)
+                    _baselineLabels[i].Text = LessonReadings.Format(lesson.Readings[i], _before[i]);
+            }
+            _prompt = step.Drag && uv.DistanceTo(step.EndUv) > step.RadiusUv
+                ? "沿金色箭头拖到末端，再松手。"
+                : $"留意{LessonReadings.Label(step.Watch)}的变化。";
         }
-        var step = Scenario.Tutorial[0];
-        _feedback.Text = id != step.ToolId || reverse != step.Reverse
-            ? "正在自由试验。按推荐工具的快捷键可切回。"
-            : start.DistanceTo(step.StartUv) > step.RadiusUv
-                ? "本次在圈外起笔，读数仍取自原来的位置。"
-                : step.Drag && uv.DistanceTo(step.EndUv) > step.RadiusUv
-                    ? "沿箭头继续拖动，比较圈内读数。"
-                    : "观察读数和地表变化，也可以反复操作。";
     }
-
-    private static string SampleArea(TeachingScenario lesson) =>
-        lesson.Readings.Contains("neighbor") ? "圈内与邻坡" : "薄荷圈内";
 
     private void BuildLessonCard(TeachingScenario lesson)
     {
         int index = Array.IndexOf(_lessons, lesson);
         _selection = Math.Max(0, index);
         _title.Text = $"{index+1:00}   {lesson.DisplayName}";
-        _warming = true;
-        _waitingForStroke = false;
         _game.SimClock!.SetSpeed(SimulationClock.SpeedPreset.Normal);
-        _game.ToolController!.SelectTool(lesson.Tutorial[0].ToolId);
         _game.CameraController!.ResetView();
-        Paragraph(_body, lesson.Description, 18, 338);
+
+        var purpose = Paragraph(_body, lesson.Description, 18, 348);
+        purpose.Name = "StagePurpose";
+        _actions = [];
+        if (lesson.Tutorial.Length > 1)
+        {
+            var route = Row(_body);
+            _actions = new Button[lesson.Tutorial.Length];
+            for (int i = 0; i < _actions.Length; i++)
+            {
+                int action = i;
+                var button = Chip(route, $"{i+1}   {lesson.Tutorial[i].ActionLabel}", () => SelectAction(action, true));
+                button.Name = $"StageAction{i+1}";
+                button.ToggleMode = true;
+                button.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+                button.TooltipText = Gesture(lesson.Tutorial[i]);
+                _actions[i] = button;
+            }
+        }
         var trial = LessonInset(_body, new Color("e3efdb"));
-        var step = lesson.Tutorial[0];
-        string gesture = Gesture(lesson);
-        var instruction = Paragraph(trial, gesture, 16, 310);
-        _feedback = Paragraph(trial, "正在读取初始环境…", 15, 310);
+        _instruction = Paragraph(trial, "", 17, 320);
+        _instruction.Name = "StageGesture";
+        _feedback = Paragraph(trial, "", 15, 320);
         _feedback.Name = "LessonFeedback";
         _feedback.AddThemeColorOverride("font_color", new Color("50644c"));
 
         var measurements = Column(_body, 4);
         var headings = Row(measurements);
-        Text(headings, "观察指标", 14, true);
-        foreach (string label in new[] { "起始", "当前" })
+        Text(headings, SampleArea(lesson), 14, true);
+        foreach (string label in new[] { "动手前", "现在" })
         {
             var cell = Text(headings, label, 14);
             cell.CustomMinimumSize = new(104, 0);
             cell.HorizontalAlignment = HorizontalAlignment.Right;
         }
-        foreach (string id in lesson.Readings)
+        int count = lesson.Readings.Length;
+        _live = new float?[count];
+        _before = new float?[count];
+        _baselineLabels = new Label[count];
+        var current = new Label[count];
+        for (int i = 0; i < count; i++)
         {
             var row = Row(measurements);
+            string id = lesson.Readings[i];
             Text(row, LessonReadings.Label(id), 16, true);
-            var initial = Text(row, "—", 16);
-            var now = Text(row, "—", 16);
-            now.Name = $"Reading_{id}";
-            now.AddThemeColorOverride("font_color", new Color("22734f"));
-            initial.CustomMinimumSize = now.CustomMinimumSize = new(104, 0);
-            initial.HorizontalAlignment = now.HorizontalAlignment = HorizontalAlignment.Right;
-            float? start = null;
-            _refresh.Add(() =>
-            {
-                if (Pipeline.LatestSnapshot is not { TickIndex: > 0 } snapshot) return;
-                float? value = LessonReadings.Measure(id, step, snapshot, Ecology);
-                start ??= value;
-                initial.Text = LessonReadings.Format(id, start);
-                now.Text = LessonReadings.Format(id, value);
-            });
+            _baselineLabels[i] = Text(row, "—", 16);
+            current[i] = Text(row, "—", 16);
+            _baselineLabels[i].Name = $"Before_{id}";
+            current[i].Name = $"Reading_{id}";
+            current[i].AddThemeColorOverride("font_color", new Color("22734f"));
+            _baselineLabels[i].CustomMinimumSize = current[i].CustomMinimumSize = new(104, 0);
+            _baselineLabels[i].HorizontalAlignment = current[i].HorizontalAlignment = HorizontalAlignment.Right;
         }
-        var status = Paragraph(_body, "", 14, 338);
-        string area = SampleArea(lesson);
+        _refresh.Add(() =>
+        {
+            if (Pipeline.LatestSnapshot is not { TickIndex: > 0 } snapshot) return;
+            var step = lesson.Tutorial[_stepIndex];
+            for (int i = 0; i < count; i++)
+            {
+                string id = lesson.Readings[i];
+                _live[i] = LessonReadings.Measure(id, step, snapshot, Ecology);
+                current[i].Text = LessonReadings.Format(id, _live[i]);
+            }
+
+            // Only explain a measured change. The change never gates navigation,
+            // advances the player's tool, or creates journal progress.
+            int watch = Array.IndexOf(lesson.Readings, step.Watch);
+            if (_observed || _before[watch] is not float before || _live[watch] is not float now) return;
+            float delta = now - before;
+            if (step.HighlightDelta > 0 ? delta < step.HighlightDelta : delta > step.HighlightDelta) return;
+            _observed = true;
+            ShowClue(true);
+        });
         _sync.Add(() =>
         {
-            var clock = _game.SimClock!;
+            var step = lesson.Tutorial[_stepIndex];
             var tools = _game.ToolController!;
-            instruction.Text = tools.ActiveTool?.Id != step.ToolId ? $"按 {gesture}"
-                : tools.Reverse != step.Reverse ? "切换工具模式    " + gesture : gesture;
-            if (Pipeline.LatestSnapshot is not { TickIndex: > 0 })
-                _feedback.Text = !Pipeline.IsInitialized && !Pipeline.IsInitializing ? "模拟暂不可用，未取得观测数据。"
-                    : clock.IsPaused && !_waitingForStroke ? "按空格继续，等待初始读数。" : "正在读取初始环境…";
-            else if (_waitingForStroke) _feedback.Text = tools.ActiveTool?.Id == step.ToolId
-                ? "起笔自动运行，按空格先看自然变化。" : "切回推荐工具，或试试其他工具。";
-            status.Text = clock.IsPaused && !_waitingForStroke ? "模拟已暂停  ·  空格继续演变"
-                : $"{area}  ·  模拟 {Pipeline.LatestSnapshot?.SimTime ?? 0:0.0} 秒";
+            var tool = tools.Tools.GetOrDefault(step.ToolId)!;
+            _feedback.Text = !Pipeline.IsInitialized && !Pipeline.IsInitializing ? "模拟暂不可用，等待地形恢复。"
+                : _game.SimClock!.IsPaused ? "已暂停，按空格让时间继续。"
+                : Pipeline.LatestSnapshot is not { TickIndex: > 0 } ? "正在生成地形…"
+                : tools.ActiveTool?.Id != step.ToolId ? $"按 {tool.ShortcutKeyLabel} 切回{tool.DisplayName}，也可以自由发挥。"
+                : !_observed && tools.Reverse != step.Reverse ? $"切换到「{(step.Reverse ? tool.SecondaryModeLabel : tool.PrimaryModeLabel)}」模式。"
+                : !_observed ? _prompt
+                : _stepIndex + 1 < _actions.Length ? $"点「{lesson.Tutorial[_stepIndex+1].ActionLabel}」接着改变这里。"
+                : index + 1 == _lessons.Length ? "带着这些发现，去自由沙盒试试吧。"
+                : "可以继续探索，也可以前往下一关。";
         });
-        Put(_body, new HSeparator());
-        Text(_body, "为什么会这样", 16).AddThemeColorOverride("font_color", new Color("99652c"));
-        Paragraph(_body, lesson.Tutorial[0].Explanation, 16, 338);
-        Paragraph(_body, "再试试    " + lesson.GuideHint, 15, 338);
+
+        _details = Column(_body, 6);
+        _reason = Paragraph(_details, "", 16, 348);
+        _reason.Name = "StageReason";
+        Paragraph(_details, lesson.GuideHint, 15, 348).AddThemeColorOverride("font_color", new Color("825420"));
         var nav = Row(_body);
-        var retry = Chip(nav, "再试一次", Pipeline.ResetSimulation, Sage);
+        _hint = Chip(nav, "看提示", () => ShowClue(!_details.Visible));
+        _hint.Name = "StageHint";
+        var retry = Chip(nav, "重来", Pipeline.ResetSimulation, Sage);
         retry.Name = "RetryLesson";
         bool last = index == _lessons.Length - 1;
-        var next = Chip(nav, last ? "返回选课" : "下一课   ›",
-            last ? OpenLessonPicker : () => _game.SwitchScenario(_lessons[index+1].Id), Honey);
+        var next = Chip(nav, last ? "去自由沙盒" : "下一关   ›",
+            last ? _game.ReturnToSandbox : () => _game.SwitchScenario(_lessons[index+1].Id), Honey);
         next.Name = "NextLesson";
-        retry.SizeFlagsHorizontal = next.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+        next.TooltipText = last ? "在自由沙盒里组合所有工具" : _lessons[index+1].DisplayName;
+        next.SizeFlagsHorizontal = SizeFlags.ExpandFill;
+        SelectAction(0, true);
     }
 }

@@ -148,8 +148,28 @@ public partial class GameBootstrap : Node3D
         }
         Lighting = GetNode<TimeOfDay>("TimeOfDay");
         Lighting.BindLatitude(Pipeline!);
-        Scenario = Scenarios.GetOrDefault(ScenarioDefinition.SandboxId) ?? Scenarios.All.FirstOrDefault();
+        Scenario = StartingBoard();
         ApplyClimate();
+    }
+
+    // Remember where to play, never claim that an edited board was saved.
+    private const string JourneyPath = "user://journey.cfg";
+    private ScenarioDefinition? StartingBoard()
+    {
+        using var file = new ConfigFile();
+        if (file.Load(JourneyPath) == Error.Ok &&
+            file.GetValue("journey", "board", "").AsString() is { Length: > 0 } id &&
+            Scenarios.TryGet(id, out var board) && (board.IsTeaching || board.IsCreative))
+            return board;
+        return Scenarios.All.OfType<TeachingScenario>().FirstOrDefault()
+            ?? Scenarios.GetOrDefault(ScenarioDefinition.SandboxId) ?? Scenarios.All.FirstOrDefault();
+    }
+
+    private static void RememberBoard(string id)
+    {
+        using var file = new ConfigFile();
+        file.SetValue("journey", "board", id);
+        if (file.Save(JourneyPath) != Error.Ok) GD.PushWarning("Could not remember the last board.");
     }
 
     public bool TrySetLatitude(float degrees) =>
@@ -223,6 +243,8 @@ public partial class GameBootstrap : Node3D
             _sandboxSpeed = SimClock!.CurrentSpeed;
         }
         if (scenario.IsCreative && Scenario?.IsTeaching == true) CameraController?.ResetView();
+        if ((scenario.IsCreative || scenario.IsTeaching) && Scenario?.Id != scenario.Id)
+            RememberBoard(scenario.Id);
         ToolController?.SelectTool(null);
         Pipeline.TerrainSeed = seed;
         Scenario = scenario;
@@ -312,8 +334,9 @@ public partial class GameBootstrap : Node3D
     private void BeginScenario(ScenarioDefinition scenario)
     {
         Goals.Begin(scenario);
-        ToolController?.Recommend(scenario.IsTeaching ? [scenario.Tutorial[0].ToolId] :
-            scenario.IsCreative ? [] : scenario.RecommendedToolIds);
+        // The stage marker follows the selected action. Only legacy objectives
+        // have a persistent list of recommended tools across the whole board.
+        ToolController?.Recommend(scenario.HasGoals ? scenario.RecommendedToolIds : []);
     }
 
     private void OnSimulationReset()

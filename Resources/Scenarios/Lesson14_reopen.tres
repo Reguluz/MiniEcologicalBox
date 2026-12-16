@@ -1,0 +1,47 @@
+[gd_resource type="Resource" script_class="TeachingScenario" format=3]
+
+[ext_resource type="Script" path="res://Scripts/Data/TeachingScenario.cs" id="1"]
+[ext_resource type="Script" path="res://Scripts/Data/TutorialStep.cs" id="2"]
+
+[sub_resource type="Resource" id="gesture"]
+script = ExtResource("2")
+ToolId = "core:artificial_reclamation"
+ActionLabel = "筑堤"
+Watch = "depth"
+HighlightDelta = -0.65
+Instruction = "在圈心按住左键"
+Explanation = "堤顶升起来后，原来的水会流向四周。等堤顶露出来再动手，回流会更明显。"
+StartUv = Vector2(0.49, 0.5)
+EndUv = Vector2(0.49, 0.5)
+RadiusUv = 0.023
+Seconds = 0.6
+
+[sub_resource type="Resource" id="follow"]
+script = ExtResource("2")
+ToolId = "core:dredge"
+ActionLabel = "开缺口"
+Watch = "depth"
+HighlightDelta = 0.1
+Instruction = "对准堤顶按住左键"
+Explanation = "挖掉填土，缺口处的地面低于附近的水面，海水就能流回来。"
+StartUv = Vector2(0.49, 0.5)
+EndUv = Vector2(0.49, 0.5)
+RadiusUv = 0.023
+Seconds = 1
+
+[resource]
+script = ExtResource("1")
+Id = "core:observe_reopen"
+ModeId = "core:observation"
+DisplayName = "让海水重回浅滩"
+Section = "山海之间"
+Description = "先垫出一道小堤，等堤顶露出水面，再挖开缺口让海水回来。"
+TerrainPresetCode = 1
+LatitudeDegrees = 29
+WindDirection = Vector2(1, 0)
+WindSpeed = 0.25
+BasePrecipitation = 0.00005
+SeaSalinity = 0.85
+Readings = PackedStringArray("elevation", "depth")
+Tutorial = [SubResource("gesture"), SubResource("follow")]
+GuideHint = "把缺口挖宽，留意水深的变化。"

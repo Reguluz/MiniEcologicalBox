@@ -195,7 +195,7 @@ public partial class SimulationPipeline : Node
 
     public void ResetSimulation()
     {
-        if (Clock == null || Parameters == null || _state == null) return;
+        if (Clock == null || Parameters == null || _gridResolution <= 0) return;
 
         _resetGeneration++;
         _refreshAfter = 0;
@@ -208,6 +208,9 @@ public partial class SimulationPipeline : Node
         _pendingStrokeReadback = false;
         LatestSnapshot = null;
         EmitSignal(SignalName.SimulationReset);
+        // Keep the board, ecology and HUD in sync even after a renderer failure.
+        // An unavailable GPU must leave the readings empty.
+        if (_state == null) return;
         // Seed the 256 m basin first. Reconstruct a remembered window from
         // the pristine atlas before publishing the single Tick 0 snapshot.
         bool restore = DomainMeters != BasinMeters;

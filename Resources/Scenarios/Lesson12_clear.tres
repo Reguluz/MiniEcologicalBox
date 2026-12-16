@@ -1,0 +1,47 @@
+[gd_resource type="Resource" script_class="TeachingScenario" format=3]
+
+[ext_resource type="Script" path="res://Scripts/Data/TeachingScenario.cs" id="1"]
+[ext_resource type="Script" path="res://Scripts/Data/TutorialStep.cs" id="2"]
+
+[sub_resource type="Resource" id="gesture"]
+script = ExtResource("2")
+ToolId = "core:front"
+ActionLabel = "引雨"
+Watch = "moisture"
+HighlightDelta = 0.08
+Instruction = "在圈心按住左键"
+Explanation = "雨水渗进土里需要时间。土湿升起来后，就可以把雨云赶走了。"
+StartUv = Vector2(0.5, 0.5)
+EndUv = Vector2(0.5, 0.5)
+RadiusUv = 0.06
+Seconds = 1
+
+[sub_resource type="Resource" id="follow"]
+script = ExtResource("2")
+ToolId = "core:subsidence"
+ActionLabel = "放晴"
+Watch = "rain"
+HighlightDelta = -0.5
+Instruction = "在同一处按住左键"
+Explanation = "下沉的空气抑制降雨。土里的水仍在，随后才会慢慢蒸发。"
+StartUv = Vector2(0.5, 0.5)
+EndUv = Vector2(0.5, 0.5)
+RadiusUv = 0.06
+Seconds = 1
+
+[resource]
+script = ExtResource("1")
+Id = "core:observe_clear"
+ModeId = "core:observation"
+DisplayName = "让雨后的山谷放晴"
+Section = "谷地生灵"
+Description = "先让雨水浸润谷底，再驱散雨云，把水分留在土里。"
+TerrainPresetCode = 5
+LatitudeDegrees = 36
+WindDirection = Vector2(1, 0)
+WindSpeed = 0.25
+BasePrecipitation = 0
+SeaSalinity = 0.85
+Readings = PackedStringArray("rain", "moisture")
+Tutorial = [SubResource("gesture"), SubResource("follow")]
+GuideHint = "雨停后再等几秒，看看土里还留着多少水。"

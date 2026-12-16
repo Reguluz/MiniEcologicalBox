@@ -130,10 +130,10 @@ public partial class CozyScenarioHud : Control
         BuildDayControls();
         var header = Row(Card("ChapterBar", 0.5f, 0, 22, 32));
         header.AddThemeConstantOverride("separation", 9);
-        Chip(header, "选课", OpenLessonPicker, Sage).Name = "ChooseLesson";
-        _return = Chip(header, "回沙盒", game.ReturnToSandbox);
+        Chip(header, "关卡", OpenLessonPicker, Sage).Name = "ChooseLesson";
+        _return = Chip(header, "自由沙盒", game.ReturnToSandbox);
         _return.Name = "ReturnToSandbox";
-        _return.TooltipText = "离开课程，按之前的种子与尺度重新生成自由沙盒";
+        _return.TooltipText = "离开当前关卡，按之前的种子与尺度重新生成自由沙盒";
         _metrics = Column(header, 2);
         _metrics.CustomMinimumSize = new(212, 0);
         var labels = Row(_metrics);
@@ -646,7 +646,6 @@ public partial class CozyScenarioHud : Control
         if (_game == null) return;
         SaveFocusWidth();
         _game.ToolController!.StrokeApplied -= TrackStep;
-        _game.SimClock!.SimulationTicked -= PrepareLesson;
         _game.Goals.ScenarioCompleted -= Celebrate;
         Pipeline.SimulationReset -= Rebuild;
         Pipeline.SnapshotUpdated -= Snapshot;
@@ -684,7 +683,7 @@ public partial class CozyScenarioHud : Control
         _title.GetParent().GetNode<Button>("Fold").Text = "收起";
         _return.Visible = !Scenario.IsCreative;
         _lastDomain = 0;
-        _scale.TooltipText = Scenario.IsTeaching ? "固定教学范围，返回沙盒可自由调节尺度。" :
+        _scale.TooltipText = Scenario.IsTeaching ? "本关范围固定，在自由沙盒中可调节尺度。" :
             "以盒心为原点，每格边长翻倍。新露出的土地会随时间长出植物。";
         _metrics.Visible = Scenario.HasGoals;
         _latitude.Editable = Scenario.IsCreative;
@@ -1209,7 +1208,7 @@ public partial class CozyScenarioHud : Control
                 desc.AddThemeColorOverride("font_color", new Color("615b50"));
             }
         }
-        Entry(tools, "93bacc", "纬度与来风  ·  从哪里吹来", "沙盒可拖动或滚轮调纬，随机生成后也能修改。教学关卡纬度固定。沿罗盘拖 C，来自赤道的风偏暖，来自极地的风偏冷，南北半球相反。山地可冷到海平面温区以下。");
+        Entry(tools, "93bacc", "纬度与来风  ·  从哪里吹来", "沙盒可拖动或滚轮调纬，随机生成后也能修改。关卡中纬度固定。沿罗盘拖 C，来自赤道的风偏暖，来自极地的风偏冷，南北半球相反。山地可冷到海平面温区以下。");
         Entry(tools, "57afbf", "洋流  ·  暖橙与冷蓝", "G 从海平面下的水域起笔，拖向下游，Alt 选寒流。每次重设一处来源。筑堤或抬山可截流，开渠灌水后可复通。海风会把水汽和冷暖带上岸。");
         Entry(tools, "57afbf", "雪线供水与溢流", "山顶凝霜，雪底缓慢排水。下游遇堤先蓄湖，持续来水会漫顶并冲刷松土。闭环瓶的供水受瓶内水量限制。");
     }

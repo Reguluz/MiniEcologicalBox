@@ -5,27 +5,30 @@
 
 [sub_resource type="Resource" id="gesture"]
 script = ExtResource("2")
-ToolId = "core:terrace"
+ToolId = "core:front"
+ActionLabel = "降雪"
+Watch = "pack"
+HighlightDelta = 0.25
 Instruction = "在圈心按住左键"
-Explanation = "梯田让水更容易渗进土里，也会减缓蒸发。把圈内土湿与北边 64 米处的邻坡比较，看看几秒后谁更湿。"
+Explanation = "山谷移到了北纬 62°。沙盘里气温不高于 1.5 °C 时，降水变成雪。雪强按融化后的水量计算。"
 StartUv = Vector2(0.5, 0.5)
 EndUv = Vector2(0.5, 0.5)
-RadiusUv = 0.05
+RadiusUv = 0.06
 Seconds = 1
 
 [resource]
 script = ExtResource("1")
-Id = "core:observe_terrace"
+Id = "core:observe_snow"
 ModeId = "core:observation"
-DisplayName = "坡地留水"
-Section = "水文"
-Description = "下着同一场雨，哪块坡地能留下更多水？"
-TerrainPresetCode = 6
-LatitudeDegrees = 37
+DisplayName = "让北谷飘雪"
+Section = "雨落山间"
+Description = "把雨带引向更冷的北方山谷，给地面铺上雪。"
+TerrainPresetCode = 5
+LatitudeDegrees = 62
 WindDirection = Vector2(1, 0)
 WindSpeed = 0.25
-BasePrecipitation = 0.0023
+BasePrecipitation = 0
 SeaSalinity = 0.85
-Readings = PackedStringArray("moisture", "neighbor")
+Readings = PackedStringArray("snow", "pack")
 Tutorial = [SubResource("gesture")]
-GuideHint = "再试一次，先按空格让雨落几秒，观察未整坡时的差距。"
+GuideHint = "把镜头拉近，看雪在哪些地方先积起来。"

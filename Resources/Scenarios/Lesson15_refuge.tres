@@ -1,0 +1,47 @@
+[gd_resource type="Resource" script_class="TeachingScenario" format=3]
+
+[ext_resource type="Script" path="res://Scripts/Data/TeachingScenario.cs" id="1"]
+[ext_resource type="Script" path="res://Scripts/Data/TutorialStep.cs" id="2"]
+
+[sub_resource type="Resource" id="gesture"]
+script = ExtResource("2")
+ToolId = "core:front"
+ActionLabel = "育草"
+Watch = "deer"
+HighlightDelta = 1
+Instruction = "在圈心按住左键"
+Explanation = "草甸长起来后，连片的食源能支持梅花鹿栖息。先记下适合鹿住的格数。"
+StartUv = Vector2(0.5, 0.5)
+EndUv = Vector2(0.5, 0.5)
+RadiusUv = 0.085
+Seconds = 1
+
+[sub_resource type="Resource" id="follow"]
+script = ExtResource("2")
+ToolId = "core:dredge"
+ActionLabel = "挖窄沟"
+Watch = "sediment"
+HighlightDelta = -0.025
+Instruction = "按住左键，从圈心沿箭头慢慢拖动"
+Explanation = "开渠会挖走表土，也会改变坡度和积水。窄沟两侧保住的草甸，仍能给鹿提供食物。"
+StartUv = Vector2(0.5, 0.5)
+EndUv = Vector2(0.5, 0.64)
+RadiusUv = 0.085
+Seconds = 1.5
+
+[resource]
+script = ExtResource("1")
+Id = "core:observe_refuge"
+ModeId = "core:observation"
+DisplayName = "给鹿留一片草岸"
+Section = "山海之间"
+Description = "让谷底长成鹿的栖息地，再挖一条窄沟，尽量保住两侧的草岸。"
+TerrainPresetCode = 5
+LatitudeDegrees = 38
+WindDirection = Vector2(1, 0)
+WindSpeed = 0.25
+BasePrecipitation = 0
+SeaSalinity = 0.85
+Readings = PackedStringArray("sediment", "meadow", "deer")
+Tutorial = [SubResource("gesture"), SubResource("follow")]
+GuideHint = "重来一次，按左方括号键缩小开渠半径。两次留下的栖息地差多少？"

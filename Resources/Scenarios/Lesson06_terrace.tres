@@ -1,0 +1,34 @@
+[gd_resource type="Resource" script_class="TeachingScenario" format=3]
+
+[ext_resource type="Script" path="res://Scripts/Data/TeachingScenario.cs" id="1"]
+[ext_resource type="Script" path="res://Scripts/Data/TutorialStep.cs" id="2"]
+
+[sub_resource type="Resource" id="gesture"]
+script = ExtResource("2")
+ToolId = "core:terrace"
+ActionLabel = "修梯田"
+Watch = "moisture"
+HighlightDelta = 0.04
+Instruction = "在圈心按住左键"
+Explanation = "梯田让雨水更容易渗入土里，也让水分蒸发得慢。邻坡在圆圈以北 64 米处。"
+StartUv = Vector2(0.5, 0.5)
+EndUv = Vector2(0.5, 0.5)
+RadiusUv = 0.05
+Seconds = 1
+
+[resource]
+script = ExtResource("1")
+Id = "core:observe_terrace"
+ModeId = "core:observation"
+DisplayName = "把雨留在坡上"
+Section = "雨落山间"
+Description = "修一片梯田，让坡上的土比北边的邻坡更湿。"
+TerrainPresetCode = 6
+LatitudeDegrees = 37
+WindDirection = Vector2(1, 0)
+WindSpeed = 0.25
+BasePrecipitation = 0.0023
+SeaSalinity = 0.85
+Readings = PackedStringArray("moisture", "neighbor")
+Tutorial = [SubResource("gesture")]
+GuideHint = "重来一次，先让雨自然落几秒，再比较两块坡地。"

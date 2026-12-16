@@ -2,8 +2,8 @@ using Godot;
 
 namespace InModifiedYear.Data;
 
-// One suggested gesture per experiment. The step describes the gesture and the
-// marker, but its duration is a suggestion, never a completion condition.
+// A second action can build on the first without reloading the terrain.
+// Both use the same sampling patch, even when the player goes back and forth.
 [GlobalClass]
 public partial class TeachingScenario : ScenarioDefinition
 {
@@ -14,12 +14,20 @@ public partial class TeachingScenario : ScenarioDefinition
     {
         if (!base.Validate(out error)) return false;
         if (ModeId != "core:observation" || TargetClimateId.Length != 0 || Conditions.Length != 0 ||
-            Tutorial.Length != 1 || string.IsNullOrWhiteSpace(Section) ||
+            Tutorial.Length is < 1 or > 2 || string.IsNullOrWhiteSpace(Section) ||
             string.IsNullOrWhiteSpace(Description) || string.IsNullOrWhiteSpace(GuideHint) ||
-            Readings.Length != 2 || Readings[0] == Readings[1] ||
+            Readings.Length is < 2 or > 3 || new System.Collections.Generic.HashSet<string>(Readings).Count != Readings.Length ||
             !System.Array.TrueForAll(Readings, Teaching.LessonReadings.Known))
         {
-            error = "Expected one guided experiment with two distinct observations and no win condition.";
+            error = "Expected a stage with one or two actions, distinct readings and no win condition.";
+            return false;
+        }
+        foreach (var step in Tutorial)
+        {
+            if (!string.IsNullOrWhiteSpace(step.ActionLabel) && System.Array.IndexOf(Readings, step.Watch) >= 0 &&
+                float.IsFinite(step.HighlightDelta) && step.HighlightDelta != 0 &&
+                step.StartUv == Tutorial[0].StartUv && step.RadiusUv == Tutorial[0].RadiusUv) continue;
+            error = "Each action needs a measurable change in the same observation area.";
             return false;
         }
         return true;

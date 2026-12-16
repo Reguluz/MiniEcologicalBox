@@ -1,0 +1,47 @@
+[gd_resource type="Resource" script_class="TeachingScenario" format=3]
+
+[ext_resource type="Script" path="res://Scripts/Data/TeachingScenario.cs" id="1"]
+[ext_resource type="Script" path="res://Scripts/Data/TutorialStep.cs" id="2"]
+
+[sub_resource type="Resource" id="gesture"]
+script = ExtResource("2")
+ToolId = "core:front"
+ActionLabel = "积雪"
+Watch = "pack"
+HighlightDelta = 0.45
+Instruction = "在圈心按住左键"
+Explanation = "雪落在冷地上会越积越厚。记住这时的雪有多厚，再点「融雪」试试。"
+StartUv = Vector2(0.5, 0.5)
+EndUv = Vector2(0.5, 0.5)
+RadiusUv = 0.028
+Seconds = 1
+
+[sub_resource type="Resource" id="follow"]
+script = ExtResource("2")
+ToolId = "core:climate_shift"
+ActionLabel = "融雪"
+Watch = "pack"
+HighlightDelta = -0.1
+Instruction = "在积雪中心按住左键"
+Explanation = "热泉只给周围一小块地加热。气温升高后，积雪融成水，周围的冷地还能留住雪。"
+StartUv = Vector2(0.5, 0.5)
+EndUv = Vector2(0.5, 0.5)
+RadiusUv = 0.028
+Seconds = 0.6
+
+[resource]
+script = ExtResource("1")
+Id = "core:observe_thaw"
+ModeId = "core:observation"
+DisplayName = "在雪地里融出泉眼"
+Section = "山海之间"
+Description = "等山谷积起薄雪，再用地热融出一小块暖地。"
+TerrainPresetCode = 5
+LatitudeDegrees = 62
+WindDirection = Vector2(1, 0)
+WindSpeed = 0.25
+BasePrecipitation = 0
+SeaSalinity = 0.85
+Readings = PackedStringArray("temperature", "pack")
+Tutorial = [SubResource("gesture"), SubResource("follow")]
+GuideHint = "按住 Alt，用左键抹去热源，看雪能不能重新盖住泉眼。"

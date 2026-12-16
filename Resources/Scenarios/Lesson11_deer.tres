@@ -6,26 +6,29 @@
 [sub_resource type="Resource" id="gesture"]
 script = ExtResource("2")
 ToolId = "core:front"
+ActionLabel = "育草"
+Watch = "deer"
+HighlightDelta = 1
 Instruction = "在圈心按住左键"
-Explanation = "与上一课相同的山谷移到了更北的地方。沙盘里气温降到 1.5 °C 或更低时，降水会以雪落下。雪强按等量的水来计，积雪还会受结霜和融化影响。"
+Explanation = "鹿喜欢低盐、少积水的缓坡。每格周围 8 米内，草甸等食源的平均生物量还要达到 28%。这里数的是适合鹿住的格子。"
 StartUv = Vector2(0.5, 0.5)
 EndUv = Vector2(0.5, 0.5)
-RadiusUv = 0.06
+RadiusUv = 0.085
 Seconds = 1
 
 [resource]
 script = ExtResource("1")
-Id = "core:observe_snow"
+Id = "core:observe_deer"
 ModeId = "core:observation"
-DisplayName = "山中落雪"
-Section = "气象"
-Description = "同样的雨带来到寒冷的山谷，会落下什么？"
+DisplayName = "为梅花鹿找草场"
+Section = "谷地生灵"
+Description = "让谷底长出连片的草，给梅花鹿留出可以栖息的缓坡。"
 TerrainPresetCode = 5
-LatitudeDegrees = 62
+LatitudeDegrees = 38
 WindDirection = Vector2(1, 0)
 WindSpeed = 0.25
 BasePrecipitation = 0
 SeaSalinity = 0.85
-Readings = PackedStringArray("snow", "pack")
+Readings = PackedStringArray("meadow", "deer")
 Tutorial = [SubResource("gesture")]
-GuideHint = "用 V 温泉热源加热圈心，看雪能否融化。"
+GuideHint = "靠近草甸找鹿。栖息地增加后，鹿还需要合适的落脚点。"

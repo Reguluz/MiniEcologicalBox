@@ -5,27 +5,30 @@
 
 [sub_resource type="Resource" id="gesture"]
 script = ExtResource("2")
-ToolId = "core:front"
+ToolId = "core:tectonic_shift"
+ActionLabel = "抬山"
+Watch = "elevation"
+HighlightDelta = 1
 Instruction = "在圈心按住左键"
-Explanation = "土湿回升后，野花草甸才有机会生长。生物量表示草甸积累了多少，长到一定程度才看得见。水积得太深，草也长不好。"
+Explanation = "在这座沙盘里，地面每升高 1 米，气温就会下调约 0.65 °C。风和雨也会改变气温。"
 StartUv = Vector2(0.5, 0.5)
 EndUv = Vector2(0.5, 0.5)
-RadiusUv = 0.065
+RadiusUv = 0.055
 Seconds = 1
 
 [resource]
 script = ExtResource("1")
-Id = "core:observe_meadow"
+Id = "core:observe_uplift"
 ModeId = "core:observation"
-DisplayName = "草甸返青"
-Section = "生态"
-Description = "干谷得到雨水后，草会马上长满吗？"
+DisplayName = "让山脊升起"
+Section = "初到山谷"
+Description = "抬高谷底，在暖谷里造一座凉快的山。"
 TerrainPresetCode = 5
-LatitudeDegrees = 38
+LatitudeDegrees = 36
 WindDirection = Vector2(1, 0)
 WindSpeed = 0.25
-BasePrecipitation = 0
+BasePrecipitation = 0.00004
 SeaSalinity = 0.85
-Readings = PackedStringArray("moisture", "meadow")
+Readings = PackedStringArray("elevation", "temperature")
 Tutorial = [SubResource("gesture")]
-GuideHint = "打开图鉴查野花草甸的土湿和水深，再试 H 高压干晴。"
+GuideHint = "按住 Alt 在山顶下切，再看看气温。"
