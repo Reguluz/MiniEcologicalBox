@@ -41,6 +41,9 @@ func _compose() -> bool:
 	table.rotation.y = Game.FIRST_ROTATION
 	table.set_meta("pico_draggable", true)
 	table.set_meta("pico_selectable", true)
+	# One continuous target survives replacement of the landscape GLB.
+	table.set_meta("pico_hit_size", Vector3(0.674, 0.044, 0.674))
+	table.set_meta("pico_hit_center", Vector3(0, -0.014, 0))
 	_box(table, "Foot", Vector3(0.646, 0.012, 0.646), Color("986d50"), Vector3(0, -0.03, 0))
 	_box(table, "Tray", Vector3(0.672, 0.02, 0.672), Color("bb8961"), Vector3(0, -0.015, 0))
 	_box(table, "Inlay", Vector3(0.674, 0.002, 0.674), Color("cb9e77"), Vector3(0, -0.009, 0))
@@ -151,6 +154,10 @@ func _card(size: Vector2, depth: float, material: StandardMaterial3D) -> ArrayMe
 
 
 func _frame(parent: Node3D, size: Vector2, color := CREAM) -> void:
+	if parent.get_meta("pico_selectable", false):
+		# Cover the face and the bevel. The artwork itself is not a collider.
+		parent.set_meta("pico_hit_size", Vector3(size.x, size.y, 0.022))
+		parent.set_meta("pico_hit_center", Vector3(0, 0, -0.002))
 	var material := StandardMaterial3D.new()
 	material.albedo_color = color
 	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
@@ -263,6 +270,8 @@ func _mixer() -> void:
 		var row := _group(mixer, Game.Soundscape.BUSES[i], Vector3(0, (266 - 180 * i) / 3000.0, 0.004))
 		var track := _group(row, "Track", Vector3(Game.TRACK_X, 0, 0))
 		track.set_meta("pico_draggable", true)
+		track.set_meta("pico_hit_size", Vector3(Game.TRACK_LENGTH + 0.018, 0.046, 0.026))
+		track.set_meta("pico_hit_center", Vector3(0, 0, 0.009))
 		track.set_meta("pico_animated", true)
 		_box(track, "Rail", Vector3(Game.TRACK_LENGTH, 0.011, 0.005), Color("c5c8bc"), Vector3.ZERO)
 		var fill := _group(track, "Fill")
@@ -376,6 +385,8 @@ func _latitude(table: Node3D) -> void:
 		_face(ticks, "Tick%d" % i, Vector2(0.061, 0.027)).set_meta("pico_animated", true)
 	var track := _group(panel, "Track")
 	track.set_meta("pico_draggable", true)
+	track.set_meta("pico_hit_size", Vector3(Game.Dial.LENGTH + 0.028, 0.048, 0.026))
+	track.set_meta("pico_hit_center", Vector3(0, 0, 0.009))
 	_box(track, "Rail", Vector3(Game.Dial.LENGTH, 0.025, 0.005), Color("c8d9cb"), Vector3.ZERO)
 	var marker := _group(track, "Marker")
 	marker.set_meta("pico_animated", true)

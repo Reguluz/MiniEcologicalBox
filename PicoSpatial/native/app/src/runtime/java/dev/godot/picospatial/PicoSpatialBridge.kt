@@ -68,6 +68,11 @@ internal class PicoSpatialBridge(godot: Godot, private val cache: EcoboxCache,
     }
 
     @UsedByGodot
+    fun world_ready() {
+        send(BridgeMessage.WORLD_READY, Bundle())
+    }
+
+    @UsedByGodot
     fun publish_ecobox(revision: Int, bytes: ByteArray) {
         if (revision <= lastRevision) return published(revision, false)
         lastRevision = revision

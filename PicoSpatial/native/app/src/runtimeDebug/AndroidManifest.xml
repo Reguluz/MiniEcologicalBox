@@ -2,5 +2,6 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <application>
         <service android:name=".SpatialGodotService" android:process=":godot" android:exported="false" />
+        <service android:name=".CompatibilityGodotService" android:process=":godot_compat" android:exported="false" />
     </application>
 </manifest>

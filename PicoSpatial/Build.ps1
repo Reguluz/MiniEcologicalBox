@@ -105,7 +105,7 @@ try {
     & "$PSScriptRoot\tools\DrawLabels.ps1"
     $cli = @('--path', '.')
     Invoke-SpatialGodot 'watershed' $PSScriptRoot ($cli + @('--script', 'res://tools/BakeWatershed.gd', '--', $Glslang, $solver))
-    & $Python tools\SolveWatershed.py $solver --sandbox "$generated\Sandbox.r16"
+    & $Python tools\SolveWatershed.py $solver --sandbox "$generated\Sandbox.r16" --starters "$generated\Starters.bin"
     if ($LASTEXITCODE) { throw 'Offline terrain compute failed. Check Vulkan and the Python vulkan module.' }
     Invoke-SpatialGodot 'compose' $PSScriptRoot ($cli + @('--script', 'res://tools/Compose.gd', '--', $solver))
     Invoke-SpatialGodot 'import' $PSScriptRoot ($cli + @('--editor', '--import'))
@@ -138,7 +138,7 @@ try {
     }
     finally { $archive.Dispose() }
     $env:APPDATA = (New-Item -ItemType Directory -Path "$build\test-profile" -Force).FullName
-    Invoke-SpatialGodot 'test' $logs @('--main-pack', "$logs\spatial_runtime.pck", '--script', "$PSScriptRoot\tools\TestRuntime.gd",
+    Invoke-SpatialGodot 'test' $logs @('--disable-render-loop', '--main-pack', "$logs\spatial_runtime.pck", '--script', "$PSScriptRoot\tools\TestRuntime.gd",
         '--max-fps', '120', '--quit-after', '7200', '--', "$logs\scene.json", "$logs\initial.glb",
         "$PSScriptRoot\tools\OfflineHeight.gd", "$project\Resources\Audio", $solver)
     $env:APPDATA = $oldAppData

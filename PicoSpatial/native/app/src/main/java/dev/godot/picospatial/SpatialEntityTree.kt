@@ -1,6 +1,7 @@
 package dev.godot.picospatial
 
 import android.util.Log
+import com.pico.spatial.core.ecs.CollisionComponent
 import com.pico.spatial.core.ecs.Entity
 import com.pico.spatial.core.ecs.HoverEffectComponent
 import com.pico.spatial.core.ecs.InteractableComponent
@@ -11,7 +12,9 @@ import com.pico.spatial.core.ecs.resource.BlendingMode
 import com.pico.spatial.core.ecs.resource.Material
 import com.pico.spatial.core.ecs.resource.MeshResource
 import com.pico.spatial.core.ecs.resource.PhysicallyBasedMaterial
+import com.pico.spatial.core.ecs.resource.PhysicsMaterialResource
 import com.pico.spatial.core.ecs.resource.Resource
+import com.pico.spatial.core.ecs.resource.ShapeResource
 import com.pico.spatial.core.math.Color4
 import com.pico.spatial.core.math.Quat
 import com.pico.spatial.core.math.Vector3
@@ -24,8 +27,10 @@ import kotlin.math.pow
 internal class SpatialEntityTree : Closeable {
     val root = Entity()
     private val ownedResources = mutableSetOf<Resource>()
-    private val hitIds = mutableMapOf<Long, String>()
-    private val dragIds = mutableMapOf<Long, String>()
+    private lateinit var inputs: SpatialInputs
+    private val anchorIds = mutableMapOf<Long, String>()
+    private val boxes = mutableMapOf<String, HitBox>()
+    private val legacyParts = mutableListOf<Entity>()
     private val anchors = mutableMapOf<String, Entity>()
     private val landscapeId = "Tilt/Turntable/Landscape"
     private var landscape: Entity? = null
@@ -33,6 +38,12 @@ internal class SpatialEntityTree : Closeable {
     private var selected: String? = null
     private var loggedRuntimeTransform = false
     private var loggedMovement = false
+    private val physics by lazy {
+        PhysicsMaterialResource().also {
+            it.toGlobal()
+            ownedResources.add(it)
+        }
+    }
     private val highlight by lazy {
         PhysicallyBasedMaterial.create().also {
             retainMaterial(it)
@@ -41,8 +52,7 @@ internal class SpatialEntityTree : Closeable {
     }
 
     suspend fun populate(scene: SpatialScene, loadGlb: (suspend (String) -> Entity)? = null) {
-        val selectionOwners = mutableMapOf<String, String?>()
-        val dragOwners = mutableMapOf<String, String?>()
+        inputs = SpatialInputs(scene.nodes)
         for (node in scene.nodes) {
             val parent = node.parent?.let(anchors::getValue) ?: root
             val anchor = Entity()
@@ -53,10 +63,8 @@ internal class SpatialEntityTree : Closeable {
             val rotation = node.rotation
             anchor.components.set(TransformComponent(node.position.vector(),
                 Quat(rotation[0], rotation[1], rotation[2], rotation[3]), node.scale.vector()))
-            val owner = interactionOwner(node.selectable, node.id, selectionOwners[node.parent])
-            selectionOwners[node.id] = owner
-            val dragOwner = interactionOwner(node.draggable, node.id, dragOwners[node.parent])
-            dragOwners[node.id] = dragOwner
+            val (owner, dragOwner) = inputs.owners(node.id)
+            if (node.hitBox != null) boxes[node.id] = node.hitBox
             val visual = when (val mesh = node.mesh) {
                 is SceneMesh.Box -> createBox(mesh)
                 is SceneMesh.Glb -> {
@@ -75,8 +83,42 @@ internal class SpatialEntityTree : Closeable {
                 require(owner == null && dragOwner == null) { "Landscape input must be on the turntable base" }
                 landscape = visual
             }
-            if (owner != null || dragOwner != null) makeInteractive(visual, owner, dragOwner)
+            if (owner != null || dragOwner != null) collectParts(visual, owner, inputs.needsMeshCollider(node.id))
         }
+    }
+
+    /** Call once after SpatialViewContent.addEntity. IDs and native components now belong to this scene. */
+    fun mountInput() {
+        check(anchorIds.isEmpty()) { "Input already mounted" }
+        for ((id, anchor) in anchors) anchorIds[anchor.id] = id
+        for ((id, box) in boxes) {
+            val anchor = anchors.getValue(id)
+            val base = ShapeResource.createBox(box.size.vector()).also(ownedResources::add)
+            val shape = if (box.center.all { it == 0f }) base
+                else base.offsetByTranslation(box.center.vector()).also(ownedResources::add)
+            anchor.components.set(CollisionComponent(mutableListOf(shape), physics))
+            attachInput(anchor)
+            // Some runtimes publish components at the end of the frame.
+            // An immediate readback must never prevent the script service starting.
+            if (anchor.components[CollisionComponent::class.java] == null ||
+                anchor.components[InteractableComponent::class.java] == null) {
+                Log.w("GodotSpatial", "Input components pending for '$id'")
+            }
+        }
+        // Backward compatibility for scenes authored before hit_box was exported.
+        var generated = 0
+        for (part in legacyParts) {
+            generated += part.createCollisionShapes(recursive = false)
+            attachInput(part)
+        }
+        Log.i("GodotSpatial", "Spatial input: ${anchorIds.size} anchors, ${boxes.size} owner boxes, " +
+            "${legacyParts.size} legacy meshes ($generated generated shapes)")
+        legacyParts.clear()
+    }
+
+    private fun attachInput(entity: Entity) {
+        entity.components.set(InteractableComponent())
+        entity.components.set(HoverEffectComponent())
     }
 
     /** Keep the anchor's current rotation, scale and visibility. The caller owns
@@ -105,19 +147,15 @@ internal class SpatialEntityTree : Closeable {
         return ModelEntity(mesh, material)
     }
 
-    private fun makeInteractive(visual: Entity, owner: String?, dragOwner: String?) {
+    private fun collectParts(visual: Entity, owner: String?, legacy: Boolean) {
         val queue = ArrayDeque<Entity>()
         queue.add(visual)
         while (queue.isNotEmpty()) {
             val part = queue.removeFirst()
             queue.addAll(part.getChildren())
             val model = part.components[ModelComponent::class.java] ?: continue
-            part.createCollisionShapes(recursive = false)
-            part.components.set(InteractableComponent())
-            part.components.set(HoverEffectComponent())
-            if (dragOwner != null) dragIds[part.id] = dragOwner
+            if (legacy) legacyParts.add(part)
             if (owner == null) continue
-            hitIds[part.id] = owner
             val original = model.materials.toList().onEach(::retainMaterial)
             surfaces.getOrPut(owner) { mutableListOf() }.add(Surface(model, original))
         }
@@ -130,8 +168,30 @@ internal class SpatialEntityTree : Closeable {
 
     data class Tap(val id: String, val selection: String?)
 
-    fun tap(target: Entity?, session: RuntimeSession?): Tap? {
-        val hit = target?.let { hitIds[it.id] } ?: return null
+    private fun resolve(part: Entity?): SpatialInputs.Owners? {
+        var entity = part
+        while (entity != null && entity.valid) {
+            val id = anchorIds[entity.id]
+            // Stop even on a disabled route (for example Landscape under Turntable).
+            if (id != null) return inputs.active(id)
+            if (entity === root) break
+            entity = entity.getParent()
+        }
+        return null
+    }
+
+    fun tapTarget(part: Entity?): String? = resolve(part)?.tap
+    fun dragTarget(part: Entity?): String? = resolve(part)?.drag
+
+    fun isInputTarget(id: String): Boolean {
+        val owners = inputs.active(id) ?: return false
+        return owners.tap == id || owners.drag == id
+    }
+
+    fun tap(target: Entity?, session: RuntimeSession?): Tap? = tapTarget(target)?.let { tapById(it, session) }
+
+    fun tapById(id: String, session: RuntimeSession?): Tap? {
+        val hit = id.takeIf { inputs.active(it)?.tap == it } ?: return null
         // The game animates taps. Replacing a button's material would hide its label.
         if (session != null) {
             session.tap(hit)
@@ -148,9 +208,8 @@ internal class SpatialEntityTree : Closeable {
         return Tap(hit, next)
     }
 
-    fun dragTarget(part: Entity?): String? = part?.let { dragIds[it.id] }
-
     fun drag(id: String, rootDelta: Vector3, session: RuntimeSession?): Vector3? {
+        if (inputs.active(id)?.drag != id) return null
         val anchor = anchors[id] ?: return null
         if (!rootDelta.x.isFinite() || !rootDelta.y.isFinite() || !rootDelta.z.isFinite()) return null
         // Table motion should not speed up as the user shrinks the diorama.
@@ -182,13 +241,15 @@ internal class SpatialEntityTree : Closeable {
             transform.setPosition(node.position.vector()).setQuaternion(Quat(r[0], r[1], r[2], r[3]))
                 .setScaleVector(node.scale.vector())
             anchor.enabled = node.visible
+            inputs.setVisible(node.id, node.visible)
         }
     }
 
     fun applyTransforms(updates: JSONArray) {
         for (i in 0 until updates.length()) {
             val update = updates.getJSONObject(i)
-            val anchor = anchors[update.string("id")] ?: continue
+            val id = update.string("id")
+            val anchor = anchors[id] ?: continue
             val position = update.numbers("position", 3)
             val rotation = update.numbers("rotation", 4)
             val scale = update.numbers("scale", 3, positive = true)
@@ -203,7 +264,11 @@ internal class SpatialEntityTree : Closeable {
             }
             transform.setPosition(position.vector()).setQuaternion(Quat(rotation[0], rotation[1], rotation[2], rotation[3]))
                 .setScaleVector(scale.vector())
-            if (update.has("visible")) anchor.enabled = update.flag("visible", true)
+            if (update.has("visible")) {
+                val visible = update.flag("visible", true)
+                anchor.enabled = visible
+                inputs.setVisible(id, visible)
+            }
             if (!loggedRuntimeTransform) {
                 Log.i("GodotSpatial", "Applied Godot transform node_id=${update.string("id")} position=$position")
                 loggedRuntimeTransform = true
@@ -213,8 +278,9 @@ internal class SpatialEntityTree : Closeable {
 
     override fun close() {
         if (root.valid) root.destroy()
-        hitIds.clear()
-        dragIds.clear()
+        anchorIds.clear()
+        legacyParts.clear()
+        boxes.clear()
         anchors.clear()
         landscape = null
         surfaces.clear()
@@ -230,12 +296,6 @@ internal class SpatialEntityTree : Closeable {
 }
 
 private fun List<Float>.vector() = Vector3(this[0], this[1], this[2])
-
-internal fun interactionOwner(flag: Boolean?, id: String, inherited: String?): String? = when (flag) {
-    true -> id
-    false -> null
-    null -> inherited
-}
 
 private fun linear(srgb: Float): Float =
     if (srgb <= 0.04045f) srgb / 12.92f else ((srgb + 0.055f) / 1.055f).pow(2.4f)

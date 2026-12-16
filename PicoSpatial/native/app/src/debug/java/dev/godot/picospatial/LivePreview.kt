@@ -117,6 +117,7 @@ private class LivePreview(token: String, private val mounted: MountedScene) : Pr
             }
             mounted.content.addEntity(replacement.root)
             attached = true
+            replacement.mountInput()
             mounted.content.removeEntity(previous.root)
         } catch (e: Throwable) {
             if (attached) mounted.content.removeEntity(replacement.root)

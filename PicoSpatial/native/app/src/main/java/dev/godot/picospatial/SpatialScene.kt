@@ -39,9 +39,16 @@ internal data class SpatialScene(val title: String, val nodes: List<SceneNode>, 
                         "rotation must be a normalized [x,y,z,w] quaternion"
                     }
                     val mesh = if (obj.has("mesh")) parseMesh(obj.getJSONObject("mesh")) else null
+                    val selectable = obj.optionalFlag("selectable")
+                    val draggable = obj.optionalFlag("draggable")
+                    val hitBox = if (obj.has("hit_box")) {
+                        require(selectable == true || draggable == true) { "hit_box requires an input owner" }
+                        val box = obj.getJSONObject("hit_box")
+                        HitBox(box.numbers("size_m", 3, positive = true), box.numbers("center_m", 3))
+                    } else null
                     byId[id] = SceneNode(id, parent, transform.numbers("position", 3), rotation,
                         transform.numbers("scale", 3, positive = true), mesh,
-                        obj.optionalFlag("selectable"), obj.optionalFlag("draggable"), obj.flag("visible", true))
+                        selectable, draggable, obj.flag("visible", true), hitBox)
                 } catch (error: Exception) {
                     throw IllegalArgumentException("Invalid node '$id': ${error.message}", error)
                 }
@@ -92,7 +99,10 @@ internal data class SceneNode(
     val selectable: Boolean?,
     val draggable: Boolean?,
     val visible: Boolean,
+    val hitBox: HitBox? = null,
 )
+
+internal data class HitBox(val size: List<Float>, val center: List<Float>)
 
 internal sealed interface SceneMesh {
     data class Box(val size: List<Float>, val color: List<Float>) : SceneMesh

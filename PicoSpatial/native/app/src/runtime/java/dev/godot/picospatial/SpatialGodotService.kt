@@ -21,9 +21,13 @@ import android.view.WindowManager
 import org.godotengine.godot.Godot
 import org.godotengine.godot.GodotHost
 
+// Each Godot singleton can initialize only once per process. The second
+// service can recover even if a driver blocks the first service's main loop.
+class CompatibilityGodotService : SpatialGodotService()
+
 /** Godot 4.7 requires an attached surface, even for a logic-only project.
  * A private presentation supplies it without attaching any view to the PICO window. */
-class SpatialGodotService : Service(), GodotHost {
+open class SpatialGodotService : Service(), GodotHost {
     private val main = Handler(Looper.getMainLooper())
     private val engine by lazy { Godot.getInstance(applicationContext) }
     private lateinit var bridge: PicoSpatialBridge
@@ -35,14 +39,26 @@ class SpatialGodotService : Service(), GodotHost {
     private var display: VirtualDisplay? = null
     private var presentation: Presentation? = null
 
-    private val incoming = Messenger(Handler(Looper.getMainLooper()) { message ->
+    private val incoming: Messenger = Messenger(Handler(Looper.getMainLooper()) { message ->
+        val sender = message.replyTo ?: return@Handler true
+        if (message.what != BridgeMessage.OPEN && sender != client) return@Handler true
         val data = message.data
         when (message.what) {
             BridgeMessage.OPEN -> if (client == null) {
-                client = message.replyTo
+                client = sender
                 bridge = PicoSpatialBridge(engine, EcoboxCache(cacheDir, data.getLong("session")), ::reply)
                 requestedActive = data.getBoolean("active")
                 startEngine(data.getString("scene"))
+            } else if (client == sender) {
+                requestedActive = data.getBoolean("active")
+                updateLifecycle()
+                if (bridge.ready) reply(BridgeMessage.READY, Bundle())
+            } else {
+                // The live runtime owns another window's model cache and transforms.
+                // Report the conflict rather than accepting clicks for that window.
+                sendTo(sender, BridgeMessage.ERROR, Bundle().apply {
+                    putString("reason", "Another PICO window owns the Godot runtime. Close it and reopen the app.")
+                })
             }
             BridgeMessage.ACTIVE -> { requestedActive = data.getBoolean("active"); updateLifecycle() }
             BridgeMessage.TAP -> data.getString("id")?.let(bridge::tap)
@@ -63,6 +79,12 @@ class SpatialGodotService : Service(), GodotHost {
     override fun onBind(intent: Intent): IBinder = incoming.binder
     override fun getActivity(): Activity? = null
     override fun getGodot(): Godot = engine
+    override fun onGodotSetupCompleted() {
+        Log.i("GodotSpatial", "Godot setup completed")
+    }
+    override fun onGodotMainLoopStarted() {
+        Log.i("GodotSpatial", "Godot main loop started")
+    }
     override fun runOnHostThread(action: Runnable) {
         if (Looper.myLooper() == Looper.getMainLooper()) action.run() else main.post(action)
     }
@@ -70,12 +92,15 @@ class SpatialGodotService : Service(), GodotHost {
     private fun startEngine(scene: String?) {
         try {
             // Release Android templates accept a main-pack override only inside the APK's assets.
-            // The shared window is drawn by PICO. Godot only submits Vulkan
-            // compute when rolling a seed, with its 3D render loop disabled.
-            val args = listOf("--main-pack", "res://spatial_runtime.pck", "--rendering-method", "mobile",
-                "--rendering-driver", "vulkan", "--disable-render-loop", "--disable_godot_splash")
+            // Both modes keep the same native PICO renderer. Only Godot's
+            // private script host needs a different backend on a failed boot.
+            val compat = this is CompatibilityGodotService
+            val args = listOf("--main-pack", "res://spatial_runtime.pck",
+                "--rendering-method", if (compat) "gl_compatibility" else "mobile",
+                "--rendering-driver", if (compat) "opengl3" else "vulkan",
+                "--disable-render-loop", "--disable_godot_splash")
             // Scene overrides are also disabled in the official AAR. The pack defines its main scene.
-            if (scene != null) Log.i("GodotSpatial", "Starting PCK for exported scene $scene")
+            if (scene != null) Log.i("GodotSpatial", "Starting PCK for exported scene $scene compat=$compat")
             check(engine.initEngine(this@SpatialGodotService, args, setOf(bridge))) { "Godot initialization failed" }
             val view = checkNotNull(engine.onInitRenderView(this@SpatialGodotService)) { "No Godot render view" }
             val frames = ImageReader.newInstance(32, 32, PixelFormat.RGBA_8888, 2)
@@ -99,19 +124,14 @@ class SpatialGodotService : Service(), GodotHost {
         }
     }
 
-    private val startupTimeout = Runnable {
-        if (!bridge.ready) fail("Godot did not call runtime_ready(). Check the exported PCK and its PicoSpatialRuntime scene node.")
-    }
-
     private fun updateLifecycle() {
         if (!initialized || running == requestedActive) return
         running = requestedActive
+        Log.i("GodotSpatial", "Godot service active=$running ready=${bridge.ready}")
         if (running) {
             engine.onStart(this)
             engine.onResume(this)
-            if (!bridge.ready) main.postDelayed(startupTimeout, 30_000)
         } else {
-            main.removeCallbacks(startupTimeout)
             engine.onPause(this)
             engine.onStop(this)
         }
@@ -119,8 +139,12 @@ class SpatialGodotService : Service(), GodotHost {
 
     private fun reply(what: Int, bundle: Bundle): Boolean {
         val target = client ?: return false
+        return sendTo(target, what, bundle)
+    }
+
+    private fun sendTo(target: Messenger, what: Int, bundle: Bundle): Boolean {
         return try {
-            target.send(Message.obtain(null, what).also { it.data = bundle })
+            target.send(Message.obtain(null, what).also { it.data = bundle; it.replyTo = incoming })
             true
         } catch (e: RemoteException) {
             Log.w("GodotSpatial", "PICO window disconnected", e)
@@ -151,7 +175,7 @@ class SpatialGodotService : Service(), GodotHost {
         reader?.close()
         super.onDestroy()
         // Godot's Android singleton is process-wide and cannot initialize a second project after
-        // shutdown. This service is its only component in :godot, as in upstream GodotService.
+        // shutdown. Each service owns its private process, as in upstream GodotService.
         Process.killProcess(Process.myPid())
     }
 }

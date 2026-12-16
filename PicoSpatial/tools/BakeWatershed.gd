@@ -56,7 +56,11 @@ void main() {
 		return
 	# Load only after saving the program resource on clean checkouts.
 	var offline = load("res://tools/OfflineHeight.gd")
-	for world_seed in offline.probes():
+	var seeds := FileAccess.open(out_dir.path_join("starters.txt"), FileAccess.WRITE)
+	for world_seed in offline.STARTERS:
+		seeds.store_line(str(world_seed))
+	seeds.close()
+	for world_seed in offline.probes() + offline.STARTERS:
 		var params := FileAccess.open(out_dir.path_join("%d.params" % world_seed), FileAccess.WRITE)
 		params.store_buffer(offline.parameters(world_seed))
 		params.close()

@@ -1,5 +1,6 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <application>
         <service android:name=".SpatialGodotService" android:process=":godot" android:exported="false" />
+        <service android:name=".CompatibilityGodotService" android:process=":godot_compat" android:exported="false" />
     </application>
 </manifest>

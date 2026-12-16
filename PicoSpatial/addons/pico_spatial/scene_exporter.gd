@@ -133,6 +133,13 @@ func _visit(node: Node, root: Node3D, parent_id: Variant, parent_visible: bool) 
 			record["visible"] = false
 		_add_flag(node, path, "selectable", record)
 		_add_flag(node, path, "draggable", record)
+		if node.has_meta("pico_hit_size"):
+			var size: Vector3 = node.get_meta("pico_hit_size")
+			var centre: Vector3 = node.get_meta("pico_hit_center", Vector3.ZERO)
+			if size.is_finite() and SpatialTransform.positive(size) and centre.is_finite():
+				record["hit_box"] = {"size_m": SpatialTransform.array3(size), "center_m": SpatialTransform.array3(centre)}
+			else:
+				_errors.append("%s: invalid spatial hit box." % path)
 		if node is MeshInstance3D:
 			var geometry := _geometry(node, path)
 			if not geometry.is_empty():

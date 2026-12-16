@@ -25,10 +25,7 @@ import com.pico.spatial.ui.design.Text
 import com.pico.spatial.ui.foundation.content.SpatialView
 import com.pico.spatial.ui.foundation.dsl.DefaultWindowContainer
 import com.pico.spatial.ui.foundation.dsl.launch
-import com.pico.spatial.ui.foundation.gesture.TargetEntity
 import com.pico.spatial.ui.foundation.gesture.detectSpatialPointerEvent
-import com.pico.spatial.ui.foundation.gesture.detectSpatialTapGesture
-import com.pico.spatial.ui.foundation.gesture.detectSpatialDragGesture
 import com.pico.spatial.ui.platform.LengthUnit
 import com.pico.spatial.ui.platform.LocalPhysicalLengthConverter
 import com.pico.spatial.ui.platform.stub.SpatialLaunchActivity
@@ -60,7 +57,7 @@ class SpatialApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         // A scripted build runs Godot's native library in a private bound service process.
-        if (getProcessName() == "$packageName:godot") return
+        if (getProcessName().startsWith("$packageName:godot")) return
         launch {
             DefaultWindowContainer {
                 PicoTheme { SceneVolume() }
@@ -75,13 +72,14 @@ private fun SceneVolume() {
     val converter = LocalPhysicalLengthConverter.current
     val density = LocalDensity.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    var resumed by remember(lifecycle) { mutableStateOf(lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) }
+    var visible by remember(lifecycle) { mutableStateOf(lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) }
     fun meters(px: Float) = converter.dpToLength(with(density) { px.toDp() }, LengthUnit.Meters)
     var mountedScene by remember { mutableStateOf<MountedScene?>(null) }
     var session by remember { mutableStateOf<RuntimeSession?>(null) }
     var preview by remember { mutableStateOf<PreviewConnection?>(null) }
     val token = LaunchActivity.liveToken
     var failure by remember { mutableStateOf<String?>(null) }
+    var startup by remember { mutableStateOf<String?>(null) }
     DisposableEffect(Unit) {
         onDispose { mountedScene?.close() }
     }
@@ -89,16 +87,21 @@ private fun SceneVolume() {
         val mounted = mountedScene
         val live = if (mounted != null && token != null) connectPreview(token, mounted) else null
         preview = live
-        val bridge = if (mounted != null && token == null) connectRuntime(context, mounted.scene, mounted.tree) {
+        val bridge = if (mounted != null && token == null) connectRuntime(context, mounted.scene, mounted.tree, { startup = it }) {
             Log.e(TAG, it)
             failure = it
         } else null
         session = bridge
-        val observer = LifecycleEventObserver { _, _ ->
-            resumed = lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
-            bridge?.setActive(resumed)
+        // PICO shared volumes can remain STARTED while another window has focus.
+        // Bind to visibility and synchronise on mount, including late service binds.
+        fun syncVisibility() {
+            visible = lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+            bridge?.setActive(visible)
         }
+        Log.i(TAG, "Volume mounted=${mounted != null} lifecycle=${lifecycle.currentState}")
+        val observer = LifecycleEventObserver { _, _ -> syncVisibility() }
         lifecycle.addObserver(observer)
+        syncVisibility()
         onDispose {
             lifecycle.removeObserver(observer)
             bridge?.close()
@@ -109,57 +112,47 @@ private fun SceneVolume() {
     }
     Box(Modifier.fillMaxSize()) {
         SpatialView(
-            modifier = Modifier.fillMaxSize().pointerInput(context, resumed, session) {
-                if (!resumed) return@pointerInput
-                detectSpatialTapGesture(context = context, targetedToEntity = null) { tap ->
-                    mountedScene?.tree?.tap(tap.targetEntity, session)?.let { hit ->
-                        Log.i(TAG, "selection_changed node_id=${hit.selection}")
-                        preview?.event("tap", hit.id)
-                        preview?.event("selection", hit.selection)
-                    }
-                }
-            }.pointerInput(context, density, converter, resumed, session) {
-                if (!resumed) return@pointerInput
-                var owner: String? = null
-                detectSpatialDragGesture(context,
-                    targetedToEntity = TargetEntity.any { part ->
-                        val id = mountedScene?.tree?.dragTarget(part)
-                        id != null && (session == null || id != TableGesture.TARGET)
+            modifier = Modifier.fillMaxSize().pointerInput(context, density, converter, mountedScene, visible, session) {
+                val mounted = mountedScene ?: return@pointerInput
+                if (!visible) return@pointerInput
+                val runtime = session
+                if (token == null && runtime == null) return@pointerInput
+                val router = SpatialPointerRouter(
+                    enabled = { mounted.tree.isInputTarget(it) },
+                    tap = { id ->
+                        mounted.tree.tapById(id, runtime)?.let { hit ->
+                            preview?.event("tap", hit.id)
+                            preview?.event("selection", hit.selection)
+                        }
                     },
-                    onDragStart = { _, value -> owner = mountedScene?.tree?.dragTarget(value.targetEntity) },
-                    onDragEnd = { owner = null },
-                    onDragCancel = { owner = null },
-                ) { value ->
-                    val id = owner ?: return@detectSpatialDragGesture
-                    val d = value.dragAmount
-                    mountedScene?.tree?.drag(id, Vector3(meters(d.x), meters(-d.y), meters(d.z)), session)?.let {
-                        preview?.event("drag", id, it)
-                    }
-                }
-            }.pointerInput(context, density, converter, resumed, session) {
-                val runtime = session ?: return@pointerInput
-                val tree = mountedScene?.tree ?: return@pointerInput
-                if (!resumed) return@pointerInput
-                // PICO latches each pointer's target at down. Only tray contacts
-                // participate. The 3D points preserve a stationary-centre pinch.
-                val gesture = TableGesture()
-                detectSpatialPointerEvent(context,
-                    targetedToEntity = TargetEntity.any { tree.dragTarget(it) == TableGesture.TARGET },
-                ) { pointers ->
-                    val hands = pointers.mapNotNull { pointer ->
-                        if (!pointer.pressed) return@mapNotNull null
+                    drag = { id, d ->
+                        mounted.tree.drag(id, Vector3(d.x, d.y, d.z), runtime)?.let {
+                            preview?.event("drag", id, it)
+                        }
+                    },
+                    transform = { runtime?.transformTable(it) },
+                )
+                var firstDown = true
+                // One recognizer arbitrates taps, sliders and tray gestures. It
+                // never requires a matching up UUID or a system TAP verdict.
+                detectSpatialPointerEvent(context, targetedToEntity = null) { pointers ->
+                    router.update(pointers.map { pointer ->
+                        val down = pointer.isDownEvent()
+                        val hit = if (down) {
+                            val entity = pointer.targetedEntity
+                            val tree = mounted.tree
+                            SpatialInputs.Owners(tree.tapTarget(entity), tree.dragTarget(entity)).also {
+                                if (firstDown) {
+                                    Log.i(TAG, "First spatial down: entity=${entity?.id} tap=${it.tap} drag=${it.drag}")
+                                    firstDown = false
+                                }
+                            }
+                        } else null
                         val p = pointer.position3D
-                        TableGesture.Contact(pointer.pointerId.value, meters(p.x), meters(-p.y), meters(p.z))
-                    }
-                    val consumed = gesture.consuming
-                    val motion = gesture.update(hands, pointers.any { it.isDownEvent() })
-                    if (motion != null) {
-                        if (hands.size == 2) runtime.transformTable(motion)
-                        else tree.drag(TableGesture.TARGET, Vector3(motion.x, motion.y, motion.z), runtime)
-                    }
-                    // Main pass runs from the innermost modifier to the tap
-                    // detector. Let genuine clicks through, never drag releases.
-                    gesture.consuming || (hands.isEmpty() && consumed)
+                        val point = TableGesture.Contact(pointer.pointerId.value,
+                            meters(p.x), meters(-p.y), if (p.z.isFinite()) meters(p.z) else 0f)
+                        SpatialPointerRouter.Pointer(point, down, pointer.isUpEvent(), pointer.pressed, hit)
+                    })
                 }
             },
             initial = { content, _ ->
@@ -171,6 +164,7 @@ private fun SceneVolume() {
                     }
                     tree.populate(loadedScene)
                     content.addEntity(tree.root)
+                    tree.mountInput()
                     mountedScene = MountedScene(content, tree, loadedScene)
                     mounted = true
                     Log.i(TAG, "Loaded '${loadedScene.title}' with ${loadedScene.nodes.size} exported nodes")
@@ -184,6 +178,7 @@ private fun SceneVolume() {
                 }
             },
         )
-        failure?.let { Text(text = "Cannot display scene\n$it") }
+        if (failure != null) Text(text = "生态盒暂时无法运行\n$failure")
+        else startup?.let { Text(text = it) }
     }
 }

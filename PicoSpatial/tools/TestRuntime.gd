@@ -6,12 +6,16 @@ class Bridge extends Object:
 	signal table_transformed(components: PackedFloat32Array)
 	signal ecobox_published_token(token: String)
 	var ready := false
+	var confirmations := 0
 	var states := {}
 	var revision := 0
 	var model := PackedByteArray()
 
 	func runtime_ready() -> void:
 		ready = true
+
+	func world_ready() -> void:
+		confirmations += 1
 
 	func submit_transforms(payload: String) -> void:
 		for update in JSON.parse_string(payload):
@@ -65,6 +69,21 @@ func _check(ok: bool, message: String) -> void:
 func _check_desktop_reference() -> void:
 	# PC R16F atlas at (1 m, 1 m) after erosion, one seed per geology.
 	var field = offline.new()
+	var master = load("res://Ecobox/MasterHeight.gd").new()
+	_check(master.STARTERS.size() == 16, "Incomplete first-world bank")
+	for seed_id in master.STARTERS:
+		var path := OS.get_cmdline_user_args()[-1].path_join(str(seed_id) + ".bin")
+		var full := FileAccess.get_file_as_bytes(path)
+		if not master.generate(seed_id) or not field.decode_atlas(full):
+			_check(false, "Missing first-world data for %d" % seed_id)
+			return
+		var edge: int = master.STARTER_SIZE
+		var crop: int = (master.ATLAS - edge) >> 1
+		for row in edge:
+			var offset: int = (row + crop) * master.ATLAS + crop
+			if master.heights.slice(row * edge, (row + 1) * edge) != field.heights.slice(offset, offset + edge):
+				_check(false, "Wrong first-world crop for %d" % seed_id)
+				return
 	for key in ["master", "watershed", "master_wide", "watershed_wide"]:
 		var path := OS.get_cmdline_user_args()[-1].path_join(key + ".spv")
 		_check(field.PROGRAMS.get_meta(key) == FileAccess.get_file_as_bytes(path), "Stale SPIR-V " + key)
@@ -294,6 +313,7 @@ func _receive(accept := true) -> int:
 	await process_frame
 	await process_frame
 	_check(not game.busy, "Controls did not recover after publication")
+	_check(not bridge.states["Header/Status/Busy"].visible, "Generation indicator stayed visible")
 	if not accept:
 		_check(game.guide._first == previous_sightings, "Failed replacement unlocked species")
 	_check(game.guide._here == game.current.sightings, "Journal out of sync with the visible box")
@@ -491,7 +511,6 @@ func _run() -> void:
 	if FileAccess.file_exists(guide_path):
 		DirAccess.remove_absolute(guide_path)
 	game.guide = game.FieldGuide.new(guide_path)
-	game._world._atlas = offline.new()
 	root.add_child(game)
 	game._rng.seed = offline.TEST_SEED
 	await process_frame
@@ -513,8 +532,16 @@ func _run() -> void:
 							p.z > game.TableView.FRONT, "Panel intersects table or exceeds window: " + id)
 	var selectors := []
 	var drags := []
+	var boxes := 0
 	for entity in manifest.nodes:
 		_check(bridge.states.has(entity.id), "Missing entity " + entity.id)
+		var interactive: bool = entity.get("selectable", false) or entity.get("draggable", false)
+		_check(entity.has("hit_box") == interactive, "Incorrect input target: " + entity.id)
+		if entity.has("hit_box"):
+			boxes += 1
+			var box: Dictionary = entity.hit_box
+			_check(box.size_m.size() == 3 and box.center_m.size() == 3 and box.size_m.min() > 0.0,
+					"Invalid input bounds: " + entity.id)
 		if entity.get("selectable", false):
 			selectors.append(entity.id)
 		if entity.get("draggable", false):
@@ -532,11 +559,14 @@ func _run() -> void:
 	buttons.append_array(["View/Rotate","View/Pan","View/Out","View/In","View/Center",
 			"Book/Back","Book/Forward","Book/Here","Book/Close"])
 	tracks.append("Latitude/Track")
-	_check(selectors == buttons and drags == tracks, "Incorrect controls")
+	_check(selectors == buttons and drags == tracks and boxes == 44, "Incorrect controls")
 	_check(game.get_node("Sky").get_child_count() == 9, "Missing independent cloud banks")
 	_check(bridge.states.has("Tilt/Turntable/Landscape"), "Missing native landscape anchor")
 	var initial := await _receive()
 	var first: Dictionary = game.current.duplicate()
+	_check(bridge.confirmations == 1, "Did not acknowledge the first playable world")
+	_check(not game.busy and first.age == 0 and first.world_seed in game.World.Terrain.MasterHeight.STARTERS,
+			"Initial world did not become interactive using the packed terrain bank")
 	prefs.load("user://ecobox.cfg")
 	_check(first.meters == 1000 and prefs.get_value("eco", "meters") == 1000, "Old scale not capped at 1 km")
 	_check(first.world_seed != game.get_meta("initial_world").world_seed, "Boot did not roll a fresh box")
@@ -571,6 +601,8 @@ func _run() -> void:
 		prefs.load("user://ecobox.cfg")
 		_check(game.current.world_seed == first.world_seed and game.current.meters == meters and
 				prefs.get_value("eco", "meters") == meters, "Scale or seed changed unexpectedly")
+	# Only subsequent, on-demand Vulkan terrain jobs use command-line probes.
+	game._world._atlas = offline.new()
 	bridge.entity_tapped.emit("Controls/Shuffle")
 	bridge.entity_tapped.emit("Controls/Shuffle")
 	await _receive(false)
@@ -580,6 +612,19 @@ func _run() -> void:
 	_check(game.current.landform != first.landform and game.current.world_seed != first.world_seed and
 			replacement != initial, "Shuffle repeated the old box")
 	await _check_sandbox()
+	# A real headless host has no rendering device. Exercise the exact APK
+	# path used by the compatibility service, including two consecutive rolls.
+	game._world = game.World.new()
+	for i in 2:
+		var prior: int = game.current.world_seed
+		bridge.entity_tapped.emit("Controls/Shuffle")
+		await _receive()
+		_check(game.current.world_seed in game.World.Terrain.MasterHeight.STARTERS and
+				game.current.world_seed != prior and not game._failed, "Cannot shuffle without Vulkan")
+		bridge.entity_tapped.emit("View/Pan")
+		_check(game.view.pan_mode, "Controls unresponsive after compatibility shuffle")
+		bridge.entity_tapped.emit("View/Center")
+	_check(bridge.confirmations == 1, "More than one startup confirmation")
 	_check(checked_surf, "Probes did not exercise a breaking wave")
 	_check(checked_swells, "Probes did not exercise open water")
 	if not failed:

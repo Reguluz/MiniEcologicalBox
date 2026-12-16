@@ -51,6 +51,63 @@ class SpatialSceneTest {
         assertThrows(IllegalArgumentException::class.java) { SpatialScene.parse(sceneDoc.toString()) }
     }
 
+    private fun hit(size: String = "[0.67,0.04,0.67]", center: String = "[0,-0.012,0]") =
+        JSONObject().put("size_m", JSONArray(size)).put("center_m", JSONArray(center))
+
+    @Test fun explicitBodyUsesLocalMetresAndOnlyInputOwnersMayDeclareIt() {
+        val pad = node("pad").put("draggable", true).put("hit_box", hit())
+        val body = SpatialScene.parse(doc(pad).toString()).nodes.single().hitBox!!
+        assertEquals(listOf(0.67f, 0.04f, 0.67f), body.size)
+        assertEquals(listOf(0f, -0.012f, 0f), body.center)
+        rejects(node("decoration").put("hit_box", hit()))
+        rejects(pad.put("hit_box", hit("[1,0,1]")))
+        rejects(pad.put("hit_box", hit("[1,2]")))
+        rejects(pad.put("hit_box", hit(center = "[0,0,1e120]")))
+        rejects(pad.put("hit_box", hit().apply { remove("center_m") }))
+    }
+
+    @Test fun ownerBodyCoversNestedModelsWithoutEnablingOptedOutLandscape() {
+        val scene = SpatialScene.parse(doc(
+            node("frame", "button"),
+            node("tray").put("draggable", true).put("selectable", true).put("hit_box", hit()),
+            node("inlay", "tray"),
+            node("terrain", "tray").put("selectable", false).put("draggable", false),
+            node("trees", "terrain"),
+            node("button", "terrain").put("selectable", true).put("hit_box", hit()),
+        ).toString())
+        val inputs = SpatialInputs(scene.nodes)
+        assertEquals(SpatialInputs.Owners("tray", "tray"), inputs.active("inlay"))
+        assertEquals(SpatialInputs.Owners(null, null), inputs.active("trees"))
+        assertEquals(SpatialInputs.Owners("button", null), inputs.active("frame"))
+        for (node in scene.nodes) assertEquals(false, inputs.needsMeshCollider(node.id))
+    }
+
+    @Test fun hiddenOwnersOrAncestorsBlockPendingGesturesUntilReopened() {
+        val inputs = SpatialInputs(SpatialScene.parse(doc(
+            node("panel").put("visible", false),
+            node("slider", "panel").put("draggable", true).put("hit_box", hit()),
+            node("knob", "slider"),
+        ).toString()).nodes)
+        assertEquals(null, inputs.active("knob"))
+        inputs.setVisible("panel", true)
+        assertEquals("slider", inputs.active("knob")?.drag)
+        inputs.setVisible("slider", false)
+        assertEquals(null, inputs.active("knob"))
+        inputs.setVisible("slider", true)
+        assertEquals("slider", inputs.active("knob")?.drag)
+        assertEquals(null, inputs.active("not an entity"))
+    }
+
+    @Test fun olderMeshesStillGenerateCollisionShapesWhenTheirOwnerHasNoBox() {
+        val inputs = SpatialInputs(SpatialScene.parse(doc(
+            node("button").put("selectable", true),
+            node("frame", "button"),
+            node("text", "button").put("selectable", false),
+        ).toString()).nodes)
+        assertEquals(true, inputs.needsMeshCollider("frame"))
+        assertEquals(false, inputs.needsMeshCollider("text"))
+    }
+
     @Test fun validatesNumbersAndQuaternion() {
         for ((key, vector) in listOf(
             "position" to """["1",0,0]""", "position" to "[1e100,0,0]",

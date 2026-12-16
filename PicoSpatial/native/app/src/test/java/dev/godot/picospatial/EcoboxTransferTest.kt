@@ -129,6 +129,7 @@ class EcoboxTransferTest {
         finish.complete(Unit)
         loading.join()
         assertTrue(released)
+        cache.clear()
         assertFalse(cache.file(1).exists())
         assertArrayEquals(glb, restarted.file(1).readBytes())
     }

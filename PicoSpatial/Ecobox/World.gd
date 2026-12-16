@@ -17,12 +17,24 @@ var _land: Terrain
 var _ground: Array
 
 
+static func starter_seed(random: RandomNumberGenerator) -> int:
+	var starters := Terrain.MasterHeight.STARTERS
+	return starters[random.randi_range(0, starters.size() - 1)]
+
+
 func prepare(world_seed: int, meters: int, age: int, native: bool, latitude_override := 999) -> Dictionary:
 	meters = Terrain.valid_span(meters)
-	var latitude: int = Terrain.Climate.roll(world_seed).latitude if latitude_override == 999 else latitude_override
-	if world_seed != _seed or meters != _span or _land.latitude != latitude:
+	if world_seed != _seed and not _atlas.generate(world_seed):
+		# Recover a failed GPU job before deriving climate, biota, audio or
+		# the displayed seed. Never substitute for an authored or baked box.
+		var starters := Terrain.MasterHeight.STARTERS
+		if world_seed == 0 or world_seed in starters:
+			return {}
+		world_seed = starters[world_seed % starters.size()]
 		if world_seed != _seed and not _atlas.generate(world_seed):
 			return {}
+	var latitude: int = Terrain.Climate.roll(world_seed).latitude if latitude_override == 999 else latitude_override
+	if world_seed != _seed or meters != _span or _land.latitude != latitude:
 		_land = Terrain.new()
 		_ground = _land.generate(world_seed, meters, _atlas, latitude)
 		_seed = world_seed

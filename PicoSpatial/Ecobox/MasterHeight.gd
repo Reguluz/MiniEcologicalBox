@@ -7,8 +7,19 @@ const SIZE := 704
 const ATLAS := SIZE + 32
 const STEPS := 48
 const Climate = preload("res://Ecobox/Climate.gd")
+# Two six-digit seeds per geology, each row in seed % 8 order. These
+# landscapes have both land and water at all three supported scales.
+const STARTERS := [
+	593344, 345737, 323474, 170355, 294036, 438317, 686310, 404607,
+	352312, 544209, 461474, 836795, 636412, 939621, 838830, 775687,
+]
+const STARTER_SIZE := 512
+const STARTER_PATH := "res://Generated/Starters.bin"
 
 var heights := PackedFloat32Array()
+var _stride := ATLAS
+var _crop := 0
+var _no_device := false
 var _rd: RenderingDevice
 var _resources: Array[RID] = []
 var _wide := false
@@ -20,9 +31,16 @@ func generate(world_seed: int) -> bool:
 	# climate. Decode its baked master only when switching to this world.
 	if world_seed == 0:
 		return decode_atlas(FileAccess.get_file_as_bytes("res://Generated/Sandbox.r16"))
-	_rd = RenderingServer.create_local_rendering_device()
+	var slot := STARTERS.find(world_seed)
+	if slot >= 0:
+		return _starter(slot)
+	if _no_device:
+		return false
+	if RenderingServer.get_rendering_device() != null:
+		_rd = RenderingServer.create_local_rendering_device()
 	if not _rd:
-		push_error("PICO watershed needs a Vulkan rendering device.")
+		_no_device = true
+		push_warning("No local Vulkan device. Using precomputed PICO watersheds.")
 		return false
 	_wide = not _rd.texture_is_format_supported_for_usage(RenderingDevice.DATA_FORMAT_R16_SFLOAT, ATLAS_USAGE)
 	var bytes := _solve(world_seed)
@@ -36,13 +54,27 @@ func generate(world_seed: int) -> bool:
 	return decode_atlas(bytes, _wide)
 
 
-func decode_atlas(bytes: PackedByteArray, wide := false) -> bool:
-	if bytes.size() != ATLAS * ATLAS * (4 if wide else 2):
+func _starter(slot: int) -> bool:
+	# Seek directly to one R16F tile. No RenderingDevice or GPU readback.
+	const BYTES := STARTER_SIZE * STARTER_SIZE * 2
+	var file := FileAccess.open(STARTER_PATH, FileAccess.READ)
+	if file == null or file.get_length() != STARTERS.size() * (4 + BYTES):
+		return false
+	file.seek(slot * (4 + BYTES))
+	if file.get_32() != STARTERS[slot]:
+		return false
+	return decode_atlas(file.get_buffer(BYTES), false, STARTER_SIZE)
+
+
+func decode_atlas(bytes: PackedByteArray, wide := false, width := ATLAS) -> bool:
+	if bytes.size() != width * width * (4 if wide else 2):
 		return false
 	if not wide:
-		var image := Image.create_from_data(ATLAS, ATLAS, false, Image.FORMAT_RH, bytes)
+		var image := Image.create_from_data(width, width, false, Image.FORMAT_RH, bytes)
 		image.convert(Image.FORMAT_RF)
 		bytes = image.get_data()
+	_stride = width
+	_crop = (ATLAS - width) >> 1
 	heights = bytes.to_float32_array()
 	return true
 
@@ -142,8 +174,10 @@ func elevation(m: Vector2) -> float:
 	var a := _weights(p.x - x)
 	var b := _weights(p.y - y)
 	var h := 0.0
-	var i := (y - 1) * ATLAS + x - 1
+	# Preserve the full atlas' floating-point coordinates. Only the integer
+	# addressing changes for the centred 512-pixel starter crop.
+	var i := (y - 1 - _crop) * _stride + x - 1 - _crop
 	for row in 4:
 		h += b[row] * a.dot(Vector4(heights[i], heights[i + 1], heights[i + 2], heights[i + 3]))
-		i += ATLAS
+		i += _stride
 	return h

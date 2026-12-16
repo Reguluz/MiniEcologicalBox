@@ -3,6 +3,7 @@
 Requires Python 3.9+ and vulkan==1.3.275.1. Input DIR contains SPIR-V modules
 and a 144-byte std140 SEED.params file per seed. Output SEED.bin is R16F.
 --sandbox bakes the PC's authored basin and its outer hills into a separate R16F atlas.
+--starters packs the selected random worlds after their full 48-step erosion pass.
 """
 import argparse
 import struct
@@ -12,6 +13,7 @@ from pathlib import Path
 import vulkan as vk
 
 ATLAS = 736
+STARTER_SIZE = 512  # 500 cells at 1 km, plus the cubic filter and a margin.
 SIZE = 704
 STEPS = 48
 GRID = 512  # DefaultDioramaConfig.tres, 256 m basin at 0.5 m per hydraulic cell
@@ -190,15 +192,37 @@ def solve(directory, seeds, wide, stack, sandbox=None):
         bake(submit, raw, directory / f"{seed}.bin")
 
 
+def pack_starters(directory, seeds, destination):
+    """Write records of a little-endian seed followed by the central R16F tile."""
+    order = [int(value) for value in (directory / "starters.txt").read_text().splitlines()]
+    if len(order) != 16 or len(set(order)) != len(order):
+        raise ValueError("Expected 16 distinct PICO starters")
+    crop = (ATLAS - STARTER_SIZE) // 2
+    with destination.open("wb") as bank:
+        for slot, seed in enumerate(order):
+            if seed not in seeds or not 100000 <= seed <= 999999 or seed % 8 != slot % 8:
+                raise ValueError(f"Missing or misplaced PICO starter {seed}")
+            raw = (directory / f"{seed}.bin").read_bytes()
+            if len(raw) != ATLAS * ATLAS * 2:
+                raise ValueError(f"Invalid PICO starter atlas {seed}")
+            bank.write(struct.pack("<I", seed))
+            for row in range(crop, crop + STARTER_SIZE):
+                offset = (row * ATLAS + crop) * 2
+                bank.write(raw[offset:offset + STARTER_SIZE * 2])
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
     parser.add_argument("seeds", nargs="*", type=int)
     parser.add_argument("--wide", action="store_true")
     parser.add_argument("--sandbox", type=Path)
+    parser.add_argument("--starters", type=Path)
     args = parser.parse_args()
     targets = args.seeds or sorted(int(p.stem) for p in args.directory.glob("*.params"))
     if not targets:
         parser.error("No .params files")
     with ExitStack() as resources:
         solve(args.directory, targets, args.wide, resources, args.sandbox)
+    if args.starters:
+        pack_starters(args.directory, targets, args.starters)

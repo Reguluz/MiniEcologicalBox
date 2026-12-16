@@ -29,6 +29,7 @@ var guide := FieldGuide.new()
 var current: Dictionary
 var paused := false
 var busy := false
+var _world_ready := false
 var _age_time := 0.0
 var _flight_time := 0.0
 var _anim_time := 0.0
@@ -73,7 +74,8 @@ func _start_world() -> void:
 		var saved: Variant = prefs.get_value("eco", "meters", span)
 		if saved is int:
 			span = World.Terrain.valid_span(saved)
-	_request(_roll(), span, 0)
+	# The first model must be playable before any device-side compute dispatch.
+	_request(World.starter_seed(_rng), span, 0)
 
 
 func _roll() -> int:
@@ -176,6 +178,10 @@ func _published(revision: int, success: bool) -> void:
 		if prefs.save(SETTINGS) != OK:
 			push_warning("Could not save the ecobox scale.")
 	_refresh()
+	# The native model swap alone does not prove its ACK reached the game.
+	if _bridge and not _world_ready:
+		_world_ready = true
+		_bridge.call("world_ready")
 
 
 func _fail() -> void:

@@ -28,7 +28,7 @@ internal class EcoboxCache(cacheDir: File, private val session: Long) {
             "Expected a complete GLB 2 file"
         }
         directory.mkdirs()
-        val tmp = File.createTempFile("stage-", ".tmp", directory)
+        val tmp = File.createTempFile("$session-stage-", ".tmp", directory)
         try {
             tmp.writeBytes(bytes)
             Files.move(tmp.toPath(), file(revision).toPath(), StandardCopyOption.ATOMIC_MOVE)
@@ -38,7 +38,12 @@ internal class EcoboxCache(cacheDir: File, private val session: Long) {
     }
 
     fun clear() {
-        directory.listFiles()?.forEach { it.delete() }
+        // A slow Vulkan shutdown can overlap a compatibility startup. Only
+        // remove this session's files and stale leftovers from previous runs.
+        val stale = System.currentTimeMillis() - 24 * 60 * 60 * 1000L
+        directory.listFiles()?.forEach {
+            if (it.name.startsWith("$session-") || it.lastModified() < stale) it.delete()
+        }
     }
 }
 
