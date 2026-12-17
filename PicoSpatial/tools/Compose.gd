@@ -30,7 +30,8 @@ func _compose() -> bool:
 		return false
 	stage.name = "Ecobox"
 	stage.set_script(Game)
-	stage.set_meta("pico_window_title", "InModifiedYear")
+	# The Android launcher and the spatial window both use this title.
+	stage.set_meta("pico_window_title", "迷你生态盒")
 	stage.set_meta("pico_track_changes", true)
 	stage.set_meta("pico_window_size_m", Game.TableView.WINDOW)
 	var bridge := _add(stage, Node.new(), "PicoSpatialRuntime")

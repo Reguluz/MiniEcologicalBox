@@ -665,6 +665,7 @@ func _run() -> void:
 	_check(initial_glb.append_from_file(OS.get_cmdline_user_args()[1], state) == OK, "Invalid initial GLB")
 	_check_materials(initial_glb, state)
 	var manifest: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(OS.get_cmdline_user_args()[0]))
+	_check(manifest.window.title == "迷你生态盒", "Incorrect PICO application title")
 	var entry: String = ProjectSettings.get_setting("application/run/main_scene")
 	_check(entry == manifest.runtime_scene, "Runtime entry does not match spatial scene")
 	_check(ProjectSettings.get_setting("application/run/max_fps", 0) == 0, "Desktop frame cap in Android pack")

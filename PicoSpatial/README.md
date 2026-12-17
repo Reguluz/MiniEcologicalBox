@@ -1,6 +1,6 @@
-# InModifiedYear · PICO 随机生态盒
+# 迷你生态盒 · PICO
 
-v0.8.0（版本号 9）面向 PICO Space Pro 的 PICO OS 6，支持共享空间和全空间。开发包包含 ARM64 和 x86-64 运行库，最低 Android API 35。应用 ID 为 `com.inmodifiedyear.pico`。APK 使用 Android 调试密钥签名。
+v0.8.1（版本号 10）面向 PICO Space Pro 的 PICO OS 6，支持共享空间和全空间。开发包包含 ARM64 和 x86-64 运行库，最低 Android API 35。应用 ID 为 `com.inmodifiedyear.pico`。APK 使用 Android 调试密钥签名。
 
 ## 观察与操作
 
