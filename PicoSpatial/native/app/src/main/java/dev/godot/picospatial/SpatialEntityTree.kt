@@ -32,6 +32,8 @@ internal class SpatialEntityTree : Closeable {
     private val boxes = mutableMapOf<String, HitBox>()
     private val legacyParts = mutableListOf<Entity>()
     private val anchors = mutableMapOf<String, Entity>()
+    private val caps = mutableMapOf<String, ButtonCap>()
+    var pointerRouter: SpatialPointerRouter? = null
     private val landscapeId = "Tilt/Turntable/Landscape"
     private var landscape: Entity? = null
     private val surfaces = mutableMapOf<String, MutableList<Surface>>()
@@ -54,7 +56,7 @@ internal class SpatialEntityTree : Closeable {
     suspend fun populate(scene: SpatialScene, loadGlb: (suspend (String) -> Entity)? = null) {
         inputs = SpatialInputs(scene.nodes)
         for (node in scene.nodes) {
-            val parent = node.parent?.let(anchors::getValue) ?: root
+            val parent = node.parent?.let { caps[it]?.entity ?: anchors.getValue(it) } ?: root
             val anchor = Entity()
             attach(parent, anchor)
             anchors[node.id] = anchor
@@ -63,8 +65,17 @@ internal class SpatialEntityTree : Closeable {
             val rotation = node.rotation
             anchor.components.set(TransformComponent(node.position.vector(),
                 Quat(rotation[0], rotation[1], rotation[2], rotation[3]), node.scale.vector()))
-            val (owner, dragOwner) = inputs.owners(node.id)
+            val targets = inputs.owners(node.id)
+            val (owner, dragOwner) = targets
             if (node.hitBox != null) boxes[node.id] = node.hitBox
+            // Move artwork as a unit, including the active label and any
+            // indicators. Never animate the collider or a slider's track.
+            val artwork = if (node.hitBox != null && targets.pressTarget == node.id) {
+                val child = Entity()
+                attach(anchor, child)
+                caps[node.id] = ButtonCap(child, dragOwner != null)
+                child
+            } else anchor
             val visual = when (val mesh = node.mesh) {
                 is SceneMesh.Box -> createBox(mesh)
                 is SceneMesh.Glb -> {
@@ -78,7 +89,7 @@ internal class SpatialEntityTree : Closeable {
                 }
                 null -> continue
             }
-            attach(anchor, visual)
+            attach(artwork, visual)
             if (node.id == landscapeId) {
                 require(owner == null && dragOwner == null) { "Landscape input must be on the turntable base" }
                 landscape = visual
@@ -188,11 +199,29 @@ internal class SpatialEntityTree : Closeable {
         return owners.tap == id || owners.drag == id
     }
 
+    fun press(id: String, down: Boolean) {
+        caps[id]?.press(down)
+    }
+
+    fun cancelInput() {
+        pointerRouter?.cancel()
+        for (cap in caps.values) cap.reset()
+    }
+
+    private fun setVisible(id: String, visible: Boolean) {
+        if (!inputs.setVisible(id, visible)) return
+        // A panel may close and reopen before another pointer event arrives.
+        // Invalidate its old capture immediately, even if the button itself
+        // retained its local visible flag.
+        pointerRouter?.cancelHidden()
+        for ((button, cap) in caps) if (cap.active && !isInputTarget(button)) cap.reset()
+    }
+
     fun tap(target: Entity?, session: RuntimeSession?): Tap? = tapTarget(target)?.let { tapById(it, session) }
 
     fun tapById(id: String, session: RuntimeSession?): Tap? {
         val hit = id.takeIf { inputs.active(it)?.tap == it } ?: return null
-        // The game animates taps. Replacing a button's material would hide its label.
+        // The cap gives immediate feedback without replacing the label's material.
         if (session != null) {
             session.tap(hit)
             return Tap(hit, null)
@@ -241,7 +270,7 @@ internal class SpatialEntityTree : Closeable {
             transform.setPosition(node.position.vector()).setQuaternion(Quat(r[0], r[1], r[2], r[3]))
                 .setScaleVector(node.scale.vector())
             anchor.enabled = node.visible
-            inputs.setVisible(node.id, node.visible)
+            setVisible(node.id, node.visible)
         }
     }
 
@@ -267,7 +296,7 @@ internal class SpatialEntityTree : Closeable {
             if (update.has("visible")) {
                 val visible = update.flag("visible", true)
                 anchor.enabled = visible
-                inputs.setVisible(id, visible)
+                setVisible(id, visible)
             }
             if (!loggedRuntimeTransform) {
                 Log.i("GodotSpatial", "Applied Godot transform node_id=${update.string("id")} position=$position")
@@ -277,6 +306,9 @@ internal class SpatialEntityTree : Closeable {
     }
 
     override fun close() {
+        cancelInput()
+        pointerRouter = null
+        caps.clear()
         if (root.valid) root.destroy()
         anchorIds.clear()
         legacyParts.clear()

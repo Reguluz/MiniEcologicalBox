@@ -85,10 +85,26 @@ func generate(seed_value: int, meters: int, field: MasterHeight, latitude_overri
 	else:
 		_surf.clear()
 	_walls(mesh)
-	# The returned surfaces own the vertex buffers. Drop only scratch data.
-	_height.clear()
-	_coast.clear()
+	# Retain the heights and shoreline lookup for live latitude changes.
 	return mesh
+
+
+func change_latitude(seed_value: int, degrees: int, ground: Array) -> void:
+	# Latitude changes temperature and land colour, never the landform,
+	# bathymetry, water, wall stratigraphy, runoff or triangle topology.
+	_climate(seed_value, Climate.roll(seed_value), degrees)
+	for z in STRIDE:
+		for x in STRIDE:
+			var i := z * STRIDE + x
+			if _height[i] > 0.0:
+				_shade(x, z, i)
+	for edge: int in _coast:
+		var a := edge >> 16
+		var dry := a if _height[a] > 0.0 else edge & 0xffff
+		var k := _coast[edge]
+		_paint[k] = _beach_color(dry)
+		_paint[k + 1] = _paint[k]
+	ground[0][Mesh.ARRAY_COLOR] = _paint
 
 
 # Trace only submerged neighbours from the open edges. Inland hollows and
@@ -283,9 +299,24 @@ func local_temperature(surface_y: float, uv: Vector2) -> float:
 	return temperature - 0.65 * (surface_y - SEA) / _height_scale(uv - Vector2(0.5, 0.5))
 
 
+static func temperature_at(degrees: int) -> float:
+	return 29.0 - 52.0 * (1.0 - cos(deg_to_rad(degrees)))
+
+
+static func biome_at(degrees: int, rain: float) -> String:
+	var temp := temperature_at(degrees)
+	if temp < -3.0:
+		return "tundra"
+	if temp < 6.0:
+		return "alpine"
+	if rain < 0.24:
+		return "arid"
+	return "rainforest" if temp > 21.0 and rain > 0.63 else "temperate"
+
+
 func _climate(seed_value: int, climate: Dictionary, latitude_override: int) -> void:
 	latitude = climate.latitude if latitude_override == 999 else clampi(latitude_override, -80, 80)
-	temperature = 29.0 - 52.0 * (1.0 - cos(deg_to_rad(latitude)))
+	temperature = temperature_at(latitude)
 	wind = climate.wind
 	rainfall = climate.rainfall
 	salinity = climate.salinity
@@ -294,21 +325,13 @@ func _climate(seed_value: int, climate: Dictionary, latitude_override: int) -> v
 	_noise.frequency = 1.0
 	_noise.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
 	_noise.fractal_type = FastNoiseLite.FRACTAL_NONE
-	if temperature < -3.0:
-		biome = "tundra"
-		_palette("c3b59e", "a6b6a0", "779884", "a1a5a9")
-	elif temperature < 6.0:
-		biome = "alpine"
-		_palette("cfb997", "a3b77e", "73977a", "a1a4a5")
-	elif rainfall < 0.24:
-		biome = "arid"
-		_palette("d7c39e", "c4b882", "9ea16a", "aca99e")
-	elif temperature > 21.0 and rainfall > 0.63:
-		biome = "rainforest"
-		_palette("cdba95", "a1be78", "669260", "a2a5a1")
-	else:
-		biome = "temperate"
-		_palette("d4c09c", "acbf7b", "7a9e61", "a6a6a0")
+	biome = biome_at(latitude, rainfall)
+	match biome:
+		"tundra": _palette("c3b59e", "a6b6a0", "779884", "a1a5a9")
+		"alpine": _palette("cfb997", "a3b77e", "73977a", "a1a4a5")
+		"arid": _palette("d7c39e", "c4b882", "9ea16a", "aca99e")
+		"rainforest": _palette("cdba95", "a1be78", "669260", "a2a5a1")
+		_: _palette("d4c09c", "acbf7b", "7a9e61", "a6a6a0")
 
 
 func _palette(dry: String, meadow: String, canopy: String, stone: String) -> void:
@@ -388,10 +411,14 @@ func _shore(a: int, b: int) -> int:
 		_height.append(0.0)
 	_normal.append(_normal[dry])
 	_normal.append(Vector3.UP)
-	var beach := 1.0 - smoothstep(0.22, 0.60, _samples[dry].w)
-	_paint.append(_paint[dry].lerp(_linear(Color("deceb0")), beach * 0.69))
+	_paint.append(_beach_color(dry))
 	_paint.append(_paint[k])
 	return k
+
+
+func _beach_color(dry: int) -> Color:
+	var beach := 1.0 - smoothstep(0.22, 0.60, _samples[dry].w)
+	return _paint[dry].lerp(_linear(Color("deceb0")), beach * 0.69)
 
 
 func _shade(x: int, z: int, i: int) -> void:

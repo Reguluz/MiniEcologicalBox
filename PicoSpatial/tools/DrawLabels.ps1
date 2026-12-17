@@ -111,7 +111,7 @@ Draw-Shape $cream (32,23, 2068,23, 2068,277, 32,277)
 Draw-Label '种子' 292 214 135 54 $ink -regular
 Draw-Stroke '#DFD7C5' 4 899 50 899 250
 Draw-Stroke '#DFD7C5' 4 1458 50 1458 250
-Draw-Label '单手拖动底座' 1552 214 445 54 $ink -regular
+Draw-Label '双手捏合缩放' 1552 214 445 54 $ink -regular
 Save-Panel 'Header'
 
 New-Panel 540 84 $cream
@@ -148,15 +148,12 @@ foreach ($i in 0..16) {
     Draw-Label $label 75 81 252 93 '#7F9D91' -regular
     Save-Panel "Tick$i"
 }
-New-Panel 1200 195 $cream
-Draw-Label '拖动滑块调整纬度' 162 97 900 109 $ink -regular
-Save-Panel 'LatHelp'
 foreach ($move in @(@('LatLess','南'), @('LatMore','北'))) {
     New-Panel 310 225 $mint
     Draw-Label $move[1] 96 112 135 122 $ink
     Save-Panel $move[0]
 }
-foreach ($action in @(@('Cancel','取消',$mint), @('Apply','应用',$gold))) {
+foreach ($action in @(@('Restore','还原',$mint), @('Done','完成',$gold))) {
     New-Panel 580 210 $action[2]
     Draw-Label $action[1] 185 105 215 105 $ink
     Save-Panel $action[0]
@@ -297,10 +294,19 @@ foreach ($mode in @(@('Rotate','旋转'), @('Pan','平移'), @('Out','缩小'), 
 New-Panel 640 250 $gold
 Draw-Label '视角复位' 121 125 398 97 $ink
 Save-Panel 'Center'
-New-Panel 1380 250 $cream
-Draw-Label '双手捏住底座' 447 75 505 75 $ink
-Draw-Label '拉开放大  ·  合拢缩小  ·  同向平移' 124 175 1132 64 $ink -regular
-Save-Panel 'Hands'
+New-Panel 860 250 '#426753'
+foreach ($x in @(88,142)) {
+    foreach ($y in @(75,125,175)) { Draw-Disc $cream $x $y 12 }
+}
+Draw-Label '拖动界面' 250 125 516 111 $cream
+Save-Panel 'Handle'
+New-Panel 470 250 $cream
+$turn = [Pen]::new([ColorTranslator]::FromHtml($ink), 11)
+$canvas.DrawArc($turn, 52, 69, 111, 111, -116, 295)
+$turn.Dispose()
+Draw-Shape $ink (35,60, 38,126, 101,95)
+Draw-Label '归位' 206 125 221 97 $ink
+Save-Panel 'Home'
 . "$PSScriptRoot\DrawBook.ps1"
 $font.Dispose()
 $fonts.Dispose()

@@ -4,6 +4,7 @@ extends RefCounted
 
 const LIBRARY = preload("res://Generated/Biota.res")
 const Terrain = preload("res://Ecobox/Terrain.gd")
+const Fauna = preload("res://Ecobox/Fauna.gd")
 const WIDTH := Terrain.WIDTH
 # Budget triangle corners rather than unique points, keeping the same
 # visibility and density as the original unindexed geometry.
@@ -18,6 +19,8 @@ var _colors := PackedColorArray()
 var _indices := PackedInt32Array()
 var _occupied := {}
 var _species := {}
+var _animals := {}
+var _moving_corners := 0
 var _shadow := PackedFloat32Array()
 var _grid: int
 var _land
@@ -41,9 +44,10 @@ static func bird_mesh(eagle: bool) -> ArrayMesh:
 	return mesh
 
 
-static func populate(land, terrain: Array, seed_value: int, meters: int, age: int, species: Dictionary) -> Array:
+static func populate(land, terrain: Array, seed_value: int, meters: int, age: int, species: Dictionary, animals: Dictionary) -> Array:
 	var habitat = new()
 	habitat._species = species
+	habitat._animals = animals
 	return habitat._build(land, terrain, seed_value, meters, clampi(age, 0, 2))
 
 
@@ -101,7 +105,7 @@ func _shade(uv: Vector2, radius: float, strength: float) -> void:
 				_shadow[i] = maxf(_shadow[i], strength * (1.0 - dist) * (1.0 - dist))
 
 
-func _reserve(uv: Vector2, radius: float) -> bool:
+func _reserve(uv: Vector2, radius: float, commit := true) -> bool:
 	var pos := uv * WIDTH
 	var cell := Vector2i(pos / BIN)
 	for dz in range(-1, 2):
@@ -112,10 +116,16 @@ func _reserve(uv: Vector2, radius: float) -> bool:
 			for item: Vector3 in _occupied[key]:
 				if pos.distance_squared_to(Vector2(item.x, item.y)) < (radius + item.z) ** 2:
 					return false
+	if commit:
+		_occupy(pos, radius)
+	return true
+
+
+func _occupy(pos: Vector2, radius: float) -> void:
+	var cell := Vector2i(pos / BIN)
 	if not _occupied.has(cell):
 		_occupied[cell] = []
 	_occupied[cell].append(Vector3(pos.x, pos.y, radius))
-	return true
 
 
 func _random_uv(margin: float) -> Vector2:
@@ -130,7 +140,7 @@ func _place(key: String, uv: Vector2, y: float, size: float, turn: Basis, tint :
 	var model: Dictionary = _models[key]
 	var points: PackedVector3Array = model.points
 	var indices: PackedInt32Array = model.indices
-	if _indices.size() + indices.size() > MAX_CORNERS:
+	if _indices.size() + _moving_corners + indices.size() > MAX_CORNERS:
 		return false
 	var start := _points.size()
 	for index in indices:
@@ -159,6 +169,51 @@ func _footing(uv: Vector2, span: float) -> Vector3:
 	return Vector3(-dx, 2.0 * span, -dz).normalized()
 
 
+func _passable(site: Vector4, kind: String, shore: bool) -> bool:
+	if shore:
+		var depth: Vector4 = _models[kind].depth
+		return site.y >= depth.x and site.y <= depth.w
+	return site.y <= 0.0 and site.w <= 0.19 and site.x <= 0.23
+
+
+# Worker-only. Certify a short local path at sub-cell spacing, then reserve
+# the swept footprint before placing rocks, plants or the rest of the herd.
+# Never retain a Terrain reference in a published world.
+func _route(kind: String, shore: bool, uv: Vector2, yaw: float, size: float) -> Dictionary:
+	var radius := 0.019 * _scale
+	var sink := size * (0.14 if kind == "sea_otter" else (0.065 if shore else 0.018))
+	var stride := Terrain.PITCH * 0.45
+	var steps := ceili(size * (2.2 if kind == "sea_otter" else 1.6) / stride)
+	var best := PackedVector3Array()
+	var normals := PackedVector3Array()
+	var heading := yaw
+	for turn: float in [0.0, 1.26, -1.26, 2.51, -2.51]:
+		var direction := Vector2.from_angle(-yaw - turn) * (stride / WIDTH)
+		var path := PackedVector3Array()
+		var footing := PackedVector3Array()
+		for i in steps + 1:
+			var p := uv + direction * i
+			var site: Vector4 = _land.sample(p)
+			if i > 0 and (p.x < 0.05 or p.x > 0.95 or p.y < 0.05 or p.y > 0.95 or
+					not _passable(site, kind, shore) or not _reserve(p, radius, false)):
+				break
+			var normal := Vector3.UP if shore else _footing(p, 0.006 * _scale)
+			if normal.y < 0.85:
+				break
+			path.append(_at(p, site.x - sink))
+			footing.append(normal)
+		if path.size() > best.size():
+			best = path
+			normals = footing
+			heading = yaw + turn
+		if best.size() == steps + 1:
+			break
+	for point: Vector3 in best:
+		_occupy(Vector2(point.x, point.z) + Vector2.ONE * (WIDTH * 0.5), radius)
+	return {"kind": kind, "points": best, "normals": normals, "size": size, "yaw": heading,
+			"length": (best.size() - 1) * stride, "phase": fposmod(uv.dot(Vector2(17.3, 29.7)), TAU)}
+
+
 func _fauna() -> void:
 	var species := "sika_deer"
 	if _land.biome == "arid":
@@ -179,27 +234,28 @@ func _fauna() -> void:
 			if uv.x < 0.06 or uv.x > 0.94 or uv.y < 0.06 or uv.y > 0.94:
 				continue
 			var site: Vector4 = _land.sample(uv)
-			var normal := Vector3.UP
-			if shore:
-				if site.y < _models[kind].depth.x or site.y > _models[kind].depth.w:
-					continue
-			elif site.y > 0.0 or site.w > 0.19 or site.x > 0.23:
+			if not _passable(site, kind, shore):
 				continue
-			else:
-				normal = _footing(uv, 0.006 * _scale)
-				if normal.y < 0.85:
-					continue
-			if not _reserve(uv, 0.019 * _scale):
+			if not shore and _footing(uv, 0.006 * _scale).y < 0.85:
+				continue
+			if not _reserve(uv, 0.019 * _scale, false):
 				continue
 			if count == 0:
 				family = uv
 			var size := (0.023 if shore else 0.027) * _scale * (0.75 if count == 1 else 1.0)
 			var yaw := heading + _rng.randf_range(-0.5, 0.5)
+			var route := _route(kind, shore, uv, yaw, size)
 			if count <= _growth or (count == 1 and not shore):
-				var sink := size * (0.14 if kind == "sea_otter" else (0.065 if shore else 0.018))
-				var pose := Basis(Quaternion(Vector3.UP, normal)) * Basis(Vector3.UP, yaw)
-				_place(kind, uv, site.x - sink, size, pose)
-				_shade(uv, size * 0.56, 0.54)
+				_animals[kind + str(count)] = route
+				_moving_corners += _models[kind].indices.size()
+				if not _species.has(kind):
+					_species[kind] = PackedVector3Array()
+				_species[kind].append(route.points[0])
+				# Soft ground occlusion along the path, without a dark, stationary
+				# silhouette left behind when the animal walks away.
+				if not shore:
+					for point: Vector3 in route.points:
+						_shade(Vector2(point.x, point.z) / WIDTH + Vector2.ONE * 0.5, size * 0.43, 0.15)
 			count += 1
 			if count == (2 if shore else 3):
 				break

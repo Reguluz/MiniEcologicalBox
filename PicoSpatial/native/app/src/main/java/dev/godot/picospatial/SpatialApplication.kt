@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -16,6 +17,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -83,6 +85,12 @@ private fun SceneVolume() {
     DisposableEffect(Unit) {
         onDispose { mountedScene?.close() }
     }
+    // Losing focus releases any previous hand without disabling a visible
+    // shared volume. Its next down event still works while STARTED.
+    val focused = LocalWindowInfo.current.isWindowFocused
+    LaunchedEffect(focused) {
+        if (!focused) mountedScene?.tree?.cancelInput()
+    }
     DisposableEffect(mountedScene, token, lifecycle) {
         val mounted = mountedScene
         val live = if (mounted != null && token != null) connectPreview(token, mounted) else null
@@ -99,7 +107,10 @@ private fun SceneVolume() {
             bridge?.setActive(visible)
         }
         Log.i(TAG, "Volume mounted=${mounted != null} lifecycle=${lifecycle.currentState}")
-        val observer = LifecycleEventObserver { _, _ -> syncVisibility() }
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP) mounted?.tree?.cancelInput()
+            syncVisibility()
+        }
         lifecycle.addObserver(observer)
         syncVisibility()
         onDispose {
@@ -131,28 +142,39 @@ private fun SceneVolume() {
                         }
                     },
                     transform = { runtime?.transformTable(it) },
+                    feedback = { id, pressed -> mounted.tree.press(id, pressed) },
                 )
                 var firstDown = true
                 // One recognizer arbitrates taps, sliders and tray gestures. It
                 // never requires a matching up UUID or a system TAP verdict.
-                detectSpatialPointerEvent(context, targetedToEntity = null) { pointers ->
-                    router.update(pointers.map { pointer ->
-                        val down = pointer.isDownEvent()
-                        val hit = if (down) {
-                            val entity = pointer.targetedEntity
-                            val tree = mounted.tree
-                            SpatialInputs.Owners(tree.tapTarget(entity), tree.dragTarget(entity)).also {
-                                if (firstDown) {
-                                    Log.i(TAG, "First spatial down: entity=${entity?.id} tap=${it.tap} drag=${it.drag}")
-                                    firstDown = false
+                try {
+                    detectSpatialPointerEvent(context, targetedToEntity = null) { pointers ->
+                        // Live preview may have replaced the tree since the last down.
+                        val tree = mounted.tree
+                        tree.pointerRouter = router
+                        router.update(pointers.map { pointer ->
+                            val down = pointer.isDownEvent()
+                            val hit = if (down) {
+                                val entity = pointer.targetedEntity
+                                SpatialInputs.Owners(tree.tapTarget(entity), tree.dragTarget(entity)).also {
+                                    if (firstDown) {
+                                        Log.i(TAG, "First spatial down: entity=${entity?.id} tap=${it.tap} drag=${it.drag}")
+                                        firstDown = false
+                                    }
                                 }
-                            }
-                        } else null
-                        val p = pointer.position3D
-                        val point = TableGesture.Contact(pointer.pointerId.value,
-                            meters(p.x), meters(-p.y), if (p.z.isFinite()) meters(p.z) else 0f)
-                        SpatialPointerRouter.Pointer(point, down, pointer.isUpEvent(), pointer.pressed, hit)
-                    })
+                            } else null
+                            val p = pointer.position3D
+                            val point = TableGesture.Contact(pointer.pointerId.value,
+                                meters(p.x), meters(-p.y), if (p.z.isFinite()) meters(p.z) else 0f)
+                            SpatialPointerRouter.Pointer(point, down, pointer.isUpEvent(), pointer.pressed, hit)
+                        })
+                    }
+                } finally {
+                    val tree = mounted.tree
+                    if (tree.pointerRouter === router) {
+                        tree.cancelInput()
+                        tree.pointerRouter = null
+                    }
                 }
             },
             initial = { content, _ ->

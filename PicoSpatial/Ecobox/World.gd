@@ -34,18 +34,25 @@ func prepare(world_seed: int, meters: int, age: int, native: bool, latitude_over
 		if world_seed != _seed and not _atlas.generate(world_seed):
 			return {}
 	var latitude: int = Terrain.Climate.roll(world_seed).latitude if latitude_override == 999 else latitude_override
-	if world_seed != _seed or meters != _span or _land.latitude != latitude:
+	if world_seed != _seed or meters != _span:
 		_land = Terrain.new()
 		_ground = _land.generate(world_seed, meters, _atlas, latitude)
 		_seed = world_seed
 		_span = meters
+	elif _land.latitude != latitude:
+		_land.change_latitude(world_seed, latitude, _ground)
 	var species := {}
-	var surfaces := Habitat.populate(_land, _ground, world_seed, meters, age, species)
+	var fauna := {}
+	var surfaces := Habitat.populate(_land, _ground, world_seed, meters, age, species, fauna)
 	var summit := Terrain.SEA
+	for route: Dictionary in fauna.values():
+		for point: Vector3 in route.points:
+			summit = maxf(summit, point.y + route.size * 1.1)
 	for surface: Array in surfaces:
 		for point: Vector3 in surface[Mesh.ARRAY_VERTEX]:
 			summit = maxf(summit, point.y)
 	var result := {
+		"fauna": fauna,
 		"sightings": FieldGuide.sightings(species),
 		"acoustics": Soundscape.scan(_land, species, world_seed),
 		"surf": _land.surf_zones(), "swells": _land.swells,

@@ -11,6 +11,7 @@
             <meta-data android:name="pico.spatial.windowcontainer.style" android:value="${windowStyle}" />
             <meta-data android:name="pico.spatial.windowcontainer.defaultsize" android:value="${volumeSize}" />
             <meta-data android:name="pico.spatial.windowcontainer.defaultsize.unit" android:value="meters" />
+            <meta-data android:name="pico.spatial.windowcontainer.volumealignment" android:value="0" />
             <meta-data android:name="pico.spatial.windowcontainer.worldscaletype" android:value="2" />
             <meta-data android:name="pico.spatial.windowcontainer.materialbackground" android:value="0" />
         </activity>

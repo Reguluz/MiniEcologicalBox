@@ -274,7 +274,7 @@ func _check_materials(document: GLTFDocument, state: GLTFState) -> void:
 		if game:
 			for key in ["Mixer", "Latitude", "Book"]:
 				var panel: Node3D = game.get_node(key)
-				var distance := panel.global_basis.z.dot(panel.global_position - game.table.global_position)
+				var distance := panel.global_basis.z.normalized().dot(panel.global_position - game.table.global_position)
 				_check(sqrt(radius) < distance - 0.013, "Rotated landscape could intersect " + key)
 	scene.free()
 
@@ -313,6 +313,11 @@ func _receive(accept := true) -> int:
 	await process_frame
 	await process_frame
 	_check(not game.busy, "Controls did not recover after publication")
+	for body: Node3D in game.table.get_node("Fauna").get_children():
+		var visible: bool = game.current.fauna.has(String(body.name))
+		var id := "Tilt/Turntable/Fauna/" + String(body.name)
+		_check(body.visible == visible and bridge.states[id].visible == visible, "Stale animal " + id)
+	_check(not bridge.states["Controls/Shuffle/Disabled"].visible, "Controls stayed disabled after publication")
 	_check(not bridge.states["Header/Status/Busy"].visible, "Generation indicator stayed visible")
 	if not accept:
 		_check(game.guide._first == previous_sightings, "Failed replacement unlocked species")
@@ -340,11 +345,64 @@ func _receive(accept := true) -> int:
 	return hash(bytes)
 
 
+func _check_dock(limit: Vector3) -> void:
+	var view: Transform3D = game.table.global_transform
+	var start: Vector3 = game.dock.position
+	var controls := {}
+	for id: String in game.PanelDock.PANELS:
+		controls[id] = game.get_node(id).position
+	var move := Vector3(0.11, 0.09, -0.03)
+	bridge.entity_tapped.emit("Controls/Volume")
+	bridge.entity_dragged.emit("Dock/Handle", PackedFloat32Array([move.x, move.y, move.z]))
+	await process_frame
+	await process_frame
+	_check(bridge.states["Controls/Volume/Active"].visible, "No active audio tab")
+	for id: String in controls:
+		_check(game.get_node(id).position.is_equal_approx(controls[id] + move), "Dock lost " + id)
+		if game.get_node(id).visible:
+			_check(is_equal_approx(bridge.states[id].position[0], game.get_node(id).position.x), "Stale dock " + id)
+	_check(game.get_node("Dock/Handle").position.is_equal_approx(game.PanelDock.HANDLE), "Handle drifted")
+	game.dock.advance(1.0)
+	var saved = game.PanelDock.new(game)
+	saved.restore()
+	_check(saved.position.is_equal_approx(start + move), "Dock location not saved")
+	for sign_value in [-1, 1]:
+		game.dock.move(Vector3.ONE * sign_value * 5.0)
+		_check_panels(limit)
+	_check(view.is_equal_approx(game.table.global_transform), "Moving UI moved the tray")
+	bridge.entity_tapped.emit("Dock/Home")
+	bridge.entity_tapped.emit("Controls/Volume")
+	_check(game.dock.position.is_equal_approx(start) and not game.get_node("Controls/Volume/Active").visible,
+			"Dock reset or tab feedback failed")
+
+
+func _check_fauna() -> void:
+	var group: Node3D = game.table.get_node("Fauna")
+	_check(group.get_child_count() == 13 and not game.current.fauna.is_empty(), "Missing animal pool")
+	var visible := 0
+	for body: Node3D in group.get_children():
+		if body.visible:
+			visible += 1
+			var pose := body.transform
+			game._flight_time += 0.61
+			game._animate_sky()
+			_check(not body.transform.is_equal_approx(pose), "Stationary animal " + body.name)
+			await process_frame
+			await process_frame
+			_check(bridge.states["Tilt/Turntable/Fauna/" + String(body.name)].visible, "Animal not sent")
+	_check(visible == game.current.fauna.size(), "Stale animal poses")
+
+
 func _check_navigation(limit: Vector3) -> void:
 	var view = game.view
 	var tilt: Node3D = game.get_node("Tilt")
 	var sky: Node3D = game.get_node("Sky")
 	var home := tilt.transform
+	var home_sky := sky.transform
+	var base_y: float = home.origin.y - 0.036 * game.view.zoom
+	_check(limit.is_equal_approx(Vector3(0.61, 0.38, 0.72)) and is_zero_approx(view.pitch)
+			and is_zero_approx(view.yaw) and is_equal_approx(base_y, -limit.y + 0.008)
+			and is_equal_approx(view.zoom, 1.18), "Spatial launch must be level and aligned to the floor")
 	var controls: Transform3D = game.get_node("Controls").transform
 	var revision := bridge.revision
 	var world: Dictionary = game.current.duplicate()
@@ -357,22 +415,26 @@ func _check_navigation(limit: Vector3) -> void:
 	_check(is_equal_approx(view.yaw, game.FIRST_ROTATION + 0.3) and
 			is_equal_approx(view.pitch, game.FIRST_TILT + 0.06), "One-hand turn or pitch")
 	bridge.entity_tapped.emit("View/Center")
-	bridge.table_transformed.emit(PackedFloat32Array([0.032, 0.016, -0.05, 1.16, 0.42]))
+	bridge.table_transformed.emit(PackedFloat32Array([0.032, 0.016, -0.05, 1.05, 0.18]))
 	await process_frame
-	_check(is_equal_approx(tilt.scale.x, 1.16) and is_equal_approx(sky.scale.x, 1.16) and
-			is_equal_approx(view.yaw, game.FIRST_ROTATION + 0.42) and
-			tilt.position.is_equal_approx(home.origin + Vector3(0.032, 0.016, -0.05)), "Combined pinch/turn/pan")
-	_check(is_equal_approx(bridge.states.Tilt.scale[0], 1.16) and
-			is_equal_approx(bridge.states.Sky.scale[0], 1.16), "Missing spatial view update")
+	var size: float = game.TableView.HOME_ZOOM * 1.05
+	_check(is_equal_approx(tilt.scale.x, size) and is_equal_approx(sky.scale.x, 0.82 * size) and
+			is_equal_approx(view.yaw, game.FIRST_ROTATION + 0.18) and
+			tilt.position.is_equal_approx(home.origin + Vector3(0.032, 0.016 + (size - 1.18) * 0.036, -0.05)),
+			"Combined pinch/turn/pan")
+	_check(is_equal_approx(bridge.states.Tilt.scale[0], size) and
+			is_equal_approx(bridge.states.Sky.scale[0], 0.82 * size), "Missing spatial view update")
 	var pose := tilt.transform
 	for invalid in [[1.0], [0, 0, 0, NAN, 0], [0, 0, 0, 0, 0], [INF, 0, 0, 1, 1], [0, 0, 0, 1, INF]]:
 		bridge.table_transformed.emit(PackedFloat32Array(invalid))
 	_check(tilt.transform == pose, "Malformed pointer event reached the view")
 	for zoom_button in ["View/In", "View/Out"]:
+		bridge.entity_tapped.emit("View/Center")
 		for repeat in 19:
 			bridge.entity_tapped.emit(zoom_button)
 		var expected: float = game.TableView.MAX_ZOOM if zoom_button == "View/In" else game.TableView.MIN_ZOOM
-		_check(is_equal_approx(view.zoom, expected), "Zoom limit " + zoom_button)
+		_check(is_equal_approx(view.zoom, expected) and game.get_node(zoom_button + "/Disabled").visible,
+				"Zoom limit " + zoom_button)
 		for sign_x in [-1.0, 1.0]:
 			for sign_y in [-1.0, 1.0]:
 				for sign_z in [-1.0, 1.0]:
@@ -384,9 +446,9 @@ func _check_navigation(limit: Vector3) -> void:
 								for z in [-0.337, 0.337]:
 									var p: Vector3 = game.table.to_global(Vector3(x, y, z))
 									_check(p.abs().x < limit.x and p.abs().y < limit.y and absf(p.z) < limit.z and
-											p.z <= game.TableView.FRONT, "Tray crossed the window or UI")
+											p.z <= game.TableView.FRONT + 0.000001, "Tray crossed the window or UI %s dz %.9f" % [p, p.z - game.TableView.FRONT])
 	bridge.entity_tapped.emit("View/Center")
-	_check(tilt.transform.is_equal_approx(home) and sky.transform.is_equal_approx(Transform3D.IDENTITY)
+	_check(tilt.transform.is_equal_approx(home) and sky.transform.is_equal_approx(home_sky)
 			and is_equal_approx(view.yaw, game.FIRST_ROTATION) and not view.pan_mode, "View reset")
 	_check(bridge.revision == revision and not game.busy and game.current == world and
 			game.get_node("Controls").transform == controls, "View navigation mutated the world or controls")
@@ -422,7 +484,7 @@ func _check_book() -> void:
 	bridge.entity_tapped.emit("Header/BookTab")
 	bridge.entity_tapped.emit("Header/Latitude")
 	_check(not game.get_node("Book").visible and game.get_node("Latitude").visible, "Panel overlap")
-	bridge.entity_tapped.emit("Latitude/Cancel")
+	bridge.entity_tapped.emit("Latitude/Restore")
 
 
 func _check_view_mode() -> void:
@@ -430,7 +492,7 @@ func _check_view_mode() -> void:
 	bridge.entity_tapped.emit("Header/Hide")
 	await process_frame
 	for id: String in bridge.states:
-		if id.get_slice("/", 0) in ["Header", "Controls", "Latitude", "Mixer", "View", "Book"] or id.begins_with("Tilt/Turntable/Bands"):
+		if id.get_slice("/", 0) in ["Header", "Controls", "Latitude", "Mixer", "View", "Book", "Dock"] or id.begins_with("Tilt/Turntable/Bands"):
 			_check(not bridge.states[id].visible, "Hidden interface leaked " + id)
 	bridge.entity_tapped.emit("Controls/Shuffle")
 	bridge.entity_tapped.emit("Header/Latitude")
@@ -438,7 +500,7 @@ func _check_view_mode() -> void:
 	_check(not game.busy and not game.get_node("Latitude").visible, "Hidden controls still received taps")
 	bridge.entity_dragged.emit("Tilt/Turntable", PackedFloat32Array([0.02, 0.0, 0]))
 	bridge.table_transformed.emit(PackedFloat32Array([0.02, 0.01, 0, 0.9, 0.06]))
-	_check(not game.get_node("Header").visible and is_equal_approx(game.view.zoom, 0.9), "Hidden UI blocked navigation")
+	_check(not game.get_node("Header").visible and is_equal_approx(game.view.zoom, game.TableView.HOME_ZOOM * 0.9), "Hidden UI blocked navigation")
 	bridge.entity_tapped.emit("Tilt/Turntable")
 	await process_frame
 	_check(bridge.states["Controls/Default/Frame"].visible and bridge.states["Header/Hide/Frame"].visible and
@@ -463,25 +525,63 @@ func _check_sandbox() -> void:
 	_check(bridge.states["Latitude/Track/Rail"].visible and bridge.states["Tilt/Turntable/Bands/Active"].visible,
 			"Missing latitude dial or slice")
 	bridge.entity_dragged.emit("Latitude/Track", PackedFloat32Array([1.0, 0.7, 0.4]))
-	game.dial.advance(0.04)
-	_check(game.dial.value() == 80 and game.dial._display > 38 and game.dial._display < 80 and
-			game.get_node("Latitude/Track").position.is_zero_approx(), "Latitude upper stop or easing failed")
-	bridge.entity_tapped.emit("Latitude/Cancel")
-	_check(not game.busy and game.current.latitude == 38, "Cancel applied a latitude")
+	_check(game.dial.value() == 80 and is_equal_approx(game.get_node("Latitude/Track/Marker").position.x, 0.17)
+			and game.get_node("Latitude/Zone/tundra").visible
+			and game.get_node("Latitude/Track").position.is_zero_approx(), "Latitude feedback did not follow drag")
+	_check(game.get_node("Latitude/LatMore/Disabled").visible, "North limit not indicated")
+	var frozen := await _receive()
+	_check(game.current.latitude == 80 and game.current.biome == "tundra" and frozen != original
+			and game.get_node("Latitude").visible, "Latitude should change the landscape before closing")
+	bridge.entity_tapped.emit("Latitude/Restore")
+	var reverted := await _receive()
+	_check(game.current.latitude == 38 and reverted == original, "Restore did not recover the original latitude")
 	bridge.entity_tapped.emit("Header/Latitude")
-	bridge.entity_dragged.emit("Latitude/Track", PackedFloat32Array([-0.8, 0, 0]))
+	var before := bridge.revision
+	# A cancelled in-flight preview must never be sent to the headset.
+	bridge.entity_dragged.emit("Latitude/Track", PackedFloat32Array([-0.18, 0, 0]))
+	game._advance_latitude(0.1)
+	_check(game.busy and game.get_node("Controls/Shuffle/Disabled").visible, "Expected a live latitude job")
+	bridge.entity_tapped.emit("Latitude/Restore")
+	var timeout := Time.get_ticks_msec() + 10000
+	while game.busy and Time.get_ticks_msec() < timeout:
+		await process_frame
+	_check(not game.busy and bridge.revision == before and game.current.latitude == 38,
+			"Superseded latitude preview was published")
+	bridge.entity_tapped.emit("Header/Latitude")
+	bridge.entity_dragged.emit("Latitude/Track", PackedFloat32Array([-0.18, 0, 0]))
+	bridge.entity_dragged.emit("Latitude/Track", PackedFloat32Array([-0.18, 0, 0]))
 	bridge.entity_tapped.emit("Latitude/LatMore")
-	_check(game.dial.value() == -79 and not game.busy, "Dial triggered a premature regeneration")
-	bridge.entity_tapped.emit("Latitude/Apply")
+	_check(game.dial.value() == -79, "Wrong final latitude")
+	bridge.entity_tapped.emit("Latitude/Done")
 	var polar := await _receive()
-	_check(game.current.latitude == -79 and game.current.world_seed == 0 and polar != original,
-			"Latitude change lost the basin")
+	_check(bridge.revision == before + 1 and game.current.latitude == -79 and game.current.world_seed == 0
+			and polar != original, "Rapid latitude adjustments did not coalesce")
+	# The fast path must be identical to a fresh, uncached terrain job.
+	var rebuilt: Dictionary = game.World.new().prepare(0, 250, 0, true, -79)
+	_check(hash(rebuilt.model) == polar and rebuilt.fauna == game.current.fauna,
+			"Live latitude differs from an independent full rebuild")
 	bridge.entity_tapped.emit("Controls/Scale")
 	await _receive()
 	_check(game.current.latitude == -79 and game.current.meters == 500, "Scale lost latitude")
 	bridge.entity_tapped.emit("Controls/Default")
 	var restored := await _receive()
 	_check(game.current.latitude == 38 and restored == original, "Basin restoration was not reproducible")
+
+
+func _check_panels(limit: Vector3) -> void:
+	var panels := {"Dock/Handle": Vector3(0.090, 0.032, 0.012), "Dock/Home": Vector3(0.051, 0.029, 0.009),
+			"Mixer": Vector3(0.285, 0.191, 0.019), "Book": Vector3(0.253, 0.188, 0.065),
+			"Latitude": Vector3(0.285, 0.093, 0.021), "Header": Vector3(0.526, 0.054, 0.016),
+			"View": Vector3(0.518, 0.035, 0.010), "Controls": Vector3(0.504, 0.033, 0.003)}
+	for id: String in panels:
+		var panel: Node3D = game.get_node(id)
+		var extent: Vector3 = panels[id]
+		for x in [-extent.x, extent.x]:
+			for y in [-extent.y, extent.y]:
+				for z in [-0.013, extent.z]:
+					var p := panel.to_global(Vector3(x, y, z))
+					_check(absf(p.x) < limit.x and absf(p.y) < limit.y and p.z < limit.z and
+							p.z > game.TableView.FRONT, "Panel intersects table or exceeds window: " + id)
 
 
 func _run() -> void:
@@ -508,6 +608,8 @@ func _run() -> void:
 	game = load(entry).instantiate()
 	# Use an empty isolated journal each run, even for incremental builds.
 	var guide_path := "user://test_field_guide.cfg"
+	if FileAccess.file_exists(game.PanelDock.SETTINGS):
+		DirAccess.remove_absolute(game.PanelDock.SETTINGS)
 	if FileAccess.file_exists(guide_path):
 		DirAccess.remove_absolute(guide_path)
 	game.guide = game.FieldGuide.new(guide_path)
@@ -518,18 +620,7 @@ func _run() -> void:
 	_check(bridge.ready and bridge.states.size() == manifest.nodes.size(), "Missing scene bridge or nodes")
 	var limit := Vector3(manifest.window.size_m[0], manifest.window.size_m[1], manifest.window.size_m[2]) / 2
 	_check(limit.is_equal_approx(game.TableView.WINDOW * 0.5), "Gesture bounds differ from PICO volume")
-	var panels := {"Mixer": Vector3(0.285, 0.191, 0.019), "Book": Vector3(0.253, 0.188, 0.065),
-			"Latitude": Vector3(0.285, 0.093, 0.021), "Header": Vector3(0.526, 0.054, 0.016),
-			"View": Vector3(0.511, 0.029, 0.004), "Controls": Vector3(0.504, 0.033, 0.003)}
-	for id: String in panels:
-		var panel: Node3D = game.get_node(id)
-		var extent: Vector3 = panels[id]
-		for x in [-extent.x, extent.x]:
-			for y in [-extent.y, extent.y]:
-				for z in [-0.013, extent.z]:
-					var p := panel.to_global(Vector3(x, y, z))
-					_check(absf(p.x) < limit.x and absf(p.y) < limit.y and p.z < limit.z and
-							p.z > game.TableView.FRONT, "Panel intersects table or exceeds window: " + id)
+	_check_panels(limit)
 	var selectors := []
 	var drags := []
 	var boxes := 0
@@ -555,11 +646,11 @@ func _run() -> void:
 		tracks.append("Mixer/" + bus + "/Track")
 		for key in ["Less", "More", "Toggle"]:
 			buttons.append("Mixer/" + bus + "/" + key)
-	buttons.append_array(["Latitude/LatLess","Latitude/LatMore","Latitude/Cancel","Latitude/Apply"])
+	buttons.append_array(["Latitude/LatLess","Latitude/LatMore","Latitude/Restore","Latitude/Done"])
 	buttons.append_array(["View/Rotate","View/Pan","View/Out","View/In","View/Center",
-			"Book/Back","Book/Forward","Book/Here","Book/Close"])
-	tracks.append("Latitude/Track")
-	_check(selectors == buttons and drags == tracks and boxes == 44, "Incorrect controls")
+			"Book/Back","Book/Forward","Book/Here","Book/Close","Dock/Home"])
+	tracks.append_array(["Latitude/Track", "Dock/Handle"])
+	_check(selectors == buttons and drags == tracks and boxes == 46, "Incorrect controls")
 	_check(game.get_node("Sky").get_child_count() == 9, "Missing independent cloud banks")
 	_check(bridge.states.has("Tilt/Turntable/Landscape"), "Missing native landscape anchor")
 	var initial := await _receive()
@@ -572,6 +663,8 @@ func _run() -> void:
 	_check(first.world_seed != game.get_meta("initial_world").world_seed, "Boot did not roll a fresh box")
 	await _test_mixer()
 	_check_sound_gates()
+	await _check_dock(limit)
+	await _check_fauna()
 	await _check_navigation(limit)
 	await _check_book()
 	await _check_view_mode()
@@ -580,12 +673,17 @@ func _run() -> void:
 	bridge.entity_tapped.emit("Controls/Pause")
 	var bird: Node3D = game.get_node("Tilt/Turntable/Birds/Bird0")
 	var position := bird.position
+	var animal: Node3D = game.table.get_node("Fauna/" + game.current.fauna.keys()[0])
+	var still := animal.transform
 	var wave_time: float = game.sound.surf_time
 	game.sound._process(0.25)
 	game._process(40.0)
-	_check(game.paused and not game.busy and bird.position == position and
+	_check(game.paused and not game.busy and bird.position == position and animal.transform == still and
+			game.get_node("Controls/Pause/Active").visible and
 			wave_time == game.sound.surf_time, "Pause failed")
 	bridge.entity_tapped.emit("Controls/Pause")
+	game._process(0.81)
+	_check(not animal.transform.is_equal_approx(still), "Animal did not resume")
 	game._process(33.0)
 	var second := await _receive()
 	_check(game.current.age == 1 and game.current.world_seed == first.world_seed and second != initial, "Missing growth")

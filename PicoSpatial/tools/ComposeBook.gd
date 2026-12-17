@@ -6,8 +6,7 @@ const Habitat = preload("res://Ecobox/Habitat.gd")
 
 
 static func compose(builder) -> void:
-	var panel: Node3D = builder._group(builder.stage, "Book", Vector3(-0.267, 0.04, 0.645))
-	panel.rotation.x = -0.20
+	var panel: Node3D = builder._group(builder.stage, "Book")
 	panel.hide()
 	builder._frame(panel, Book.SIZE, Color("96613b"))
 	builder._face(panel, "BookLeaf", Vector2(0.488, 0.36))

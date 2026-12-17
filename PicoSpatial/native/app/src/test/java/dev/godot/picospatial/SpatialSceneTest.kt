@@ -98,6 +98,27 @@ class SpatialSceneTest {
         assertEquals(null, inputs.active("not an entity"))
     }
 
+    @Test fun onlyTheVisibleDirectDisabledMaskBlocksAnOwnerAndItsArtwork() {
+        val inputs = SpatialInputs(SpatialScene.parse(doc(
+            node("Controls"),
+            node("Controls/Scale", "Controls").put("selectable", true).put("hit_box", hit()),
+            node("Controls/Scale/Frame", "Controls/Scale"),
+            node("Controls/Scale/Disabled", "Controls/Scale").put("visible", false),
+            node("Controls/Pause", "Controls").put("selectable", true).put("hit_box", hit()),
+        ).toString()).nodes)
+        assertEquals("Controls/Scale", inputs.active("Controls/Scale/Frame")?.tap)
+        assertEquals(true, inputs.setVisible("Controls/Scale/Disabled", true))
+        assertEquals(null, inputs.active("Controls/Scale"))
+        assertEquals(null, inputs.active("Controls/Scale/Frame"))
+        assertEquals("Controls/Pause", inputs.active("Controls/Pause")?.tap)
+        inputs.setVisible("Controls", false)
+        assertEquals(null, inputs.active("Controls/Pause"))
+        inputs.setVisible("Controls", true)
+        assertEquals(null, inputs.active("Controls/Scale"))
+        inputs.setVisible("Controls/Scale/Disabled", false)
+        assertEquals("Controls/Scale", inputs.active("Controls/Scale")?.tap)
+    }
+
     @Test fun olderMeshesStillGenerateCollisionShapesWhenTheirOwnerHasNoBox() {
         val inputs = SpatialInputs(SpatialScene.parse(doc(
             node("button").put("selectable", true),

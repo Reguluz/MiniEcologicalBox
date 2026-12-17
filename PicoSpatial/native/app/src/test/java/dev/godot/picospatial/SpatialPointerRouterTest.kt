@@ -10,8 +10,10 @@ class SpatialPointerRouterTest {
     private val drags = mutableListOf<Pair<String, TableGesture.Delta>>()
     private val transforms = mutableListOf<TableGesture.Delta>()
     private val hidden = mutableSetOf<String>()
+    private val feedback = mutableListOf<Pair<String, Boolean>>()
     private val router = SpatialPointerRouter(
-        { it !in hidden }, clicks::add, { id, d -> drags.add(id to d) }, transforms::add)
+        { it !in hidden }, clicks::add, { id, d -> drags.add(id to d) }, transforms::add,
+        { id, down -> feedback.add(id to down) })
     private val button = SpatialInputs.Owners("Controls/Shuffle", null)
     private val tray = SpatialInputs.Owners(TableGesture.TARGET, TableGesture.TARGET)
     private val slider = SpatialInputs.Owners(null, "Latitude/Track")
@@ -20,11 +22,61 @@ class SpatialPointerRouterTest {
 
     @Test fun releaseDoesNotNeedASecondMatchingHit() {
         assertTrue(router.update(listOf(touch(.1f, button))))
+        assertEquals(listOf(button.tap to true), feedback)
         router.update(listOf(touch(.104f)))
         router.update(listOf(touch(.105f, up = true)))
         assertFalse(router.update(listOf(touch(.105f, up = true))))
         assertEquals(listOf(button.tap), clicks)
+        assertEquals(listOf(button.tap to true, button.tap to false), feedback)
         assertTrue(drags.isEmpty())
+    }
+
+    @Test fun duplicateHandDoesNotReleaseOrActivateTheSameButtonTwice() {
+        router.update(listOf(touch(.1f, button), touch(.1f, button, id = 2)))
+        router.update(listOf(touch(.1f), touch(.1f, id = 2, up = true)))
+        assertEquals(listOf(button.tap to true), feedback)
+        assertTrue(clicks.isEmpty())
+        router.update(listOf(touch(.1f, up = true)))
+        assertEquals(listOf(button.tap to true, button.tap to false), feedback)
+        assertEquals(listOf(button.tap), clicks)
+    }
+
+    @Test fun dragOutLossOfFocusAndMissingPointersReleaseWithoutTapping() {
+        router.update(listOf(touch(.1f, button)))
+        router.update(listOf(touch(.15f)))
+        assertEquals(false, feedback.last().second)
+        router.update(listOf(touch(.1f, up = true)))
+        router.update(listOf(touch(.1f, button)))
+        router.cancel()
+        router.update(listOf(touch(.1f, up = true)))
+        router.update(listOf(touch(.1f, button)))
+        router.update(emptyList())
+        router.update(listOf(touch(.1f, up = true)))
+        assertEquals(listOf(true, false, true, false, true, false), feedback.map { it.second })
+        assertTrue(clicks.isEmpty())
+    }
+
+    @Test fun temporarilyDisabledButtonCannotCompleteAStaleTap() {
+        router.update(listOf(touch(.1f, button)))
+        hidden.add(button.tap!!)
+        router.cancelHidden()
+        assertEquals(false, feedback.last().second)
+        assertFalse(router.update(listOf(touch(.1f, button, id = 2))))
+        hidden.clear()
+        router.update(listOf(touch(.1f, up = true), touch(.1f, id = 2, up = true)))
+        assertEquals(2, feedback.size)
+        assertTrue(clicks.isEmpty())
+    }
+
+    @Test fun gripStaysDepressedForTheWholeDragAndDoesNotClick() {
+        val grip = SpatialInputs.Owners(null, "Dock/Handle")
+        router.update(listOf(touch(.1f, grip)))
+        router.update(listOf(touch(.16f)))
+        assertEquals(listOf(grip.drag to true), feedback)
+        assertEquals("Dock/Handle", drags.single().first)
+        router.update(listOf(touch(.16f, up = true)))
+        assertEquals(listOf(grip.drag to true, grip.drag to false), feedback)
+        assertTrue(clicks.isEmpty())
     }
 
     @Test fun missingTargetHiddenControlAndCancelledPressNeverActivate() {
@@ -59,6 +111,7 @@ class SpatialPointerRouterTest {
         assertEquals(listOf(slider.drag, tray.drag), drags.map { it.first })
         assertEquals(.02f, drags[0].second.x, .0001f)
         assertTrue(clicks.isEmpty() && transforms.isEmpty())
+        assertTrue(feedback.isEmpty())
     }
 
     @Test fun pinchCanChangeHandsAndNeverReopensTheHiddenInterface() {

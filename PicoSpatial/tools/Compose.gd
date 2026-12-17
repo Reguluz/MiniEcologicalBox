@@ -4,6 +4,7 @@ const Exporter = preload("res://addons/pico_spatial/scene_exporter.gd")
 const Runtime = preload("res://addons/pico_spatial/pico_spatial_runtime.gd")
 const Game = preload("res://Diorama.gd")
 const CloudBanks = preload("res://Ecobox/Sky.gd")
+const ComposeFauna = preload("res://tools/ComposeFauna.gd")
 const ComposeBook = preload("res://tools/ComposeBook.gd")
 const World = preload("res://Ecobox/World.gd")
 const GENERATED := "res://Generated/"
@@ -59,8 +60,14 @@ func _compose() -> bool:
 	_latitude(table)
 	_view_controls()
 	ComposeBook.compose(self)
+	_dock()
+	for key: String in Game.PanelDock.PANELS:
+		stage.get_node(key).set_meta("pico_animated", true)
+	Game.PanelDock.new(stage).apply_layout()
 	_birds(table)
+	ComposeFauna.compose(self, table, first.fauna)
 	CloudBanks.compose(stage)
+	Game.TableView.new(tilt, table, stage.get_node("Sky")).set_summit(first.summit)
 	_breakers(table)
 	_swells(table)
 	for moving in [tilt, table, stage.get_node("Sky")] + table.get_node("Birds").get_children():
@@ -176,9 +183,9 @@ func _face(parent: Node, id: String, size: Vector2, pos := Vector3.ZERO) -> Mesh
 		var material := StandardMaterial3D.new()
 		material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 		material.albedo_texture = ImageTexture.create_from_image(image)
-		if id in ["Header", "MixPanel", "Less", "More", "Mute", "Unmute", "Apply", "Cancel", "LatLess", "LatMore",
+		if id in ["Header", "MixPanel", "Less", "More", "Mute", "Unmute", "Done", "Restore", "LatLess", "LatMore",
 				"BookTab", "BookLeaf", "Back", "Forward", "Here", "Close", "Rotate", "Pan", "Out", "In", "Center",
-				"Hands"] or is_equal_approx(size.x, 0.15):
+				"Handle", "Home"] or is_equal_approx(size.x, 0.15):
 			faces[id] = _card(size, 0, material)
 		else:
 			var quad := QuadMesh.new()
@@ -195,8 +202,7 @@ func _legend(parent: Node, id: String, keys: Array, active: String, at: Vector2,
 
 
 func _header(first: Dictionary) -> void:
-	var header := _group(stage, "Header", Vector3(0, 0.364, 0.61))
-	header.rotation.x = -0.10
+	var header := _group(stage, "Header")
 	_frame(header, Vector2(0.708, 0.108))
 	_face(header, "Header", Vector2(0.7, 0.1))
 	_legend(header, "Landforms", World.FORMS + ["basin"], first.landform, Vector2(1195, 98), Vector2(486, 124))
@@ -217,34 +223,60 @@ func _header(first: Dictionary) -> void:
 func _button(parent: Node3D, key: String, at: Vector3, size: Vector2) -> void:
 	var button := _group(parent, key, at)
 	button.set_meta("pico_selectable", true)
-	button.set_meta("hit_size", size + Vector2(0.008, 0.008))
 	_frame(button, size + Vector2(0.008, 0.008))
+	_button_state(button, key, size)
 	var label := _face(button, key, size)
 	label.set_meta("pico_selectable", false)
 
 
+func _button_state(button: Node3D, key: String, size: Vector2) -> void:
+	if key in ["Rotate", "Pan", "BookTab", "Latitude", "Pause", "Volume"]:
+		# A jade rim remains visible even after the button springs back up.
+		var material := StandardMaterial3D.new()
+		material.albedo_color = Color("36806a")
+		material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		var rim := _mesh(button, "Active", _card(size + Vector2(0.018, 0.018), 0.004, material),
+				Vector3(0, 0, -0.005))
+		rim.visible = key == "Rotate"
+	if key in ["Shuffle", "Default", "Scale", "Reset", "Latitude", "In", "Out", "LatLess", "LatMore"]:
+		var veil := StandardMaterial3D.new()
+		veil.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		veil.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		veil.albedo_color = Color("d4cabcaa")
+		_mesh(button, "Disabled", _card(size, 0.0, veil), Vector3(0, 0, 0.002)).hide()
+
+
+func _dock() -> void:
+	var dock := _group(stage, "Dock")
+	var handle := _group(dock, "Handle", Game.PanelDock.HANDLE)
+	handle.set_meta("pico_draggable", true)
+	handle.set_meta("pico_hit_size", Vector3(0.18, 0.064, 0.023))
+	_frame(handle, Vector2(0.18, 0.058), Color("467360"))
+	_face(handle, "Handle", Vector2(0.172, 0.05))
+	_button(dock, "Home", Vector3(0.024 * Game.PanelDock.SCALE, 0, 0), Vector2(0.094, 0.05))
+	for control: Node3D in dock.get_children():
+		control.rotation.x = Game.PanelDock.TILT
+		control.scale = Vector3.ONE * Game.PanelDock.SCALE
+
+
 func _view_controls() -> void:
-	var row := _group(stage, "View", Vector3(0, -0.398, 0.691))
-	row.rotation.x = -0.65
+	var row := _group(stage, "View")
 	var x := -0.443
 	for id in ["Rotate", "Pan", "Out", "In", "Center"]:
 		if id == "Out":
 			x = 0.147
 		_button(row, id, Vector3(x, 0, 0), Vector2(0.128, 0.05))
 		x += 0.148
-	_face(row, "Hands", Vector2(0.276, 0.05), Vector3(-0.074, 0, 0))
-	_box(row, "Selected", Vector3(0.074, 0.004, 0.003), Color("547630"), Vector3(-0.443, -0.021, 0.002))
-	row.get_node("Selected").set_meta("pico_animated", true)
 
 
 func _controls() -> void:
-	var controls := _group(stage, "Controls", Vector3(0, -0.318, 0.63))
-	controls.rotation.x = -0.65
+	var controls := _group(stage, "Controls")
 	for id: String in ["Shuffle", "Default", "Reset", "Scale", "Pause", "Volume"]:
 		var x := (controls.get_child_count() - 2.5) * 0.17
 		var button := _group(controls, id, Vector3(x, 0, 0))
 		button.set_meta("pico_selectable", true)
 		_frame(button, Vector2(0.158, 0.066))
+		_button_state(button, id, Vector2(0.15, 0.058))
 		var labels := _group(button, "Faces")
 		labels.set_meta("pico_selectable", false)
 		var keys := [id]
@@ -259,10 +291,7 @@ func _controls() -> void:
 
 
 func _mixer() -> void:
-	# Keep the rear of the panel clear of the rotating tray, including its
-	# front corner at maximum tilt and magnification.
-	var mixer := _group(stage, "Mixer", Vector3(0, 0.07, 0.665))
-	mixer.rotation.x = -0.35
+	var mixer := _group(stage, "Mixer")
 	_frame(mixer, Vector2(0.57, 0.382))
 	_face(mixer, "MixPanel", Vector2(0.56, 0.372))
 	var colors := ["ca9251", "639eae", "438e92", "6aa276", "b28b73"]
@@ -367,8 +396,7 @@ func _swells(table: Node3D) -> void:
 
 
 func _latitude(table: Node3D) -> void:
-	var panel := _group(stage, "Latitude", Vector3(0, -0.09, 0.643))
-	panel.rotation.x = -0.30
+	var panel := _group(stage, "Latitude")
 	_frame(panel, Vector2(0.57, 0.186))
 	# The exact value stays centred. Muted geographic ticks glide past it.
 	var reading := _group(panel, "Reading", Vector3(0, 0.053, 0.003))
@@ -393,9 +421,11 @@ func _latitude(table: Node3D) -> void:
 	_frame(marker, Vector2(0.028, 0.047), Color("336150"))
 	_button(panel, "LatLess", Vector3(-0.23, 0, 0.003), Vector2(0.062, 0.045))
 	_button(panel, "LatMore", Vector3(0.23, 0, 0.003), Vector2(0.062, 0.045))
-	_button(panel, "Cancel", Vector3(-0.201, -0.055, 0.002), Vector2(0.116, 0.042))
-	_button(panel, "Apply", Vector3(0.201, -0.055, 0.002), Vector2(0.116, 0.042))
-	_face(panel, "LatHelp", Vector2(0.24, 0.039), Vector3(0, -0.055, 0.002))
+	_button(panel, "Restore", Vector3(-0.201, -0.055, 0.002), Vector2(0.116, 0.042))
+	_button(panel, "Done", Vector3(0.201, -0.055, 0.002), Vector2(0.116, 0.042))
+	var zone := _group(panel, "Zone", Vector3(0, -0.055, 0.003))
+	for biome: String in World.BIOMES:
+		_face(zone, biome, Vector2(0.162, 0.03267)).hide()
 	panel.hide()
 	# Thin translucent boxes map directly to Spatial SDK materials.
 	var planes := _group(table, "Bands", Vector3(0, 0.119, 0))

@@ -1,12 +1,15 @@
 extends RefCounted
-## A local preview. Only Apply commits a latitude and starts a landscape job.
+## The marker and biome follow the user's hand on the next spatial frame.
+## The owner coalesces expensive model updates independently.
+const Terrain = preload("res://Ecobox/Terrain.gd")
+signal changed(degrees: int)
 const LENGTH := 0.34
 const LIMIT := 80
 var _panel: Node3D
 var _planes: Node3D
 var _target := 0.0
-var _display := 0.0
-var _time := 0.0
+var original := 0
+var _rainfall := 0.0
 var _last := 999
 
 
@@ -15,9 +18,11 @@ func _init(panel: Node3D, planes: Node3D) -> void:
 	_planes = planes
 
 
-func open(degrees: int) -> void:
+func open(degrees: int, rainfall: float) -> void:
+	original = degrees
+	_rainfall = rainfall
+	_last = 999
 	_target = degrees
-	_display = degrees
 	_panel.show()
 	_planes.show()
 	_sync()
@@ -33,31 +38,31 @@ func value() -> int:
 
 
 func step(direction: int) -> void:
-	_target = clampi(value() + direction, -LIMIT, LIMIT)
+	_set_target(clampi(value() + direction, -LIMIT, LIMIT))
 
 
 func drag(movement: float) -> void:
 	if is_finite(movement):
-		_target = clampf(_target + movement * (2.0 * LIMIT / LENGTH), -LIMIT, LIMIT)
+		_set_target(clampf(_target + movement * (2.0 * LIMIT / LENGTH), -LIMIT, LIMIT))
 
 
-func advance(delta: float) -> void:
-	if not _panel.visible or _display == _target:
-		return
-	_time += delta
-	if _time < 1.0 / 30.0:
-		return
-	_display = lerpf(_display, _target, 1.0 - exp(-16.0 * _time))
-	_time = 0.0
-	if absf(_target - _display) < 0.025:
-		_display = _target
+func _set_target(degrees: float) -> void:
+	var old := value()
+	_target = degrees
 	_sync()
+	if old != value():
+		changed.emit(value())
 
 
 func _sync() -> void:
 	var degrees := value()
 	if degrees != _last:
 		_last = degrees
+		_panel.get_node("LatLess/Disabled").visible = degrees == -LIMIT
+		_panel.get_node("LatMore/Disabled").visible = degrees == LIMIT
+		var biome := Terrain.biome_at(degrees, _rainfall)
+		for zone: Node3D in _panel.get_node("Zone").get_children():
+			zone.visible = zone.name == biome
 		var reading := _panel.get_node("Reading")
 		var key := "Equator" if degrees == 0 else ("North" if degrees > 0 else "South")
 		for side: Node3D in reading.get_node("Side").get_children():
@@ -66,10 +71,10 @@ func _sync() -> void:
 		for i in 2:
 			for digit: Node3D in reading.get_node("Digit%d" % i).get_children():
 				digit.visible = digit.name == "N" + digits[i]
-	_panel.get_node("Track/Marker").position = Vector3(_display / LIMIT * LENGTH * 0.5, 0, 0.016)
+	_panel.get_node("Track/Marker").position = Vector3(_target / LIMIT * LENGTH * 0.5, 0, 0.016)
 	var index := 1
 	for tick: Node3D in _panel.get_node("Ticks").get_children():
-		var offset := (tick.get_index() - 8) - _display * 0.1
+		var offset := (tick.get_index() - 8) - _target * 0.1
 		var distance := absf(offset)
 		# Fade the label beneath the active reading and the outer slices
 		# through projected size. The native bridge transmits poses only.

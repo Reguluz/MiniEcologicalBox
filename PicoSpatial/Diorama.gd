@@ -4,6 +4,7 @@ const World = preload("res://Ecobox/World.gd")
 const Soundscape = preload("res://Ecobox/Soundscape.gd")
 const Dial = preload("res://Ecobox/LatitudeDial.gd")
 const CloudBanks = preload("res://Ecobox/Sky.gd")
+const PanelDock = preload("res://Ecobox/PanelDock.gd")
 const TableView = preload("res://Ecobox/TableView.gd")
 const FieldGuide = preload("res://Ecobox/FieldGuide.gd")
 const Book = preload("res://Ecobox/Book.gd")
@@ -22,6 +23,7 @@ const BREAKERS := [Vector2(-3.51, 0.64), Vector2(1.10, 0.94), Vector2(3.62, 0.53
 @onready var table: Node3D = $Tilt/Turntable
 @onready var landscape: MeshInstance3D = $Tilt/Turntable/Landscape
 @onready var dial := Dial.new($Latitude, $Tilt/Turntable/Bands)
+@onready var dock := PanelDock.new(self)
 @onready var view := TableView.new($Tilt, table, $Sky)
 var guide := FieldGuide.new()
 @onready var book := Book.new($Book, guide)
@@ -44,6 +46,10 @@ var _dragging := false
 var _slider := -1
 var _reset_view := false
 var _dial_drag := false
+var _dock_drag := false
+var _latitude_goal := 999
+var _latitude_job := 999
+var _latitude_delay := 0.0
 var _hidden_press := false
 @onready var sound := Soundscape.new()
 var _rng := RandomNumberGenerator.new()
@@ -51,6 +57,8 @@ var _rng := RandomNumberGenerator.new()
 
 func _ready() -> void:
 	_rng.randomize()
+	dock.restore()
+	dial.changed.connect(_queue_latitude)
 	current = get_meta("initial_world")
 	view.set_summit(current.summit)
 	table.add_child(sound)
@@ -86,22 +94,50 @@ func _roll() -> int:
 	return value
 
 
-func _request(world_seed: int, meters: int, age: int, latitude := 999, reset_view := false) -> void:
+func _request(world_seed: int, meters: int, age: int, latitude := 999, reset_view := false, tuning := false) -> void:
 	if busy:
 		return
+	_latitude_job = latitude if tuning else 999
+	if not tuning:
+		_latitude_goal = 999
 	busy = true
 	_reset_view = reset_view
 	_failed = false
-	_revision += 1
 	_refresh()
 	if _worker.start(_world.prepare.bind(world_seed, meters, age, _bridge != null, latitude)) != OK:
 		_fail()
 
 
+func _queue_latitude(degrees: int) -> void:
+	# Keep the latest target, never a queue of obsolete full-size GLBs.
+	# Start soon even when the user is dragging continuously.
+	if _latitude_goal == 999:
+		_latitude_delay = 0.09
+	_latitude_goal = degrees
+
+
+func _advance_latitude(delta: float) -> void:
+	if _latitude_goal == 999:
+		return
+	_latitude_delay -= delta
+	if busy:
+		return
+	if _latitude_goal == current.latitude:
+		_latitude_goal = 999
+	elif _latitude_delay <= 0.0:
+		_latitude_delay = 0.24
+		_request(current.world_seed, current.meters, current.age, _latitude_goal, false, true)
+
+
 func _process(delta: float) -> void:
 	if _worker.is_started() and not _worker.is_alive():
 		var result: Variant = _worker.wait_to_finish()
-		if result is Dictionary and result.has("model" if _bridge else "surfaces"):
+		if _latitude_job != 999 and _latitude_goal == current.latitude:
+			# The user restored the visible setting before the job was sent.
+			busy = false
+			_latitude_job = 999
+			_refresh()
+		elif result is Dictionary and result.has("model" if _bridge else "surfaces"):
 			_present(result)
 		else:
 			_fail()
@@ -109,10 +145,11 @@ func _process(delta: float) -> void:
 		_waiting -= delta
 		if _waiting <= 0:
 			_fail()
-	dial.advance(delta)
+	dock.advance(delta)
+	_advance_latitude(delta)
 	if paused:
 		return
-	if not busy and not _failed and not $Latitude.visible and current.age < 2:
+	if not busy and not _failed and not $Latitude.visible and _latitude_goal == 999 and current.age < 2:
 		_age_time += delta
 		if _age_time >= STAGE_SECONDS:
 			_request(current.world_seed, current.meters, current.age + 1, current.latitude)
@@ -125,6 +162,9 @@ func _process(delta: float) -> void:
 
 
 func _present(result: Dictionary) -> void:
+	# Only published models consume a revision. A cancelled latitude job
+	# never leaves the worker or changes the visible world's token.
+	_revision += 1
 	var bytes: PackedByteArray = result.get("model", PackedByteArray())
 	if not _bridge:
 		landscape.mesh = World.mesh_from(result.surfaces)
@@ -169,9 +209,13 @@ func _published(revision: int, success: bool) -> void:
 	_pending = {}
 	_waiting = 0
 	busy = false
-	_age_time = 0
-	if current.age == 0:
-		_flight_time = 0
+	if _latitude_job == 999:
+		_age_time = 0
+		if current.age == 0:
+			_flight_time = 0
+	elif _latitude_goal == current.latitude:
+		_latitude_goal = 999
+	_latitude_job = 999
 	if current.meters != old_span:
 		var prefs := ConfigFile.new()
 		prefs.set_value("eco", "meters", current.meters)
@@ -185,6 +229,11 @@ func _published(revision: int, success: bool) -> void:
 
 
 func _fail() -> void:
+	if _latitude_job != 999 and _latitude_job == _latitude_goal:
+		_latitude_goal = 999
+		if $Latitude.visible:
+			dial.open(current.latitude, current.rainfall)
+	_latitude_job = 999
 	_reset_view = false
 	_pending = {}
 	_waiting = 0
@@ -206,8 +255,23 @@ func _refresh() -> void:
 	_only($Header/Status, "Busy" if busy else ("Retry" if _failed else phase))
 	_only($Controls/Scale/Faces, "M%d" % current.meters)
 	_only($Controls/Pause/Faces, "Play" if paused else "Pause")
+	_refresh_buttons()
 	_animate_sky()
 	_animate_surf()
+
+
+func _refresh_buttons() -> void:
+	$View/Pan/Active.visible = view.pan_mode
+	$View/Rotate/Active.visible = not view.pan_mode
+	$View/In/Disabled.visible = view.zoom >= view.max_zoom - 0.0001
+	$View/Out/Disabled.visible = view.zoom <= TableView.MIN_ZOOM + 0.0001
+	$Controls/Pause/Active.visible = paused
+	$Controls/Volume/Active.visible = $Mixer.visible
+	$Header/BookTab/Active.visible = $Book.visible
+	$Header/Latitude/Active.visible = $Latitude.visible
+	$Header/Latitude/Disabled.visible = busy and not $Latitude.visible
+	for button: Node3D in [$Controls/Shuffle, $Controls/Default, $Controls/Reset, $Controls/Scale]:
+		button.get_node("Disabled").visible = busy
 
 
 func _only(group: Node, active: String) -> void:
@@ -222,19 +286,31 @@ func _close_panels() -> void:
 	_slider = -1
 	$Mixer.hide()
 	_refresh_mix()
+	_refresh_buttons()
 
 
 func _set_ui(visible_ui: bool) -> void:
 	_close_panels()
+	$Dock.visible = visible_ui
 	$Header.visible = visible_ui
 	$Controls.visible = visible_ui
 	$View.visible = visible_ui
 	_hidden_press = false
+	_dock_drag = false
 	sound.touch()
 
 
 func _tap(target: Node3D) -> void:
-	if not target.is_visible_in_tree():
+	if not target.is_visible_in_tree() or (target.has_node("Disabled") and target.get_node("Disabled").visible):
+		return
+	_activate(target)
+	_refresh_buttons()
+
+
+func _activate(target: Node3D) -> void:
+	if target == $Dock/Home:
+		dock.reset()
+		sound.touch()
 		return
 	if target == table:
 		if not $Header.visible:
@@ -259,19 +335,18 @@ func _tap(target: Node3D) -> void:
 		match target.name:
 			&"Rotate", &"Pan":
 				view.pan_mode = target == $View/Pan
-				$View/Selected.position.x = target.position.x
 			&"In": view.transform_by(Vector3.ZERO, TableView.STEP, 0)
 			&"Out": view.transform_by(Vector3.ZERO, 1.0 / TableView.STEP, 0)
 			&"Center": _reset_pose()
 		sound.touch()
 		return
 	if target == $Header/Latitude:
-		if busy:
+		if busy and not $Latitude.visible:
 			return
 		var opening: bool = not $Latitude.visible
 		_close_panels()
 		if opening:
-			dial.open(current.latitude)
+			dial.open(current.latitude, current.rainfall)
 		sound.touch()
 		return
 	if $Latitude.is_ancestor_of(target):
@@ -279,12 +354,12 @@ func _tap(target: Node3D) -> void:
 		match target.name:
 			&"LatLess": dial.step(-1)
 			&"LatMore": dial.step(1)
-			&"Cancel": _close_panels()
-			&"Apply":
-				var degrees := dial.value()
+			&"Restore":
+				_queue_latitude(dial.original)
 				_close_panels()
-				if degrees != current.latitude:
-					_request(current.world_seed, current.meters, current.age, degrees)
+			&"Done": _close_panels()
+		if not $Latitude.visible:
+			_advance_latitude(0.10)
 		return
 	if target == $Controls/Volume:
 		book.close()
@@ -350,16 +425,22 @@ func _panel_open() -> bool:
 
 func _reset_pose() -> void:
 	view.reset()
-	$View/Selected.position.x = $View/Rotate.position.x
+	_refresh_buttons()
 
 
 func _on_transform(data: PackedFloat32Array) -> void:
 	if data.size() != 5 or _panel_open():
 		return
 	view.transform_by(Vector3(data[0], data[1], data[2]), data[3], data[4])
+	_refresh_buttons()
 
 
 func _drag(target: Node3D, delta: Vector3) -> void:
+	if target == $Dock/Handle:
+		target.position = PanelDock.HANDLE
+		if target.is_visible_in_tree():
+			dock.move(delta)
+		return
 	if target == $Latitude/Track:
 		target.position = Vector3.ZERO
 		if target.is_visible_in_tree():
@@ -376,6 +457,7 @@ func _drag(target: Node3D, delta: Vector3) -> void:
 		table.position = Vector3.ZERO
 		if not _panel_open():
 			view.drag(delta)
+			_refresh_buttons()
 
 
 static func breaker_phase(seconds: float) -> Vector2:
@@ -441,6 +523,7 @@ func _animate_swells() -> void:
 
 func _animate_sky() -> void:
 	var t := _flight_time
+	World.Habitat.Fauna.animate($Tilt/Turntable/Fauna, current.fauna, t)
 	# Keep the flight paths clear of the highest canopy and inside the volume.
 	var height := maxf(0.128, current.summit + 0.026)
 	for bird: Node3D in $Tilt/Turntable/Birds.get_children():
@@ -477,6 +560,15 @@ func _unhandled_input(event: InputEvent) -> void:
 			KEY_A, KEY_D:
 				if not _panel_open():
 					view.transform_by(Vector3.ZERO, 1.0, (-PI if event.keycode == KEY_A else PI) / 8)
+					_refresh_buttons()
+	elif event is InputEventMouseMotion and _dock_drag:
+		var camera := get_viewport().get_camera_3d()
+		var normal := camera.global_basis.z
+		var plane := Plane(normal, dock.position)
+		var a: Variant = plane.intersects_ray(camera.global_position, camera.project_ray_normal(event.position - event.relative))
+		var b: Variant = plane.intersects_ray(camera.global_position, camera.project_ray_normal(event.position))
+		if a != null and b != null:
+			dock.move(b - a)
 	elif event is InputEventMouseMotion and _dial_drag:
 		_desktop_latitude(event.position)
 	elif event is InputEventMouseMotion and _slider >= 0:
@@ -491,7 +583,9 @@ func _unhandled_input(event: InputEvent) -> void:
 			elif not _panel_open():
 				var factor := TableView.STEP if event.button_index == MOUSE_BUTTON_WHEEL_UP else 1.0 / TableView.STEP
 				view.transform_by(Vector3.ZERO, factor, 0.0)
+				_refresh_buttons()
 		if event.button_index == MOUSE_BUTTON_LEFT:
+			_dock_drag = false
 			_slider = -1
 			_dial_drag = false
 			if not event.pressed and _hidden_press:
@@ -516,17 +610,21 @@ func _desktop_button(point: Vector2) -> bool:
 				camera.project_ray_origin(point), camera.project_ray_normal(point))
 		if at != null and book.hit(panel.to_local(at)):
 			return true
-	for button: Node3D in $Controls.get_children() + $View.get_children() + [$Header/Latitude, $Header/Hide, $Header/BookTab]:
-		if not button.get_meta("pico_selectable", false):
+	for button: Node3D in $Controls.get_children() + $View.get_children() + [
+			$Header/Latitude, $Header/Hide, $Header/BookTab, $Dock/Handle, $Dock/Home]:
+		if not button.has_meta("pico_hit_size"):
 			continue
 		var ray := camera.project_ray_normal(point)
 		var hit: Variant = Plane(button.global_basis.z, button.global_position).intersects_ray(
 				camera.project_ray_origin(point), ray)
 		if hit != null:
 			var local := button.to_local(hit)
-			var half: Vector2 = button.get_meta("hit_size", Vector2(0.154, 0.068)) * 0.5
+			var half: Vector3 = button.get_meta("pico_hit_size") * 0.5
 			if absf(local.x) < half.x and absf(local.y) < half.y:
-				_tap(button)
+				if button == $Dock/Handle:
+					_dock_drag = true
+				else:
+					_tap(button)
 				return true
 	return false
 
@@ -545,7 +643,7 @@ func _desktop_latitude(point: Vector2) -> bool:
 		_dial_drag = true
 		dial.step(roundi(local.x / Dial.LENGTH * 2 * Dial.LIMIT) - dial.value())
 		return true
-	for key in ["LatLess", "LatMore", "Cancel", "Apply"]:
+	for key in ["LatLess", "LatMore", "Restore", "Done"]:
 		var button: Node3D = panel.get_node(key)
 		if absf(local.y - button.position.y) < 0.026 and absf(local.x - button.position.x) < (
 				0.036 if key.begins_with("Lat") else 0.062):
@@ -579,5 +677,7 @@ func _desktop_mixer(point: Vector2) -> bool:
 
 
 func _exit_tree() -> void:
+	if dock:
+		dock.advance(1.0)
 	if _worker.is_started():
 		_worker.wait_to_finish()
