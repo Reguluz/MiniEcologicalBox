@@ -63,8 +63,8 @@ android {
         applicationId 'com.inmodifiedyear.pico'
         minSdk 35
         targetSdk 35
-        versionCode 8
-        versionName '0.7.0'
+        versionCode 9
+        versionName '0.8.0'
         // Android string resource syntax uses quotes to protect whitespace and leading @ or ?.
         def title = scene.window.title.replace('\\', '\\\\').replace('"', '\\"').replace("'", "\\'").replace('\n', '\\n')
         resValue 'string', 'scene_title', '"' + title + '"'
@@ -101,6 +101,7 @@ dependencies {
     if (runtimePack != null) implementation 'org.godotengine:godot:4.7.1.stable'
     implementation platform('com.pico.spatial:bom:6.3.4')
     implementation 'com.pico.spatial.core:core'
+    implementation 'com.pico.spatial.tracking:tracking'
     implementation 'com.pico.spatial.ui:platform'
     implementation 'com.pico.spatial.ui:foundation'
     implementation 'com.pico.spatial.ui:design'

@@ -1,6 +1,9 @@
 package dev.godot.picospatial
 
 import android.util.Log
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import com.pico.spatial.core.ecs.CollisionComponent
 import com.pico.spatial.core.ecs.Entity
 import com.pico.spatial.core.ecs.HoverEffectComponent
@@ -26,6 +29,29 @@ import kotlin.math.pow
 /** Owns one SpatialView's ECS tree. All entry points run on the Android main thread. */
 internal class SpatialEntityTree : Closeable {
     val root = Entity()
+    var exploring by mutableStateOf(false)
+        private set
+    private var stage = false
+    private var trayCollision: CollisionComponent? = null
+
+    // A scaled tray collider would surround the observer and intercept
+    // control rays. Only the fixed-size Surface receives drags in the Stage.
+    fun changeSpace(inside: Boolean, pose: TransformComponent) {
+        stage = inside
+        root.components.set(pose)
+        root.enabled = exploring == stage
+        anchorIds.clear()
+        for ((id, anchor) in anchors) anchorIds[anchor.id] = id
+        val tray = anchors.getValue(TableGesture.TARGET).components
+        if (inside) {
+            trayCollision = tray[CollisionComponent::class.java]
+            tray.remove(CollisionComponent::class.java)
+        } else {
+            trayCollision?.let { tray.set(it) }
+            trayCollision = null
+        }
+    }
+
     private val ownedResources = mutableSetOf<Resource>()
     private lateinit var inputs: SpatialInputs
     private val anchorIds = mutableMapOf<Long, String>()
@@ -209,6 +235,10 @@ internal class SpatialEntityTree : Closeable {
     }
 
     private fun setVisible(id: String, visible: Boolean) {
+        if (id == "Explore") {
+            exploring = visible
+            root.enabled = exploring == stage
+        }
         if (!inputs.setVisible(id, visible)) return
         // A panel may close and reopen before another pointer event arrives.
         // Invalidate its old capture immediately, even if the button itself

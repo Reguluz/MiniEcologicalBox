@@ -454,6 +454,75 @@ func _check_navigation(limit: Vector3) -> void:
 			game.get_node("Controls").transform == controls, "View navigation mutated the world or controls")
 
 
+func _check_exploration() -> void:
+	var walk = game.walk
+	var tilt: Node3D = game.get_node("Tilt")
+	var sky: Node3D = game.get_node("Sky")
+	var revision := bridge.revision
+	var world_seed: int = game.current.world_seed
+	var listener: Camera3D = game.sound.get_node("WindowListener")
+	var ears := listener.global_transform
+	_check(not game.get_node("Header/Enter/Disabled").visible, "Stage entry is locked after world ACK")
+	bridge.entity_dragged.emit("Tilt/Turntable", PackedFloat32Array([0.05, -0.04, 0]))
+	var prior := [tilt.transform, game.table.transform, sky.transform]
+	bridge.entity_tapped.emit("Header/Enter")
+	await process_frame
+	_check(walk.active and bridge.states["Explore/Leave/Frame"].visible and not bridge.states["Header"].visible
+			and not bridge.states["Tilt/Turntable/Tray"].visible and bridge.states["Tilt/Turntable/Landscape"].visible,
+			"Stage lost its live world or retained table controls")
+	_check(listener.global_transform.is_equal_approx(Transform3D.IDENTITY), "Window listener remained in Stage")
+	_check(is_equal_approx(tilt.scale.x, 40.0) and tilt.basis.y.normalized().is_equal_approx(Vector3.UP), "Stage entry not level")
+	var first: Vector2 = walk.focus
+	bridge.entity_dragged.emit("Tilt/Turntable", PackedFloat32Array([0.10, -0.04, 0]))
+	walk.advance(0.9)
+	_check(walk.focus.x < first.x and walk.focus.y < first.y, "Ground drag did not pan")
+	bridge.table_transformed.emit(PackedFloat32Array([0.03, -0.18, 0.05, 1.6, 0.3]))
+	walk.advance(0.9)
+	_check(is_equal_approx(walk.zoom, 64.0) and is_equal_approx(walk.yaw, 0.3) and is_equal_approx(walk.height, 1.04),
+			"Combined Stage controls")
+	for key in ["In", "Out", "Lift", "Lower"]:
+		for i in 18:
+			bridge.entity_tapped.emit("Explore/" + key)
+		walk.advance(0.9)
+		var value: float = walk.zoom if key in ["In", "Out"] else walk.height
+		var expected: float = {"In": 96.0, "Out": 8.0, "Lift": 4.0, "Lower": 0.55}[key]
+		_check(is_equal_approx(value, expected) and game.get_node("Explore/" + key + "/Disabled").visible,
+				"Stage limit or disabled state " + key)
+	bridge.entity_tapped.emit("View/Center")
+	for i in 32:
+		bridge.table_transformed.emit(PackedFloat32Array([0.12, 0.012, 0.4, 1.12, 0.13]))
+		walk.advance(0.08)
+		var eye: Vector3 = game.table.to_local(Vector3.ZERO)
+		var y: float = walk.surface(Vector2(eye.x, eye.z))
+		_check((eye.y - y) * walk.zoom >= 0.549 and tilt.transform.is_finite(), "Stage eye entered ground")
+	_check(walk.zoom > 90.0 and tilt.scale.x / game.view.zoom > 50.0, "Close range fell back to volume zoom")
+	for corner in [Vector2(-1, -1), Vector2(-1, 1), Vector2(1, -1), Vector2.ONE]:
+		bridge.table_transformed.emit(PackedFloat32Array([corner.x * 100, 0, corner.y * 100, 0.01, 1.57]))
+		walk.advance(1.0)
+		var edge: Vector3 = game.table.to_local(Vector3.ZERO)
+		_check(maxf(absf(edge.x), absf(edge.z)) <= walk.LIMIT + 0.0001, "Stage crossed a terrain edge")
+	bridge.entity_tapped.emit("Explore/Center")
+	_check(walk.focus.is_equal_approx(first) and is_zero_approx(walk.yaw), "Stage recenter")
+	bridge.entity_tapped.emit("Controls/Shuffle")
+	bridge.entity_tapped.emit("Tilt/Turntable")
+	_check(not game.busy and not game.get_node("Header").visible, "Window input leaked into Stage")
+	bridge.entity_tapped.emit("Explore/Leave")
+	await process_frame
+	_check(not walk.active and not bridge.states["Explore/Surface"].visible and bridge.states["Tilt/Turntable/Tray"].visible
+			and bridge.states["Header/Enter/Frame"].visible, "Stage did not return input to the window")
+	_check(tilt.transform.is_equal_approx(prior[0]) and game.table.transform.is_equal_approx(prior[1]) and
+			sky.transform.is_equal_approx(prior[2]) and listener.global_transform.is_equal_approx(ears), "Lost table or audio pose")
+	bridge.entity_tapped.emit("Controls/Pause")
+	bridge.entity_tapped.emit("Header/Enter")
+	bridge.entity_tapped.emit("Explore/In")
+	game._process(34.0)
+	_check(walk.zoom > 40.0 and game.paused and not game.busy, "Paused exploration lost movement")
+	bridge.entity_tapped.emit("Explore/Leave")
+	bridge.entity_tapped.emit("Controls/Pause")
+	_check(bridge.revision == revision and game.current.world_seed == world_seed, "Stage regenerated the world")
+	bridge.entity_tapped.emit("View/Center")
+
+
 func _check_book() -> void:
 	var total: int = game.guide.count()
 	var saved = game.FieldGuide.new("user://test_field_guide.cfg")
@@ -639,7 +708,7 @@ func _run() -> void:
 			drags.append(entity.id)
 		for obsolete in ["Scenario", "Stage0", "Previous", "Next", "Grip", "Guide", "Tutorial", "Lesson", "Brush", "Journey", "M2000", "M4000"]:
 			_check(obsolete not in entity.id, "Demo node still packaged: " + entity.id)
-	var buttons := ["Tilt/Turntable", "Header/Latitude", "Header/Hide", "Header/BookTab", "Controls/Shuffle",
+	var buttons := ["Tilt/Turntable", "Header/Latitude", "Header/Hide", "Header/BookTab", "Header/Enter", "Controls/Shuffle",
 			"Controls/Default", "Controls/Reset", "Controls/Scale", "Controls/Pause", "Controls/Volume"]
 	var tracks := ["Tilt/Turntable"]
 	for bus in BUSES:
@@ -648,9 +717,10 @@ func _run() -> void:
 			buttons.append("Mixer/" + bus + "/" + key)
 	buttons.append_array(["Latitude/LatLess","Latitude/LatMore","Latitude/Restore","Latitude/Done"])
 	buttons.append_array(["View/Rotate","View/Pan","View/Out","View/In","View/Center",
-			"Book/Back","Book/Forward","Book/Here","Book/Close","Dock/Home"])
-	tracks.append_array(["Latitude/Track", "Dock/Handle"])
-	_check(selectors == buttons and drags == tracks and boxes == 46, "Incorrect controls")
+			"Book/Back","Book/Forward","Book/Here","Book/Close","Dock/Home",
+			"Explore/Leave","Explore/Center","Explore/In","Explore/Out","Explore/Lift","Explore/Lower"])
+	tracks.append_array(["Latitude/Track", "Dock/Handle", "Explore/Surface"])
+	_check(selectors == buttons and drags == tracks and boxes == 54, "Incorrect controls")
 	_check(game.get_node("Sky").get_child_count() == 9, "Missing independent cloud banks")
 	_check(bridge.states.has("Tilt/Turntable/Landscape"), "Missing native landscape anchor")
 	var initial := await _receive()
@@ -666,6 +736,7 @@ func _run() -> void:
 	await _check_dock(limit)
 	await _check_fauna()
 	await _check_navigation(limit)
+	await _check_exploration()
 	await _check_book()
 	await _check_view_mode()
 	bridge.entity_dragged.emit("Tilt/Turntable", PackedFloat32Array([0.11, 0.05, 0]))

@@ -5,6 +5,7 @@ const Soundscape = preload("res://Ecobox/Soundscape.gd")
 const Dial = preload("res://Ecobox/LatitudeDial.gd")
 const CloudBanks = preload("res://Ecobox/Sky.gd")
 const PanelDock = preload("res://Ecobox/PanelDock.gd")
+const ExploreView = preload("res://Ecobox/ExploreView.gd")
 const TableView = preload("res://Ecobox/TableView.gd")
 const FieldGuide = preload("res://Ecobox/FieldGuide.gd")
 const Book = preload("res://Ecobox/Book.gd")
@@ -24,6 +25,7 @@ const BREAKERS := [Vector2(-3.51, 0.64), Vector2(1.10, 0.94), Vector2(3.62, 0.53
 @onready var landscape: MeshInstance3D = $Tilt/Turntable/Landscape
 @onready var dial := Dial.new($Latitude, $Tilt/Turntable/Bands)
 @onready var dock := PanelDock.new(self)
+@onready var walk := ExploreView.new($Tilt, table, $Sky, $Explore)
 @onready var view := TableView.new($Tilt, table, $Sky)
 var guide := FieldGuide.new()
 @onready var book := Book.new($Book, guide)
@@ -124,6 +126,7 @@ func _advance_latitude(delta: float) -> void:
 		return
 	if _latitude_goal == current.latitude:
 		_latitude_goal = 999
+		_refresh_buttons()
 	elif _latitude_delay <= 0.0:
 		_latitude_delay = 0.24
 		_request(current.world_seed, current.meters, current.age, _latitude_goal, false, true)
@@ -147,9 +150,10 @@ func _process(delta: float) -> void:
 			_fail()
 	dock.advance(delta)
 	_advance_latitude(delta)
+	walk.advance(delta)
 	if paused:
 		return
-	if not busy and not _failed and not $Latitude.visible and _latitude_goal == 999 and current.age < 2:
+	if not walk.active and not busy and not _failed and not $Latitude.visible and _latitude_goal == 999 and current.age < 2:
 		_age_time += delta
 		if _age_time >= STAGE_SECONDS:
 			_request(current.world_seed, current.meters, current.age + 1, current.latitude)
@@ -221,10 +225,14 @@ func _published(revision: int, success: bool) -> void:
 		prefs.set_value("eco", "meters", current.meters)
 		if prefs.save(SETTINGS) != OK:
 			push_warning("Could not save the ecobox scale.")
+	if walk.active:
+		# A growth update may have crossed the platform's Stage prompt.
+		walk.enter(current)
 	_refresh()
 	# The native model swap alone does not prove its ACK reached the game.
 	if _bridge and not _world_ready:
 		_world_ready = true
+		_refresh_buttons()
 		_bridge.call("world_ready")
 
 
@@ -261,6 +269,7 @@ func _refresh() -> void:
 
 
 func _refresh_buttons() -> void:
+	$Header/Enter/Disabled.visible = busy or not _world_ready or _latitude_goal != 999
 	$View/Pan/Active.visible = view.pan_mode
 	$View/Rotate/Active.visible = not view.pan_mode
 	$View/In/Disabled.visible = view.zoom >= view.max_zoom - 0.0001
@@ -300,7 +309,47 @@ func _set_ui(visible_ui: bool) -> void:
 	sound.touch()
 
 
+func _explore(entering: bool) -> void:
+	if walk.active == entering:
+		return
+	_set_ui(not entering)
+	for piece: Node3D in [$Tilt/Turntable/Foot, $Tilt/Turntable/Tray, $Tilt/Turntable/Inlay, $Tilt/Turntable/Rim]:
+		piece.visible = not entering
+	$Explore.visible = entering
+	sound.set_exploring(entering)
+	if entering:
+		walk.enter(current)
+	else:
+		walk.leave()
+		view.set_summit(current.summit)
+		_refresh_buttons()
+
+
 func _tap(target: Node3D) -> void:
+	# The platform sends these only after Stage admission / on release.
+	# An age update can make the entry button busy while PICO asks for consent.
+	if target == $Header/Enter:
+		if _world_ready and $Header.visible:
+			_explore(true)
+		return
+	if walk.active:
+		if target.has_node("Disabled") and target.get_node("Disabled").visible:
+			return
+		match String(get_path_to(target)):
+			"Explore/Leave":
+				_explore(false)
+				return
+			"Explore/Center", "View/Center": walk.reset()
+			"Explore/In": walk.transform_by(Vector3.ZERO, 1.35, 0.0)
+			"Explore/Out": walk.transform_by(Vector3.ZERO, 1.0 / 1.35, 0.0)
+			"Explore/Lift": walk.transform_by(Vector3.DOWN * 0.35, 1.0, 0.0)
+			"Explore/Lower": walk.transform_by(Vector3.UP * 0.35, 1.0, 0.0)
+			_: return
+		sound.touch()
+		return
+	if target == $View/Center and not $Header.visible:
+		_reset_pose()
+		return
 	if not target.is_visible_in_tree() or (target.has_node("Disabled") and target.get_node("Disabled").visible):
 		return
 	_activate(target)
@@ -431,11 +480,20 @@ func _reset_pose() -> void:
 func _on_transform(data: PackedFloat32Array) -> void:
 	if data.size() != 5 or _panel_open():
 		return
-	view.transform_by(Vector3(data[0], data[1], data[2]), data[3], data[4])
+	var movement := Vector3(data[0], data[1], data[2])
+	if walk.active:
+		walk.transform_by(movement, data[3], data[4])
+		return
+	view.transform_by(movement, data[3], data[4])
 	_refresh_buttons()
 
 
 func _drag(target: Node3D, delta: Vector3) -> void:
+	if target == $Explore/Surface:
+		target.position -= delta
+		if walk.active:
+			walk.drag(delta)
+		return
 	if target == $Dock/Handle:
 		target.position = PanelDock.HANDLE
 		if target.is_visible_in_tree():
@@ -455,7 +513,9 @@ func _drag(target: Node3D, delta: Vector3) -> void:
 		return
 	if target == table:
 		table.position = Vector3.ZERO
-		if not _panel_open():
+		if walk.active:
+			walk.drag(delta)
+		elif not _panel_open():
 			view.drag(delta)
 			_refresh_buttons()
 

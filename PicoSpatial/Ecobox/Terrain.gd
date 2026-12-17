@@ -265,18 +265,28 @@ func _clear_shelf(center: Vector2, front: Vector2, along: Vector2, width: float,
 ## Barycentric sampling uses the same diagonal as the visible triangle, so
 ## small feet and roots touch steep slopes even along the edge of the map.
 func sample(uv: Vector2) -> Vector4:
+	return sample_grid(uv, _samples, _main_diagonal)
+
+
+# Share immutable packed arrays with the viewer. Sampling follows the same
+# triangle split as the mesh, including the clipped waterline.
+func navigation_grid() -> Dictionary:
+	return {"samples": _samples, "diagonal": _main_diagonal}
+
+
+static func sample_grid(uv: Vector2, samples: PackedVector4Array, diagonal: PackedByteArray) -> Vector4:
 	var p := uv.clamp(Vector2.ZERO, Vector2.ONE) * CELLS
 	var x := mini(int(p.x), CELLS - 1)
 	var z := mini(int(p.y), CELLS - 1)
 	var i := z * STRIDE + x
 	var u := p.x - x
 	var v := p.y - z
-	var a := _samples[i]
-	var b := _samples[i + 1]
-	var c := _samples[i + STRIDE + 1]
-	var d := _samples[i + STRIDE]
+	var a := samples[i]
+	var b := samples[i + 1]
+	var c := samples[i + STRIDE + 1]
+	var d := samples[i + STRIDE]
 	var point: Vector4
-	if _main_diagonal[i]:
+	if diagonal[i]:
 		if u > v:
 			point = a * (1 - u) + b * (u - v) + c * v
 		else:

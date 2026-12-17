@@ -52,7 +52,7 @@ func prepare(world_seed: int, meters: int, age: int, native: bool, latitude_over
 		for point: Vector3 in surface[Mesh.ARRAY_VERTEX]:
 			summit = maxf(summit, point.y)
 	var result := {
-		"fauna": fauna,
+		"fauna": fauna, "navigation": _land.navigation_grid(),
 		"sightings": FieldGuide.sightings(species),
 		"acoustics": Soundscape.scan(_land, species, world_seed),
 		"surf": _land.surf_zones(), "swells": _land.swells,

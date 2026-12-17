@@ -126,4 +126,44 @@ class SpatialPointerRouterTest {
         router.update(listOf(touch(.0f, up = true)))
         assertEquals(listOf(tray.tap), clicks)
     }
+
+    @Test fun aSwipeWithNoIntermediateEventDoesNotActivateTheButtonOrTray() {
+        router.update(listOf(touch(.1f, button)))
+        router.update(listOf(touch(.15f, up = true)))
+        router.update(listOf(touch(.1f, tray)))
+        router.update(listOf(touch(.12f, up = true)))
+        assertTrue(clicks.isEmpty())
+        assertEquals(listOf(button.tap to true, button.tap to false), feedback)
+    }
+
+    @Test fun pokeDepthDoesNotCancelAnOtherwiseSteadyButtonPress() {
+        router.update(listOf(touch(.1f, button)))
+        router.update(listOf(touch(.1f).copy(point = Contact(1, .10f, 0f, .024f))))
+        router.update(listOf(touch(.1f, up = true)))
+        assertEquals(listOf(button.tap), clicks)
+    }
+
+    @Test fun aTrackHasOneOwnerAndIgnoresVerticalPokesWhileCollectingFineSteps() {
+        router.update(listOf(touch(.1f, slider), touch(.2f, slider, 2)))
+        router.update(listOf(touch(.1f).copy(point = Contact(1, .1003f, .012f, .02f)), touch(.23f, id = 2)))
+        assertTrue(drags.isEmpty())
+        for (i in 1..45) {
+            router.update(listOf(touch(.10f + i * .0002f), touch(.23f, id = 2)))
+        }
+        assertTrue(drags.isNotEmpty())
+        assertEquals(.009f, drags.map { it.second.x }.sum(), .00121f)
+        assertTrue(drags.all { it.first == slider.drag && it.second.y == 0f && it.second.z == 0f })
+    }
+
+    @Test fun handoffAndWobbleCannotMoveThePanelByAccident() {
+        val grip = SpatialInputs.Owners(null, "Dock/Handle")
+        router.update(listOf(touch(.1f, grip)))
+        router.update(listOf(touch(.101f)))
+        router.update(listOf(touch(.099f)))
+        router.update(listOf(touch(.56f)))
+        router.update(listOf(touch(.561f)))
+        assertTrue(drags.isEmpty())
+        router.update(listOf(touch(.58f)))
+        assertEquals(.02f, drags.single().second.x, .00001f)
+    }
 }

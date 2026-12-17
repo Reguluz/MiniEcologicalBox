@@ -53,6 +53,7 @@ func _compose() -> bool:
 	landscape.set_meta("pico_draggable", false)
 	landscape.set_meta("pico_selectable", false)
 	first.erase("surfaces")
+	first.erase("navigation") # Only acknowledged live worlds can open the Stage.
 	stage.set_meta("initial_world", first)
 	_header(first)
 	_controls()
@@ -61,6 +62,7 @@ func _compose() -> bool:
 	_view_controls()
 	ComposeBook.compose(self)
 	_dock()
+	_explore()
 	for key: String in Game.PanelDock.PANELS:
 		stage.get_node(key).set_meta("pico_animated", true)
 	Game.PanelDock.new(stage).apply_layout()
@@ -185,7 +187,7 @@ func _face(parent: Node, id: String, size: Vector2, pos := Vector3.ZERO) -> Mesh
 		material.albedo_texture = ImageTexture.create_from_image(image)
 		if id in ["Header", "MixPanel", "Less", "More", "Mute", "Unmute", "Done", "Restore", "LatLess", "LatMore",
 				"BookTab", "BookLeaf", "Back", "Forward", "Here", "Close", "Rotate", "Pan", "Out", "In", "Center",
-				"Handle", "Home"] or is_equal_approx(size.x, 0.15):
+				"Handle", "Home", "Enter", "Leave", "Lift", "Lower"] or is_equal_approx(size.x, 0.15):
 			faces[id] = _card(size, 0, material)
 		else:
 			var quad := QuadMesh.new()
@@ -218,6 +220,7 @@ func _header(first: Dictionary) -> void:
 	_button(header, "Latitude", Vector3(-0.446, 0, 0.002), Vector2(0.15, 0.068))
 	_button(header, "Hide", Vector3(0.446, 0, 0.002), Vector2(0.15, 0.068))
 	_button(header, "BookTab", Vector3(-0.20, 0.0195, 0.015), Vector2(0.222, 0.05))
+	_button(header, "Enter", Vector3(0.24233, -0.0255, 0.015), Vector2(0.168, 0.034))
 
 
 func _button(parent: Node3D, key: String, at: Vector3, size: Vector2) -> void:
@@ -238,12 +241,14 @@ func _button_state(button: Node3D, key: String, size: Vector2) -> void:
 		var rim := _mesh(button, "Active", _card(size + Vector2(0.018, 0.018), 0.004, material),
 				Vector3(0, 0, -0.005))
 		rim.visible = key == "Rotate"
-	if key in ["Shuffle", "Default", "Scale", "Reset", "Latitude", "In", "Out", "LatLess", "LatMore"]:
+	if button.get_parent().name == &"Explore" or key in [
+			"Enter", "Shuffle", "Default", "Scale", "Reset", "Latitude", "In", "Out", "LatLess", "LatMore"]:
 		var veil := StandardMaterial3D.new()
 		veil.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 		veil.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 		veil.albedo_color = Color("d4cabcaa")
-		_mesh(button, "Disabled", _card(size, 0.0, veil), Vector3(0, 0, 0.002)).hide()
+		var disabled := _mesh(button, "Disabled", _card(size, 0.0, veil), Vector3(0, 0, 0.002))
+		disabled.visible = key == "Enter"
 
 
 func _dock() -> void:
@@ -257,6 +262,27 @@ func _dock() -> void:
 	for control: Node3D in dock.get_children():
 		control.rotation.x = Game.PanelDock.TILT
 		control.scale = Vector3.ONE * Game.PanelDock.SCALE
+
+
+func _explore() -> void:
+	const PANEL_SCALE := 0.76
+	var panel := _group(stage, "Explore", Vector3(0, -0.32, -0.9))
+	panel.set_meta("pico_animated", true)
+	panel.hide()
+	# Group the controls in pairs. Only the buttons tilt up toward the eye.
+	var edge := -0.487
+	for key: String in ["Leave", "Center", "In", "Out", "Lift", "Lower"]:
+		var width := 0.184 if key == "Leave" else 0.128
+		var frame := width + 0.008
+		_button(panel, key, Vector3((edge + frame * 0.5) * PANEL_SCALE, 0, 0), Vector2(width, 0.05))
+		var control := panel.get_child(-1) as Node3D
+		control.rotation.x = -atan2(0.32, 0.9)
+		control.scale = Vector3.ONE * PANEL_SCALE
+		edge += frame + (0.030 if key in ["Center", "Out"] else 0.014)
+	# Keep the invisible gesture target behind the buttons and centred on the eye.
+	var surface := _group(panel, "Surface", Vector3(0, 0.32, -0.7))
+	surface.set_meta("pico_draggable", true)
+	surface.set_meta("pico_hit_size", Vector3(2.6, 1.8, 0.018))
 
 
 func _view_controls() -> void:

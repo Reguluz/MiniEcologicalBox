@@ -296,6 +296,19 @@ func _ready() -> void:
 		add_child(player)
 
 
+func set_exploring(inside: bool) -> void:
+	var listener := get_node_or_null("WindowListener") as Camera3D
+	if listener:
+		listener.global_transform = Transform3D.IDENTITY
+		if not inside:
+			_position_window_listener(listener)
+
+
+func _position_window_listener(camera: Camera3D) -> void:
+	camera.global_position = Vector3(0.0, 0.32, 0.72)
+	camera.look_at(Vector3.ZERO)
+
+
 func _listener_distance() -> float:
 	var viewport := get_viewport()
 	viewport.audio_listener_enable_3d = true
@@ -306,9 +319,8 @@ func _listener_distance() -> float:
 		camera = Camera3D.new()
 		camera.name = "WindowListener"
 		camera.top_level = true
-		camera.position = Vector3(0.0, 0.32, 0.72)
 		add_child(camera)
-		camera.look_at(Vector3.ZERO)
+		_position_window_listener(camera)
 		camera.make_current()
 	return maxf(0.32, camera.global_position.distance_to(to_global(Vector3.UP * 0.08)))
 

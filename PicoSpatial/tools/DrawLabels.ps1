@@ -111,8 +111,16 @@ Draw-Shape $cream (32,23, 2068,23, 2068,277, 32,277)
 Draw-Label '种子' 292 214 135 54 $ink -regular
 Draw-Stroke '#DFD7C5' 4 899 50 899 250
 Draw-Stroke '#DFD7C5' 4 1458 50 1458 250
-Draw-Label '双手捏合缩放' 1552 214 445 54 $ink -regular
 Save-Panel 'Header'
+
+New-Panel 840 170 '#426753'
+Draw-Stroke $cream 10 160 32 236 32
+Draw-Stroke $cream 10 236 32 236 138
+Draw-Stroke $cream 10 160 138 236 138
+Draw-Stroke $cream 12 96 85 180 85
+Draw-Shape $cream (154,54, 194,85, 154,116)
+Draw-Label '走进沙盘' 302 85 443 105 $cream
+Save-Panel 'Enter'
 
 New-Panel 540 84 $cream
 Draw-Label '默认生态' 25 42 480 52 $ink -regular
@@ -294,6 +302,28 @@ foreach ($mode in @(@('Rotate','旋转'), @('Pan','平移'), @('Out','缩小'), 
 New-Panel 640 250 $gold
 Draw-Label '视角复位' 121 125 398 97 $ink
 Save-Panel 'Center'
+
+New-Panel 920 250 '#426753'
+Draw-Stroke $cream 14 105 125 235 125
+Draw-Stroke $cream 14 105 125 159 73
+Draw-Stroke $cream 14 105 125 159 177
+Draw-Label '返回沙盘' 315 125 495 116 $cream
+Save-Panel 'Leave'
+
+foreach ($heightAction in @(@('Lift','升高'), @('Lower','降低'))) {
+    New-Panel 640 250 '#D6E7F0'
+    Draw-Stroke $ink 12 149 75 149 175
+    if ($heightAction[0] -eq 'Lift') {
+        Draw-Shape $ink (90,116, 149,52, 208,116)
+        Draw-Stroke $ink 9 92 198 206 198
+    } else {
+        Draw-Shape $ink (90,134, 149,198, 208,134)
+        Draw-Stroke $ink 9 92 52 206 52
+    }
+    Draw-Label $heightAction[1] 304 120 261 109 $ink
+    Save-Panel $heightAction[0]
+}
+
 New-Panel 860 250 '#426753'
 foreach ($x in @(88,142)) {
     foreach ($y in @(75,125,175)) { Draw-Disc $cream $x $y 12 }
